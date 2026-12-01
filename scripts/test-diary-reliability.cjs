@@ -109,12 +109,18 @@ async function main(){
    world.settings={...world.settings,mode:'api',endpoint,model:'synthetic-diary',autonomousLife:false};
    world.roles=Array.from({length:roles},(_,i)=>{
     const r=createRole('合成记录者'+i,'','馆员','沉静','虚构港口'),at=Date.now();
-    r.id='fixture-role-'+i;r.lifeAt=at;r.lastDiaryCheckDay=toLocalDateKey(at);
+    r.id='fixture-role-'+i;r.diaryCreatedAt=new Date(shiftDateKey(day,-Math.max(days,1))+'T00:00:00').getTime();r.lifeAt=at;r.lastDiaryCheckDay=toLocalDateKey(at);
     r.firstMessageState={status:'ready',updatedAt:at};r.chats=[];r.events=[];r.diaries=[];
     if(sources&&(!onlyFirst||i===0)){
      const [y,m,d]=day.split('-').map(Number),past=new Date(y,m-1,d,12).getTime();
      r.chats=[{id:'fixture-phone',speaker:'me',text:'合成聊天素材',at:past}];
      r.events=[{id:'fixture-life',kind:'life',title:'合成生活素材',detail:'按设定整理档案',at:past,knownBy:[r.id],lifeEvidence:'confirmed',source:'fixture'}];
+    }
+    // Receipt tests need a real eligible user interaction for each synthetic task date.
+    if(!onlyFirst||i===0)for(let j=0;j<days;j++){
+      const date=shiftDateKey(day,-j);
+      if(j===0&&sources)continue;
+      r.chats.push({id:'fixture-eligible-'+j,speaker:'me',text:'合成有效互动',at:new Date(date+'T12:00:00').getTime()});
     }
     if(existing)r.diaries=[{id:'already-saved',speaker:'char',dateKey:day,at:at-86400000,source:'ai',text:'已有编辑归档'}];
     r.diaryTasks=Array.from({length:onlyFirst&&i>0?0:days},(_,i)=>({id:'legacy-task-'+i,roleId:r.id,dateKey:shiftDateKey(day,-i),status:legacyInFlight?'generating':manual?'failed':'pending',attempts:legacyInFlight?1:0,createdAt:at,updatedAt:at}));

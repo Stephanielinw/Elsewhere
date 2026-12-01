@@ -7032,7 +7032,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!r||diaryQueueBusy||(mode!=='active'&&mode!=='daily'&&mode!=='off'))return;
       const before={diaryMode:r.diaryMode,diaryModeSince:r.diaryModeSince};
       r.diaryMode=mode;r.diaryModeSince=roleDate(now());
-      if(!save()){restoreFields(r,before);notify('日记设置未保存。');return;}
+      if(!save()){r.diaryMode=before.diaryMode;r.diaryModeSince=before.diaryModeSince;notify('日记设置未保存。');return;}
       render(false);return;
     }
     if (act === 'retrydiary'||act==='regeneratediary'||act==='viewdiaryresult') {

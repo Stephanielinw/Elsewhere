@@ -331,8 +331,9 @@ export function collectDailyDiaryFacts(
   // Note: A lone initial greeting generated automatically without user reply or interaction is still the character's own message,
   // whereas any 'me' message, scene, play, focus session, or shared diary is a confirmed two-way interaction.
   const hasUserChat = chatMessages.some((m) => m.speaker === 'me');
+  const hasConnectedCall=role.chats.some(m=>m.status!=='retracted'&&m.callRecord&&Number.isFinite(m.callRecord.connectedAt)&&m.callRecord.connectedAt!<=cutoff&&(m.callRecord.endedAt??cutoff)>=startMs);
   const hasUserInteraction =
-    hasUserChat ||
+    hasUserChat || hasConnectedCall ||
     sceneBlocks.some(b=>b.messages.some(m=>m.speaker==='me')) ||
     playBlocks.some(b=>[...b.messages,...b.intermissionMessages].some(m=>m.speaker==='me')) ||
     focusEvents.length > 0 ||

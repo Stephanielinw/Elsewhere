@@ -80,6 +80,8 @@ async function main(){
         const task=claimLifeTask([r],r,eventAt,true),prep=prepareLifeTask(r,data.user,task);
         [event]=commitLifeTask(r,task,prep,JSON.stringify({requestId:task.id,roleId:r.id,events:[{at:eventAt-20*60000,action:basis?'read':'walk',durationMinutes:5,...(basis?{focus:{sourceId:'event:basis-event',quote:'合成材料'}}:{location:{sourceId:'profile:'+r.id,quote:'旧港口'}})}]}),eventAt);
       }
+      r.diaryCreatedAt=eventAt-5*hour;
+      if(diary)r.diaryMode='daily';
       if(diary)r.diaryTasks=[{id:'manual-history-diary',roleId:r.id,dateKey:toLocalDateKey(eventAt),status:'failed',attempts:0,createdAt:at,updatedAt:at}];
       const other=createRole('合成隔离角色','','作家','安静','另一地点');
       Object.assign(other,{id:'other-history-actor',chats:[],events:[],diaries:[],lifeAt:at,lastDiaryCheckDay:today,firstMessageState:{status:'ready',updatedAt:at}});

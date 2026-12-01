@@ -9,7 +9,7 @@ import {diaryFingerprint} from './diaryFingerprint';
 import {personalDiaries} from './roleLife';
 
 const day='2026-11-02',at=getLocalDayBounds(day).endMs;
-function fixture(){const r=createRole('合成档案修复师','','档案修复师','克制、固执，不喜欢谈私事','浮桥城');r.id='self';r.chats=[];r.events=[];r.diaries=[];r.profile='一直在研究一册褪色的航路图，和师姐在修复办法上存在分歧。';r.canonNotes='地图尚未修好，不能假定师姐已同意。';r.preset=null;return r;}
+function fixture(){const r=createRole('合成档案修复师','','档案修复师','克制、固执，不喜欢谈私事','浮桥城');r.id='self';r.diaryCreatedAt=getLocalDayBounds(day).startMs;r.chats=[];r.events=[];r.diaries=[];r.profile='一直在研究一册褪色的航路图，和师姐在修复办法上存在分歧。';r.canonNotes='地图尚未修好，不能假定师姐已同意。';r.preset=null;return r;}
 
 test('diary source projection bounds heavy phone transcripts and keeps both sides as attributed speech',()=>{
  const r=fixture();for(let i=0;i<120;i++)r.chats.push({id:'chat'+i,speaker:i%2?'char':'me',text:'UNIQUE_PHONE_'+i+' '+ '长话'.repeat(120),at:at-200000+i});

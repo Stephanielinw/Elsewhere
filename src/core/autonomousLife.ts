@@ -37,6 +37,7 @@ export function lifeQuotaAvailable(tasks:LifeTask[],roleId:string,at:number):boo
  return !tasks.some(t=>t.id===id||t.roleId===roleId&&t.at>at-day)&&tasks.filter(t=>t.at>at-day||t.dateKey===dateKey).length<2;
 }
 import {roleFrozen,freezeResumeFloor} from './roleFreeze';
+import {remoteContext} from './roleRemote';
 
 export function claimLifeTask(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[]=[]):LifeTask|null {
  if(!ready||roleFrozen(r,at)||!roles.some(x=>x.id===r.id)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||r.firstMessageState?.status!=='ready'&&!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
@@ -71,6 +72,7 @@ export function prepareLifeTask(r:RoleData,user:AppData['user'],task:LifeTask):L
  {role:'user',content:JSON.stringify({requestId:task.id,roleId:r.id,name:r.name,personality:r.traits,canon:r.canonNotes||'',window:{from:task.from,to:task.to},planningWindow:{from:task.to,to:task.to+day,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone},lastObservedLocation:lifeOrigin(r,task.to)||null,pendingAppointment:appointment||null,sources:anchors.map(({id,text,ref})=>({id,text,at:ref.at,kind:ref.kind,...(ref.kind==='event'&&life.historicalProfileEventIds.has(ref.id)?{context:'旧档案历史，仅解释过去；当前身份、地点和关系以当前档案为准'}:{})})),roleMemory:roleMemoryText(r,task.to)})}];
  if(estimateTextTokens(messages.map(m=>m.content).join('\n'))>6000)throw Error('生活上下文超过本地预算，未裁掉Canon或发送请求');
  privateTicket.sources=anchors.map(a=>a.ref);
+ const remote=remoteContext(r,task.to);if(remote)messages.unshift({role:'system',content:remote});
  return {ticket:privateTicket,anchors,messages,blockedPeople:[user.name,r.userAlias||''].filter(Boolean)};
 }
 function anchorValue(value:unknown,p:LifePreparation,mode:'focus'|'person'|'location',r:RoleData,eventAt:number):{text:string;ref:PersonalSource}|undefined {

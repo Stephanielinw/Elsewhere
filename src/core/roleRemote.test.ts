@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRole} from './defaults';
-import {remoteOnly,switchRemote,claimRemoteEvent,recordRemoteEvent,remoteContext,validateRemoteState} from './roleRemote';
+import {remoteOnly,switchRemote,claimRemoteEvent,recordRemoteEvent,remoteContext,validateRemoteState,parseRemoteEvent,remoteEventInstruction,retryRemoteEvent} from './roleRemote';
 import {enterFreeze,leaveFreeze} from './roleFreeze';
 import {setChatScene} from './chatScheduler';
 test('remote mode is scoped, durable and independent of freeze',()=>{
@@ -16,3 +16,5 @@ test('remote mode is scoped, durable and independent of freeze',()=>{
  assert(switchRemote(copy,false,'b',4000));assert.equal(remoteOnly(copy),false);
  assert.equal(recordRemoteEvent(copy,ticket,'旧结果','旧消息'),false);validateRemoteState(copy.remote);
 });
+
+test('model authors a bounded event; historical context does not borrow future events',()=>{const r=createRole('A','','','','');switchRemote(r,true,'a',1000);assert.match(remoteEventInstruction(r),/自行决定/);const t=claimRemoteEvent(r)!;assert.throws(()=>parseRemoteEvent('bad'));const e=parseRemoteEvent(JSON.stringify({reason:'外派',original:'I am away.',zh:'我出差了。'}));assert(recordRemoteEvent(r,t,e.reason,e.original));assert.equal(remoteContext(r,999),'');switchRemote(r,false,'b',2000);assert.match(remoteContext(r,1500),/外派/);assert.match(remoteEventInstruction(r),/外派/);claimRemoteEvent(r);assert(retryRemoteEvent(r));assert(claimRemoteEvent(r));});

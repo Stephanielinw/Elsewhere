@@ -5,7 +5,7 @@ import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecove
 import {voiceProvider} from './core/voiceProvider';
 import {roleFrozen,freezeRevision,freezeRequestCurrent,scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,claimFreezeFarewell,recordFreezeFarewell,freezePrompt,recordFreezeContext} from './core/roleFreeze';
 import {freezeDiaryDate} from './core/diary';
-import {remoteOnly,remoteContext} from './core/roleRemote';
+import {remoteOnly,remoteContext,switchRemote,claimRemoteEvent,recordRemoteEvent,retryRemoteEvent,remoteEventInstruction,parseRemoteEvent} from './core/roleRemote';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
@@ -1798,8 +1798,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const stickerRule=stickerPrompt(data)+bilingualChatContract+(remote?'\n'+remote:''),system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const world=data,connection=apiConnectionVersion,credential=token;
-      const revision=freezeRevision(r);
-      const valid=()=>data===world&&world.roles.includes(r)&&freezeRequestCurrent(r,revision)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
+      const revision=freezeRevision(r),remoteRevision=r.remote?.revision;
+      const valid=()=>data===world&&world.roles.includes(r)&&r.remote?.revision===remoteRevision&&freezeRequestCurrent(r,revision)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
       const wire=await resolvePhotoInputs(messages,r,photoSources,async id=>blobPhotoData(await mediaGet(id)),valid);
       if(!valid())throw Error('请求来源已改变，未发送');
       const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
@@ -1920,6 +1920,49 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     finally{if(activeChatRequests.get(r.id)===controller){activeChatRequests.delete(r.id);chatTyping.delete(r.id);}if(role()===r&&view==='chat')patchDynamicRegionsOnTick();}
   }
 
+  function remoteBusy(r:RoleData):boolean{
+    return roleFrozen(r)||!!r.scene||!!r.chatTiming?.inFlight||activeChatRequests.has(r.id)||!!r.pendingReplies?.length||busy||diaryQueueBusy||lifeBusy||proactiveBusy||livePhone?.owner===r||isRoleInActiveFocus(r);
+  }
+  function toggleRemote(r:RoleData):void{
+    if(!checkWriteAccess())return;
+    if(remoteBusy(r))return notify('请先完成当前互动或解除冻结，再切换仅限线上状态');
+    const before=structuredClone(r.remote),timing=structuredClone(r.chatTiming);
+    if(!switchRemote(r,!remoteOnly(r),uid(),now()))return;
+    if(!save()){r.remote=before;r.chatTiming=timing;return;}
+    render(false);void pumpRemoteEvents();
+  }
+  async function pumpRemoteEvents():Promise<void>{
+    if(document.hidden||modelPageHidden||busy||diaryQueueBusy||lifeBusy||proactiveBusy||activeChatRequests.size||!saveSession.current()||!token.trim()||!canUseRealModel(data.settings))return;
+    const r=data.roles.find(r=>!remoteBusy(r)&&!r.play&&!r.chatTiming?.pending.length&&r.remote?.events.at(-1)?.status==='pending');
+    if(!r)return;
+    const before=structuredClone(r.remote),ticket=claimRemoteEvent(r);if(!ticket)return;
+    if(!save()){r.remote=before;return;}
+    const world=data,rev=freezeRevision(r),connection=apiConnectionVersion,controller=new AbortController(),eventInstruction=remoteEventInstruction(r);
+    activeChatRequests.set(r.id,controller);
+    const valid=()=>data===world&&world.roles.includes(r)&&freezeRequestCurrent(r,rev)&&r.remote?.revision===ticket.revision&&r.remote.events.at(-1)?.id===ticket.id&&r.remote.events.at(-1)?.status==='attempted'&&saveSession.current()&&!controller.signal.aborted&&connection===apiConnectionVersion&&!modelPageHidden;
+    try{
+      const messages=await compileRequest(r,'chat',options=>compileNativeConversation(world,r,'chat','',{...options,nowTs:now(),openingTask:eventInstruction}),valid);
+      if(!valid())return;
+      const settings={...world.settings},credential=token;
+      const wire=[...messages,{role:'user',content:eventInstruction}];
+      const raw=await readModelBeforeDeadline(async signal=>{
+        if(!valid())throw Error('角色状态已变化');
+        const response=await postModel(settings.endpoint.trim().replace(/\\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')})});
+        return parseChatResponse(await readChatResponseBody(response));
+      },controller.signal);
+      if(!valid())return;
+      const parsed=parseRemoteEvent(raw),fields=bilingualFields(data,{original:parsed.original,zh:parsed.zh});
+      const prior=structuredClone(r.remote),chats=r.chats.length,events=r.events.length,at=now(),id=uid();
+      if(!recordRemoteEvent(r,ticket,parsed.reason,parsed.original))return;
+      r.chats.push({id,speaker:'char',...fields,at,status:'active',replyTurnId:ticket.id});
+      eMemory(r,fields.text,'char','chat',at,id);
+      if(!save()){r.remote=prior;r.chats.length=chats;r.events.length=events;}
+    }catch{/* Attempt persisted; no automatic duplicate call. */}
+    finally{
+      if(activeChatRequests.get(r.id)===controller)activeChatRequests.delete(r.id);
+      if(role()===r)safeRenderWhenNotTyping();
+    }
+  }
   function pumpChatSchedules():void {
     if(!saveSession.current())return;
     const backstage=role()?.play,queue=backstage?.intermissionQueue;
@@ -1995,7 +2038,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let lifeBusy=false,lifeLastCheck=0,lifeController:AbortController|null=null,lifeJournalError='';
   let lifeClaims:LifeTask[]=[];
   const lifeEnabled=()=>data.settings.autonomousLife!==false;
-  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes]);
+  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes]);
   function storedLifeVersion(id:string):string {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null') as AppData|null;
     const r=stored?.roles?.find(r=>r.id===id);if(!r)throw Error('生活来源已变化');return lifeVersion(r);
@@ -3131,7 +3174,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const input=opening?'玩家正在拨打你的'+callLabel(c.kind)+'。请判断是否接听。':'在刚刚接通的电话中继续回应玩家最后一次实际发言。';
       const messages=await compileRequest(r,'chat',options=>compileNativeConversation(op.world,r,'chat',input,{...options,nowTs:now(),openingTask:input}),valid,{signal:op.controller.signal});
       if(!valid())return;
-      const contract=callPrompt(c.kind,opening),system=messages.findIndex(m=>m.role==='system');
+      const contract=callPrompt(c.kind,opening)+'\n'+remoteContext(r),system=messages.findIndex(m=>m.role==='system');
       const history=callTurns(r,c.id).slice(-24).map(m=>({role:m.speaker==='me'?'user':'assistant',content:m.text}));
       const wire=[...(system<0?[{role:'system',content:contract},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+contract}:m)),{role:'system',content:'下列为本通电话已保存的真实发言（若和此前历史重叠，只是同一条消息）。'},...history,{role:'user',content:input}];
       const settings={...op.world.settings};
@@ -3514,7 +3557,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function screenChat(): string {
     const r = role()!;
     if(roleFrozen(r))return shell('<div class="chat-header"><button class="chat-back" data-action="view" data-view="home">‹ 桌面</button><div class="chat-contact"><b>'+esc(r.name)+'</b><small>角色休眠中</small></div></div><div class="chat-conversation" id="scroll-area" data-role-id="'+esc(r.id)+'">'+renderChatMessagesHtml(r)+'</div><section class="card"><p>休眠期间不接收消息或推进生活，历史保留。</p><button class="btn full" data-action="freeze-resume">解除冻结</button></section>',false);
-    const offline=!!(chatSceneEntry(r.chatTiming)||r.chatTiming?.inFlight?.entry);
+    const offline=!remoteOnly(r)&&!!(chatSceneEntry(r.chatTiming)||r.chatTiming?.inFlight?.entry);
     const focused = isFocused(r);
     const pawStateClass = focused ? 'is-dark' : 'is-light';
     const pawTitle = focused
@@ -3525,7 +3568,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         r,
         'chat-contact-avatar'
       )}<b>${esc(r.name)}</b><small><i></i>${esc(
-        activity(r, now()).label
+        remoteOnly(r)?'仅限线上互动':activity(r, now()).label
       )}</small></div><div class="chat-header-actions"><button type="button" class="chat-paw-btn ${pawStateClass}" data-action="focuschat" data-testid="chat-focus-paw-btn" data-paw-state="${
         focused ? 'dark' : 'light'
       }" aria-pressed="${focused}" aria-label="${pawTitle}" title="${pawTitle}">${catPawSvg(
@@ -4774,6 +4817,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
        (plan?'<p>已预约 '+esc(new Date(plan.at).toLocaleString())+'</p><button class="btn small secondary" data-action="freeze-cancel">取消预约</button>':'')+
        '<button class="btn small secondary" data-action="freeze-now">立即冻结</button><form id="role-freeze-form"><label>预约冻结时间<input type="datetime-local" name="start" required step="60"></label><label><input type="checkbox" name="farewell" checked>离开前允许主动告别</label><button class="btn small">保存预约</button></form>')+'</section>';
   }
+  function remoteSettings(r:RoleData):string{
+    const latest=r.remote?.events.at(-1);
+    return '<section class="card"><h3>不见面模式</h3><p class="sub">仅限制实际见面；聊天、通话与角色生活继续。原因由角色自行决定。</p><button class="btn small secondary" data-action="remote-toggle" aria-pressed="'+remoteOnly(r)+'">'+(remoteOnly(r)?'关闭仅限线上互动':'开启仅限线上互动')+'</button>'+
+    (latest?.status==='pending'?'<p class="sub">等待角色生活事件生成（需连接 API）</p>':latest?.status==='attempted'?'<p class="sub">生活事件尚未确认。</p><button class="btn small secondary" data-action="remote-retry">重新尝试生成</button>':'')+'</section>';
+  }
   function screenRoleInfo(): string {
     const r = role()!;
     return shell(
@@ -4806,7 +4854,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         r.userAlias || ''
       )}" placeholder="该角色怎么称呼我"></div><div class="fieldrow"><label>只对这个角色生效的个人设定</label><textarea class="field" name="notes">${esc(
         r.notes || ''
-      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form>${freezeSettings(r)}${nainPreflightCard(r)}${Object.values(phoneSettingsCards()).join('')}</div>`
+      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form>${freezeSettings(r)}${remoteSettings(r)}${nainPreflightCard(r)}${Object.values(phoneSettingsCards()).join('')}</div>`
     );
   }
 
@@ -6622,6 +6670,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if (!b) return;
     const act = b.dataset.action;
     let r = role();
+    if(r&&act==='remote-toggle'){toggleRemote(r);return;}
+    if(r&&act==='remote-retry'){if(remoteBusy(r)||!checkWriteAccess())return notify('当前互动尚未结束');if(!window.confirm('旧请求可能已计费，确定重新生成生活事件？'))return;const before=structuredClone(r.remote);if(retryRemoteEvent(r)){if(!save())r.remote=before;else{render(false);void pumpRemoteEvents();}}return;}
     if(r&&act==='freeze-now'){if(window.confirm('立即冻结当前角色？已保存历史保留，待处理互动停止。'))commitRoleFreeze(r,now(),true);return;}
     if(r&&act==='freeze-resume'){if(roleFrozen(r)&&r.freeze?.frozenAt===undefined&&!commitRoleFreeze(r,r.freeze!.schedule!.at,true))return;const current=role();if(current)commitRoleFreeze(current,now(),false);return;}
     if(r&&act==='freeze-cancel'){const before=structuredClone(r.freeze);if(cancelFreezeSchedule(r,now())){if(!save())r.freeze=before;else render(false);}return;}
@@ -8128,7 +8178,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   });
   window.addEventListener(SAVE_ACCESS_EVENT,refreshSaveAccess);
-  queueMicrotask(()=>{if(saveSession.current()){pumpFreezeDeadlines();pumpChatSchedules();void pumpFreezeFarewell();pumpProactive();pumpLifeExecution();pumpRoleLife();}});
+  queueMicrotask(()=>{if(saveSession.current()){pumpFreezeDeadlines();pumpChatSchedules();void pumpFreezeFarewell();void pumpRemoteEvents();pumpProactive();pumpLifeExecution();pumpRoleLife();}});
 
   if (typeof setInterval === 'function') {
     setInterval(() => {
@@ -8139,6 +8189,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(view==='home')homeTasks.refresh();
       pumpChatSchedules();
       void pumpFreezeFarewell();
+      void pumpRemoteEvents();
       pumpProactive();
       pumpLifeExecution();
       pumpRoleLife();

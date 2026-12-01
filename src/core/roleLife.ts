@@ -152,13 +152,14 @@ export function personalContext(r:RoleData,at:number,compact?:{query?:string;exc
   '\n此前私人日记短摘（本人的主观文字，不自动作为外部事实）：\n'+personalDiaries(r,at).map(d=>`[${d.id} · ${new Date(d.at).toISOString()}] ${d.text.slice(0,300)}`).join('\n');
 }
 
+import {remoteContext} from './roleRemote';
 export function preparePersonalReply(r:RoleData,messages:{role:string;content:string}[],at:number,id:string,extraTask='',sourceMessages:ChatMessage[]=getActiveMessages(r.chats).slice(-12),mode:'chat'|'diary'='chat',visibleSourcesOnly=false) {
  const life=collectRoleLife(r,at),memory=compactRoleMemory(r,at),visible=(marker:string)=>!visibleSourcesOnly||messages.some(m=>m.content.includes(marker));
  const requested=new Set(sourceMessages.map(m=>m.id));
  const sources:PersonalSource[]=[{kind:'profile',id:r.id,at,version:profile(r)},...phoneMessagesAt(r,at).filter(m=>requested.has(m.id)&&m.speaker!=='note'&&!memory.supersededSources.has(m.id)).map(messageRef),...life.events.slice(-6).filter(e=>visible('[生活记录 '+e.id+' ·')).map(eventRef),...personalDiaries(r,at).filter(d=>visible('['+d.id+' ·')).map(diaryRef),...life.threads.filter(t=>visible('['+t.id+' ·')).map(t=>({kind:'thread' as const,id:t.id,at:t.at,version:threadVersion(t)}))];
  const ticket:PersonalTicket={id,roleId:r.id,at,sceneId:r.scene?.id||null,playId:r.play?.id||null,sources,threadVersion:ledgerVersion(r),memoryVersion:memoryVersion(r,at),mode};
  const control=`[Elsewhere Private Continuity v1]\n保持原有${mode==='diary'?'日记正文':'手机正文与全部场景事件协议'}。${extraTask}\n可在正文后按需附加 <elsewhere_private_state>{"requestId":${JSON.stringify(id)},"roleId":${JSON.stringify(r.id)},"updates":[{"kind":"concern|opinion|plan|observation|relationship","text":"简短的私人关注/判断/打算","sources":["kind:id"],"shareable":false}]}</elsewhere_private_state>。无值得持续记录的变化就省略；至多3项，每项200字。已有关注用 key=原关注key 更新，status=open或resolved。不写推理过程，不总结用户每句话，不记录未经证实的重大外部事件。允许符合身份的平常私人观察与想法，标为个人想法而非Canon；观点可以改变或纠正。shareable仅表示本人愿意以后主动谈及，不要求在本轮公开。元数据不是聊天、场景事件或正式记忆；不得放入对白或其他标签。\n可引用的来源：${JSON.stringify(sources.map(s=>({id:s.kind+':'+s.id,at:s.at,...(s.kind==='thread'?{key:life.threads.find(t=>t.id===s.id)?.key}:{})})))}`;
- const copy=messages.map(m=>({...m})),first=copy.find(m=>m.role==='system');if(first)first.content+='\n\n'+control;else copy.unshift({role:'system',content:control});
+ const copy=messages.map(m=>({...m})),first=copy.find(m=>m.role==='system'),context=remoteContext(r,at),combined=control+(context?'\n'+context:'');if(first)first.content+='\n\n'+combined;else copy.unshift({role:'system',content:combined});
  return {messages:copy,ticket};
 }
 

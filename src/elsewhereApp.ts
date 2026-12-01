@@ -1947,7 +1947,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=[...messages,{role:'user',content:eventInstruction}];
       const raw=await readModelBeforeDeadline(async signal=>{
         if(!valid())throw Error('角色状态已变化');
-        const response=await postModel(settings.endpoint.trim().replace(/\\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')})});
+        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')})});
         return parseChatResponse(await readChatResponseBody(response));
       },controller.signal);
       if(!valid())return;

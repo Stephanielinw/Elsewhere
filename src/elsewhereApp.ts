@@ -12,6 +12,7 @@ import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} fr
 import {backupImpact,downloadBackup,prepareBackup,readBackupFile} from './core/backup';
 import {avatarView,renderWithAvatars} from './avatarView';
 import {createChatHistory} from './chatHistoryView';
+import {phoneDateLabel,phoneTimeLabel} from './core/phoneDate';
 import {frameDraft,frameStyle,saveFrameOnly,DEFAULT_FRAME_SCALE,type FrameDraft,type AvatarFrameFields} from './core/avatarAppearance';
 import {archiveMeeting} from './core/meetingHistory';
 import {meetingCardHtml,meetingRecordHtml} from './meetingHistoryView';
@@ -3134,14 +3135,25 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function callClock(ms:number):string{const sec=Math.max(0,Math.floor(ms/1000));return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
+  function phoneDateHtml(at:number,withTime=false):string {
+    return '<span data-phone-date="'+esc(String(at))+'"'+(withTime?' data-phone-clock="1"':'')+'>'+esc(withTime?phoneTimeLabel(at,now()):phoneDateLabel(at,now()))+'</span>';
+  }
+  function refreshPhoneDates():void {
+    if(document.hidden)return;
+    const reference=now();
+    document.querySelectorAll<HTMLElement>('[data-phone-date]').forEach(el=>{
+      const at=Number(el.dataset.phoneDate),label=el.dataset.phoneClock==='1'?phoneTimeLabel(at,reference):phoneDateLabel(at,reference);
+      if(el.textContent!==label)el.textContent=label;
+    });
+  }
   function phoneTranscript(r:RoleData,id:string):string{
     const rows=callTurns(r,id);
-    return rows.length?rows.map(m=>{const t=m.callTurn!;return '<article class="phone-call-turn '+(m.speaker==='me'?'mine':'theirs')+'"><small>'+esc(m.speaker==='me'?'我':r.name)+' · '+esc(hm(m.at))+'</small>'+(t.description?'<div class="phone-call-description">'+esc(t.description)+'</div>':'')+(t.original?'<div class="phone-call-original">'+esc(t.original)+'</div>':'')+(t.zh?'<div class="phone-call-translation">'+esc(t.zh)+'</div>':'')+'</article>';}).join(''):'<p class="phone-call-empty">尚无实际通话内容</p>';
+    return rows.length?rows.map(m=>{const t=m.callTurn!;return '<article class="phone-call-turn '+(m.speaker==='me'?'mine':'theirs')+'"><small>'+esc(m.speaker==='me'?'我':r.name)+' · '+phoneDateHtml(m.at,true)+'</small>'+(t.description?'<div class="phone-call-description">'+esc(t.description)+'</div>':'')+(t.original?'<div class="phone-call-original">'+esc(t.original)+'</div>':'')+(t.zh?'<div class="phone-call-translation">'+esc(t.zh)+'</div>':'')+'</article>';}).join(''):'<p class="phone-call-empty">尚无实际通话内容</p>';
   }
   function openPhoneCallRecord(r:RoleData,id:string):void{
     const card=callCard(r,id);if(!card?.callRecord)return;
     const c=card.callRecord,dialog=document.createElement('dialog');dialog.className='phone-call-dialog phone-call-archive';
-    dialog.setAttribute('aria-label','通话记录');dialog.innerHTML='<header><small>CALL RECORD</small><h2>'+esc(callLabel(c.kind))+'</h2><p>'+esc(r.name)+' · '+callStatusLabel(c.status)+(c.connectedAt!==undefined?' · '+callClock((c.endedAt??now())-c.connectedAt):'')+'</p></header><div class="phone-call-transcript">'+phoneTranscript(r,id)+'</div><footer><button type="button" class="btn secondary" data-call-close>关闭</button></footer>';
+    dialog.setAttribute('aria-label','通话记录');dialog.innerHTML='<header><small>CALL RECORD</small><h2>'+esc(callLabel(c.kind))+'</h2><p>'+esc(r.name)+' · '+callStatusLabel(c.status)+' · '+phoneDateHtml(card.at,true)+(c.connectedAt!==undefined?' · '+callClock((c.endedAt??now())-c.connectedAt):'')+'</p></header><div class="phone-call-transcript">'+phoneTranscript(r,id)+'</div><footer><button type="button" class="btn secondary" data-call-close>关闭</button></footer>';
     dialog.addEventListener('click',e=>{if((e.target as Element).closest('[data-call-close]'))dialog.close();});
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
   }
@@ -3489,14 +3501,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const page=chatHistory.windowFor(r),timeline=page.items;
     return `<div class="chat-privacy">你与 ${esc(
       r.name
-    )} 的私人对话 · ${esc(dateStr(now()))}</div>
+    )} 的私人对话</div>
     ${renderFirstMessageCard(r)}
     ${page.start?'<button type="button" class="chat-load-older" data-action="loadchatolder">加载更早消息</button>':''}
     ${timeline
       .map((item, i) => {
         const m=item.kind==='message'?item.message:null;
         const dayChanged=i===0||new Date(timeline[i-1].at).toDateString()!==new Date(item.at).toDateString();
-        const daymark=dayChanged?`<div class="daymark" data-chat-key="day:${esc(item.kind+':'+item.id)}">${dateStr(item.at)}</div>`:'';
+        const daymark=dayChanged?`<div class="daymark" data-chat-key="day:${esc(item.kind+':'+item.id)}">${phoneDateHtml(item.at)}</div>`:'';
         if(item.kind==='meeting')return daymark+meetingCardHtml(item.scene,r);
         if(!m)return '';
         if(m.callRecord){const call=m.callRecord;return daymark+`<div class="phone-call-card-row" data-chat-key="message:${esc(m.id)}" data-msg-id="${esc(m.id)}"><button type="button" class="phone-call-card" data-action="openphonecallrecord" data-id="${esc(call.id)}">${attachmentIcon(call.kind==='video'?'videocall':'voicecall')}<span><b>${callLabel(call.kind)}</b><small>${callStatusLabel(call.status)}${call.connectedAt!==undefined?' · '+callClock((call.endedAt??now())-call.connectedAt):''}</small></span></button><small>${hm(m.at)}</small></div>`;}
@@ -8161,6 +8173,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     suspendVoiceOperations(true);
   });
   window.addEventListener('pageshow',event=>{
+    refreshPhoneDates();
     modelPageHidden=false;
     for(const request of activeModelReads.keys())request.check();
     if(!event.persisted)return;
@@ -8168,6 +8181,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(view==='chat'&&chatPanel==='voice')render(false);
   });
   document.addEventListener('visibilitychange',()=>{
+    refreshPhoneDates();
     if(document.hidden&&livePhone)endPhoneCall(livePhone,'interrupted','页面进入后台',false);
     if(document.hidden&&(voiceOperation?.phase==='waiting'||voiceOperation?.phase==='recording'))leaveVoicePanel();
     else if(!document.hidden&&!voicePageHidden&&view==='chat'&&chatPanel==='voice')render(false);
@@ -8181,6 +8195,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   queueMicrotask(()=>{if(saveSession.current()){pumpFreezeDeadlines();pumpChatSchedules();void pumpFreezeFarewell();void pumpRemoteEvents();pumpProactive();pumpLifeExecution();pumpRoleLife();}});
 
   if (typeof setInterval === 'function') {
+    setInterval(refreshPhoneDates,15000);
     setInterval(() => {
       if(!saveSession.current())return;
       pumpFreezeDeadlines();

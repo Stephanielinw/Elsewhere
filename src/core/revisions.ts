@@ -102,6 +102,7 @@ export function editMessage(
   // A deliberate scene edit becomes its own source; the phone original and its events remain intact.
   if(bridgeSource)delete msg.sourceMessageId;
   msg.text = newText;
+  delete msg.translationZh; // Old translation no longer belongs to the edited original.
   msg.editedAt = nowTs;
   msg.revisionCount = (msg.revisionCount || 0) + 1;
 

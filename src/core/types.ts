@@ -24,6 +24,7 @@ export interface PhoneCallRecord {id:string;kind:PhoneCallKind;status:'dialing'|
 export interface PhoneCallTurn {id:string;kind:PhoneCallKind;original:string;zh:string;description:string}
 
 export interface ChatMessage {
+  translationZh?: string; // Reader-only translation; text remains the canonical original.
   callRecord?:PhoneCallRecord;
   callTurn?:PhoneCallTurn;
   privateThought?:ThoughtRecord;
@@ -264,6 +265,7 @@ export interface PendingReplyJob {
   replyTo: string;
   replyTurnId?: string;
   bubbles: string[];
+  translationsZh?: string[]; // aligned by bubble index; legacy jobs have no translation
   sources?: ChatMessage[];
   chatBatchId?: string;
   dueAt: number;

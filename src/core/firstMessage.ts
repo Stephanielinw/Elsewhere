@@ -91,7 +91,7 @@ export function applyGeneratedFirstMessage(
   role: RoleData,
   bubbles: string[],
   nowTs = Date.now(),
-  decorate:(text:string)=>Partial<ChatMessage>=()=>({})
+  decorate:(text:string,index:number)=>Partial<ChatMessage>=()=>({})
 ): ChatMessage[] {
   const clean = bubbles.map((b) => String(b || '').trim()).filter(Boolean);
   const created: ChatMessage[] = [];
@@ -105,7 +105,7 @@ export function applyGeneratedFirstMessage(
       kind: 'chat',
       proactive: true,
       status: 'active',
-      ...decorate(clean[i]),
+      ...decorate(clean[i],i),
     };
     role.chats.push(msg);
     role.events.push({

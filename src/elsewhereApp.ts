@@ -1,3 +1,4 @@
+import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
@@ -1783,7 +1784,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0):Promise<string> {
       const settings={...data.settings};
-      const stickerRule=stickerPrompt(data),system=messages.findIndex(m=>m.role==='system');
+      const stickerRule=stickerPrompt(data)+bilingualChatContract,system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
         method:'POST',signal,
@@ -1819,8 +1820,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const timingBefore=structuredClone(r.chatTiming),outboxBefore=r.pendingReplies;
       if(!completeChatBatch(r,batch))return;
       const turnId=makeUid('turn'),base=now();
-      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&privateReply.payload?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:text}}:{}),...(prepared&&extracted.payload&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
-      if(!save()){r.chatTiming=timingBefore;r.pendingReplies=outboxBefore;offerUnstoredReply(bubbles.join('\n'));throw new Error('回复已返回，保存未确认；重新发送可能再次计费');}
+      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&privateReply.payload?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
+      if(!save()){r.chatTiming=timingBefore;r.pendingReplies=outboxBefore;offerUnstoredReply(bilingualRecovery(bubbles));throw new Error('回复已返回，保存未确认；重新发送可能再次计费');}
       deliverPending(r);
     }catch(error){
       if(data.roles.includes(r)&&r.chatTiming?.inFlight?.id===batch.id){
@@ -1877,7 +1878,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
       const bubbles=splitPhoneBubbles(response.text,r);if(!bubbles.length)throw new Error('主动联系没有有效正文');
       const outbox=r.pendingReplies,previous=structuredClone(r.proactive),base=now();
-      r.pendingReplies=[...(outbox||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:'',replyTurnId:task.id,proactiveId:task.id,bubbles:[bubble],dueAt:base+i*240,...(i===bubbles.length-1&&response.payload?{personalReply:{ticket:personal.ticket,payload:response.payload}}:{})}))];
+      r.pendingReplies=[...(outbox||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:'',replyTurnId:task.id,proactiveId:task.id,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,...(i===bubbles.length-1&&response.payload?{personalReply:{ticket:personal.ticket,payload:response.payload}}:{})}))];
       finishProactive(r,task,'queued');
       if(!save()){r.pendingReplies=outbox;r.proactive=previous;throw new Error('主动消息未能保存');}
       deliverPending(r);
@@ -2460,7 +2461,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return bubbles.length ? bubbles : [String(text || '').trim()].filter(Boolean);
   }
 
-  function splitPhoneBubbles(text:string,r:RoleData):string[]{return splitStickerBubbles(data,text,chunk=>splitChatBubbles(chunk,r));}
+  function splitPhoneBubbles(text:string,r:RoleData){return parseBilingualChat(data,splitSceneReply(text).text,chunk=>splitChatBubbles(chunk,r));}
 
   function deliverPending(r?:RoleData):boolean {
     if(!r?.pendingReplies?.length||!data.roles.includes(r)||livePhone?.owner===r)return false;
@@ -2474,7 +2475,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(job.dueAt>now()){remaining.push(job);continue;}
       const turnId=job.replyTurnId||job.id;
       for(const [index,bubble] of job.bubbles.entries()){
-        const at=now()+index,item:ChatMessage={id:uid(),speaker:'char',...stickerMessageFields(data,bubble),at,replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
+        const at=now()+index,item:ChatMessage={id:uid(),speaker:'char',...bilingualFields(data,{original:bubble,zh:job.translationsZh?.[index]||''}),at,replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
         if(job.sceneReply&&index===job.bubbles.length-1)item.sceneReply=job.sceneReply;
         r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);
         if(r.firstMessageState?.status!=='ready')r.firstMessageState={status:'ready',updatedAt:at};
@@ -3141,7 +3142,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         m.wish || '给你一个红包'
       )}</div><div class="packet-foot">游戏内互动 · 非真实转账 · 已送达</div></div>`;
     }
-    return `${qHtml}${esc(m.text)}`;
+    return `${qHtml}${esc(m.text)}${m.speaker==='char'&&(!m.kind||m.kind==='chat')&&m.translationZh&&m.translationZh!==m.text?`<div class="chat-reading-translation" lang="zh-Hans">${esc(m.translationZh)}</div>`:''}`;
   }
 
   function renderRevisionsDrawer(r: RoleData, scope: RevisionScope): string {
@@ -5414,9 +5415,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const bubbles = splitPhoneBubbles(rawText,r);
       if(!bubbles.length)throw new Error('模型未返回有效的手机消息');
       const chatsBefore=r.chats.length,eventsBefore=r.events.length,firstBefore=r.firstMessageState,privateBefore=r.personalThreads;
-      const created=applyGeneratedFirstMessage(r, bubbles, now(),bubble=>stickerMessageFields(data,bubble));
+      const created=applyGeneratedFirstMessage(r,bubbles.map(row=>row.original),now(),(_original,index)=>bilingualFields(data,bubbles[index]));
       if(raw.payload)applyPersonalReply(r,personal.ticket,raw.payload,now(),created);
-      if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.firstMessageState=firstBefore;r.personalThreads=privateBefore;offerUnstoredReply(bubbles.join('\n'));throw new Error('首条消息已返回，保存未确认；重新发送可能再次计费');}
+      if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.firstMessageState=firstBefore;r.personalThreads=privateBefore;offerUnstoredReply(bilingualRecovery(bubbles));throw new Error('首条消息已返回，保存未确认；重新发送可能再次计费');}
       syslog('role', `${r.name} 已生成首条开场消息`);
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
@@ -6184,7 +6185,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const sceneBefore=r.scene?structuredClone({where:r.scene.where,agreement:r.scene.agreement,locationEvidence:r.scene.locationEvidence}):null;
       const insertAt=Math.max(...plan.targetIds.map(target=>r.chats.findIndex(m=>m.id===target)))+1;
       if(!prepareRegenerateReply(r,'chat',id,now()).ok)return;
-      const turnId=makeUid('turn'),messages=bubbles.map((bubble,i):ChatMessage=>({id:uid(),speaker:'char',...stickerMessageFields(data,bubble),at:plan.targetAt+i,status:'active',replyTurnId:turnId,replyTo:plan.sourceIds.at(-1),replySourceIds:plan.sourceIds}));
+      const turnId=makeUid('turn'),messages=bubbles.map((bubble,i):ChatMessage=>({id:uid(),speaker:'char',...bilingualFields(data,bubble),at:plan.targetAt+i,status:'active',replyTurnId:turnId,replyTo:plan.sourceIds.at(-1),replySourceIds:plan.sourceIds}));
       if(timeline)attachThoughts(r,messages,response.aux,attempt);
       r.chats.splice(insertAt,0,...messages);
       for(const item of messages)eMemory(r,item.text,'char','chat',item.at,item.id);
@@ -6310,8 +6311,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!current()||source()!==basis||attempts.at(-1)!==attempt||!compileSource||JSON.stringify(requestMessages(compileSource()))!==JSON.stringify(prompt))return;
       if(!saveSession.current()){curtainRecovery.set(p,reply);return;}
       const chats=r.chats.length,events=r.events.length;
-      for(const text of splitPhoneBubbles(reply,r)){
-        const id=uid(),replyAt=now(),fields=stickerMessageFields(data,text);
+      for(const row of splitPhoneBubbles(reply,r)){
+        const id=uid(),replyAt=now(),fields=bilingualFields(data,row);
         r.chats.push({id,speaker:'char',...fields,at:replyAt,status:'active',replyTurnId:attempt.id,playSource:{playId:p.id,endedAt,attemptId:attempt.id}});
         eMemory(r,fields.text,'char','chat',replyAt,id);
       }

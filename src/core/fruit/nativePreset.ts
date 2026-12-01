@@ -17,7 +17,7 @@ export function nativePreset(mode:FruitMode):FruitPreset {
   function add(identifier:string,name:string,content:string,group:string,marker=false){prompts.push({identifier,name,content,group,marker,role:'system',originalEnabled:true,position:0,depth:4,injectionOrder:100,styleEntry:false});}
   add('nativeContext','人物事实与授权上下文','','系统提供 · 不可关闭',true);
   if(mode==='meeting'){
-    add('native.chat.voice','手机 · 人物表达','你正在用手机和用户发消息。回复使用自然中文。请按你本人的打字与说话习惯组织回复。','手机聊天 · 仅手机模式');
+    add('native.chat.voice','手机 · 人物表达','你正在用手机和用户发消息。回复使用符合人物背景的自然语言，按最终双语气泡协议提供独立中文译文。请按你本人的打字与说话习惯组织回复。','手机聊天 · 仅手机模式');
     add('native.chat.bubbles','手机 · 多气泡规则','{{native_bubbles}}','手机聊天 · 仅手机模式');
     add('native.chat.format','手机 · 正文格式','日常聊天只展示手机消息正文，严禁混入小说式第三人称旁白、神态动作描写（如*动作*或括号动作）、时间戳或「{{char}}：」前缀。','手机聊天 · 仅手机模式');
     add('native.chat.life','手机 · 主动性与生活','{{native_life}}','手机聊天 · 仅手机模式');

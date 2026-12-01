@@ -50,7 +50,7 @@ test('B changes only native expression principles; A remains the default and ret
  f.r.chatVoice='B';const b=compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at});
  assert.notDeepEqual(a.messages,b.messages);assert.equal(a.messages.length,b.messages.length);
  assert.deepEqual(a.messages.slice(1),b.messages.slice(1));assert.deepEqual(a.memorySources,b.memorySources);
- for(const rule of ['你正在用手机和用户发消息','回复使用自然中文']){assert.ok(a.messages[0].content.includes(rule));assert.ok(b.messages[0].content.includes(rule));}
+ for(const rule of ['你正在用手机和用户发消息','回复使用符合人物背景的自然语言','按最终双语气泡协议提供独立中文译文']){assert.ok(a.messages[0].content.includes(rule));assert.ok(b.messages[0].content.includes(rule));}
  for(const token of ['CANON_KEPT','RELATIONSHIP_KEPT',f.r.profile])assert.ok(b.messages[0].content.includes(token));
  assert.ok(!b.messages[0].content.includes('回应—感想—反问'));assert.ok(a.messages[0].content.includes('回应—感想—反问'));
  f.r.chatVoice='A';assert.deepEqual(compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at}).messages,a.messages);assert.deepEqual(profile,original);assert.deepEqual(f.data.settings,settingsBefore);

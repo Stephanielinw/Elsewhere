@@ -1,4 +1,5 @@
 import type {RoleData} from './types';
+import {roleFrozen} from './roleFreeze';
 import {collectRoleLife,splitPersonalReply} from './roleLife';
 import {getActiveMessages,makeUid} from './revisions';
 const day=86400000;
@@ -16,7 +17,7 @@ function topics(r:RoleData,at:number) {
 }
 /** An unsent topic makes outreach possible, not mandatory: the same generation can decline. */
 export function claimProactive(roles:RoleData[],r:RoleData,at:number,ready:boolean):ProactiveTask|null {
- if(!ready||!roles.includes(r)||r.scene||r.play||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
+ if(!ready||roleFrozen(r,at)||!roles.includes(r)||r.scene||r.play||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
  const lastContact=Math.max(0,...getActiveMessages(r.chats).map(m=>m.at));
  if(at-lastContact<6*3600000)return null;
  const attempts=r.proactive?.attempts||[];
@@ -26,7 +27,7 @@ export function claimProactive(roles:RoleData[],r:RoleData,at:number,ready:boole
  r.proactive={attempts:[...attempts.filter(t=>at-t.at<=14*day),task],sentTopics:r.proactive?.sentTopics||[]};return task;
 }
 export function proactiveTaskValid(r:RoleData,t:ProactiveTask):boolean {
- return r.id===t.roleId&&!r.scene&&!r.play&&!r.chatTiming?.pending.length&&!r.chatTiming?.inFlight&&Boolean(r.proactive?.attempts.some(x=>x.id===t.id&&(x.status==='attempted'||x.status==='queued')))&&chatVersion(r,t.id)===t.chatVersion&&topics(r,Math.max(Date.now(),t.at)).some(topic=>topic.id===t.topicId&&topic.version===t.topicVersion);
+ return !roleFrozen(r)&&r.id===t.roleId&&!r.scene&&!r.play&&!r.chatTiming?.pending.length&&!r.chatTiming?.inFlight&&Boolean(r.proactive?.attempts.some(x=>x.id===t.id&&(x.status==='attempted'||x.status==='queued')))&&chatVersion(r,t.id)===t.chatVersion&&topics(r,Math.max(Date.now(),t.at)).some(topic=>topic.id===t.topicId&&topic.version===t.topicVersion);
 }
 export function finishProactive(r:RoleData,t:ProactiveTask,status:ProactiveTask['status'],error?:string):void {
  const saved=r.proactive?.attempts.find(x=>x.id===t.id);if(!saved)return;saved.status=status;saved.error=error;

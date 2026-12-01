@@ -1,5 +1,6 @@
 import type {ChatBatch,ChatMessage,ChatTimingState,RoleData} from './types';
 import {getActiveMessages,makeUid} from './revisions';
+import {roleFrozen} from './roleFreeze';
 export type {ChatBatch} from './types';
 export const CHAT_QUIET_MS=60000;
 export const chatRevisionKey=(r:RoleData)=>JSON.stringify((r.messageRevisions||[]).filter(rev=>rev.scope==='chat').map(rev=>rev.id));
@@ -18,6 +19,7 @@ export function messageStillValid(messages:ChatMessage[],source:ChatMessage):boo
 }
 const validIds=(r:RoleData,ids:string[])=>[...new Set(ids)].filter(id=>getActiveMessages(r.chats).some(m=>m.id===id&&m.speaker==='me'));
 export function enqueueChat(r:RoleData,id:string,at:number):void {
+  if(roleFrozen(r,at))return;
   const state=chatTiming(r);
   if(state.pending.includes(id)||state.inFlight?.sources.some(m=>m.id===id)||!validIds(r,[id]).length)return;
   state.round||={id:makeUid('chat-round')};
@@ -41,6 +43,7 @@ export function setChatScene(r:RoleData,at:number):boolean {
   return true;
 }
 export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>number):boolean {
+  if(roleFrozen(r,now))return false;
   const state=chatTiming(r),ids=validIds(r,state.pending);
   let changed=ids.length!==state.pending.length;state.pending=ids;
   if(!ids.length){if(state.replyDueAt!==undefined||state.round){delete state.replyDueAt;delete state.round;changed=true;}return changed;}
@@ -50,6 +53,7 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
   return changed;
 }
 export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=false):ChatBatch|null {
+  if(roleFrozen(r,now))return null;
   const state=chatTiming(r);
   if(state.inFlight||state.blocked==='failed'||r.scene||r.play||!state.pending.length)return null;
   if(immediate?state.round?.phoneAttempted:state.replyDueAt===undefined||now<Math.max(state.quietUntil,state.replyDueAt))return null;
@@ -64,7 +68,7 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
 }
 export function chatBatchValid(r:RoleData,batch:ChatBatch):boolean {
   const state=chatTiming(r);
-  return r.id===batch.roleId&&state.inFlight?.id===batch.id&&state.generation===batch.generation&&chatRevisionKey(r)===batch.revisionKey&&(r.scene?.id||null)===batch.sceneId&&(r.play?.id||null)===batch.playId&&batch.sources.every(m=>sourceStillValid(r,m));
+  return !roleFrozen(r)&&r.id===batch.roleId&&state.inFlight?.id===batch.id&&state.generation===batch.generation&&chatRevisionKey(r)===batch.revisionKey&&(r.scene?.id||null)===batch.sceneId&&(r.play?.id||null)===batch.playId&&batch.sources.every(m=>sourceStillValid(r,m));
 }
 export function completeChatBatch(r:RoleData,batch:ChatBatch):boolean {
   if(!chatBatchValid(r,batch))return false;

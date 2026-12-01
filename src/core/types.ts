@@ -402,6 +402,7 @@ export interface CustomAvatarFrame {
 }
 
 export interface RoleData {
+  freeze?: import('./roleFreeze').RoleFreezeState;
   lifePlans?:RoleLifePlan[];
   lifeTasks?:LifeTask[];
   memory?: RoleMemoryLedger;

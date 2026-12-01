@@ -1,0 +1,5 @@
+# ALIGN-07 · Role freeze integration candidate
+
+Per-role immediate/scheduled freeze, cancellation, explicit resume, durable cutoffs, optional model farewell, next-chat reconnect, isolated history, and no automatic queue replay. Candidate state is persisted before aborting owner requests. Legacy audio attachments and history stay intact. On freeze, active interactions are archived or interrupted; focus removes only the affected participant, preserving existing moments. Diary dates overlapping a frozen interval are conservatively excluded from automatic generation (existing diaries remain readable). Independent life tasks cannot backfill before the latest resume. No ALIGN-08 changes.
+
+Release remains blocked until the updated CI and targeted browser/interaction tests pass. Inspect active focus historical attribution and pending diary recovery, actual scheduled farewell and reconnect, storage failure, and stale response races; no claim of complete parity until verified.

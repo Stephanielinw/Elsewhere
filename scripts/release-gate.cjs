@@ -148,6 +148,7 @@ async function main() {
       ['phone-calls',pages,3,5],
       ['bilingual-chat',pages,1,1],
       ['chat-photos',pages,1,2],
+      ['role-freeze',pages,3,2],
     ]) {
       const output = await run(process.execPath,['--import','tsx','scripts/test-'+suite+'.cjs'],{TEST_URL:url,TEST_LABEL:'release-gate',CHROME_PATH:chromiumPath},path.join(out,suite+'.log'));
       results.push({suite,...validateSuite(output,expected,posts)});

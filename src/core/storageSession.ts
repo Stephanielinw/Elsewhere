@@ -2,6 +2,7 @@ import {DEFAULT_API_SETTINGS,STORAGE_KEY,normalizeAndMigrateData} from './defaul
 import {normalizeApiBase} from './modelDiscovery';
 import {validateStickerPacks} from './stickers';
 import {validateCallMessages} from './phoneCall';
+import {validateRoleFreeze} from './roleFreeze';
 import {validatePhotoMessages} from './chatPhotos';
 
 type Store=Pick<Storage,'getItem'|'setItem'>;
@@ -65,6 +66,7 @@ export function validateStoredWorld(value:unknown):Record<string,unknown> {
   if(value.roles.some(r=>r.diaries?.some((entry:Record<string,unknown>)=>entry.wordCount!==undefined
     && (typeof entry.wordCount!=='number'||!Number.isSafeInteger(entry.wordCount)||entry.wordCount<0))))throw Error('日记归档字数无效');
   for(const role of value.roles){
+    validateRoleFreeze(role.freeze);
     validateCallMessages(role.chats);
     validatePhotoMessages(role.chats);
     if(role.chats?.some((m:Record<string,unknown>)=>m.translationZh!==undefined&&(typeof m.translationZh!=='string'||m.translationZh.length>8000||m.speaker!=='char'||m.kind&&m.kind!=='chat')))throw Error('聊天译文结构无效');

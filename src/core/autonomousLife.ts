@@ -36,17 +36,20 @@ export function lifeQuotaAvailable(tasks:LifeTask[],roleId:string,at:number):boo
  const dateKey=toLocalDateKey(at),id='life:'+encodeURIComponent(roleId)+':'+dateKey;
  return !tasks.some(t=>t.id===id||t.roleId===roleId&&t.at>at-day)&&tasks.filter(t=>t.at>at-day||t.dateKey===dateKey).length<2;
 }
+import {roleFrozen,freezeResumeFloor} from './roleFreeze';
+
 export function claimLifeTask(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[]=[]):LifeTask|null {
- if(!ready||!roles.some(x=>x.id===r.id)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||r.firstMessageState?.status!=='ready'&&!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
+ if(!ready||roleFrozen(r,at)||!roles.some(x=>x.id===r.id)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||r.firstMessageState?.status!=='ready'&&!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
  const dateKey=toLocalDateKey(at),tasks=allTasks(roles,journal),id='life:'+encodeURIComponent(r.id)+':'+dateKey;
  if(r.events.some(e=>e.lifeRecord?.taskId===id||e.source==='autonomous-life-v1:'+id))return null;
  if(!lifeQuotaAvailable(tasks,r.id,at))return null;
- const from=Math.max(getLocalDayBounds(dateKey).startMs,at-6*3600000,r.firstMessageState?.updatedAt||Math.min(...getActiveMessages(r.chats).filter(m=>m.speaker==='char').map(m=>m.at)));
+ const from=Math.max(freezeResumeFloor(r),getLocalDayBounds(dateKey).startMs,at-6*3600000,r.firstMessageState?.updatedAt||Math.min(...getActiveMessages(r.chats).filter(m=>m.speaker==='char').map(m=>m.at)));
  if(at-from<2*3600000)return null;
  const lastContact=Math.max(0,...getActiveMessages(r.chats).map(m=>m.at));if(at-lastContact<3600000)return null;
  const task:LifeTask={id,roleId:r.id,dateKey,at,from,to:at,status:'attempted',outputTokenLimit:LIFE_MAX_OUTPUT};r.lifeTasks=[...(r.lifeTasks||[]),task];return task;
 }
 export function lifeTaskState(roles:RoleData[],r:RoleData,at:number,ready:boolean,enabled:boolean,journal:LifeTask[]=[],running=false):string {
+ if(roleFrozen(r,at))return '角色休眠中；已保存的生活记录仍可查看。';
  if(!enabled)return '自动推进已暂停；已保存的生活记录仍可查看。';
  const task=allTasks(roles,journal).find(t=>t.roleId===r.id&&t.dateKey===toLocalDateKey(at));
  if(task)return task.status==='attempted'?(running?'正在推进一段已过去的生活…':'上次任务尚未完成或已中断，额度已保留，今天不会重复请求。'):task.status==='quiet'?'本次推进没有需要单独记录的事情。':task.status==='completed'?(task.planId?'生活意图已保存；只有条件满足并执行成功的小活动才归档。':'本次生活已归档，今天不会重复生成。'):`本次未归档：${task.error||'任务中断'}。今日不自动重试。`;
@@ -82,7 +85,7 @@ function anchorValue(value:unknown,p:LifePreparation,mode:'focus'|'person'|'loca
  if(mode==='person'&&(source.ref.kind!=='profile'||p.blockedPeople.includes(quote)||!/^[\p{L} ·-]{2,32}$/u.test(quote)||/用户|玩家|创作者|你|\buser\b|\bplayer\b/i.test(quote)||!/朋友|恋人|同事|熟识|家人|父|母|兄|弟|姐|妹|friend|partner|colleague|family/i.test(clause)))return;
  return {text:quote,ref:source.ref};
 }
-export function lifeTaskValid(r:RoleData,task:LifeTask,p:LifePreparation):boolean {return task.status==='attempted'&&r.id===task.roleId&&r.lifeTasks?.some(t=>t.id===task.id&&t.status==='attempted')===true&&personalTicketValid(r,p.ticket);}
+export function lifeTaskValid(r:RoleData,task:LifeTask,p:LifePreparation):boolean {return !roleFrozen(r)&&task.status==='attempted'&&r.id===task.roleId&&r.lifeTasks?.some(t=>t.id===task.id&&t.status==='attempted')===true&&personalTicketValid(r,p.ticket);}
 function commitLifeIntentPlan(r:RoleData,task:LifeTask,p:LifePreparation,data:Record<string,any>,at:number):EventRecord[]{
  if(data.requestId!==task.id||data.roleId!==r.id||Object.keys(data).some(k=>!['requestId','roleId','intents','thoughts'].includes(k))||data.intents.length>8||at<task.to||at>=task.to+10*60000||r.lifePlans?.some(plan=>plan.taskId===task.id))throw Error('生活意图身份或结构无效');
  const intents:LifeIntent[]=[],planId=task.id+':plan',sources=new Map<string,PersonalSource>([['profile:'+r.id,p.anchors[0].ref]]);let artifacts=0;

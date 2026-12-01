@@ -259,6 +259,7 @@ export interface ChatTimingState {
 }
 
 export interface PendingReplyJob {
+  freezeContext?:{revision:number;scheduleId?:string;reconnect?:boolean};
   timelineReply?: {ticket:TimelineTicket;payload:string;publicText:string};
   personalReply?: {ticket:PersonalTicket;payload:string};
   proactiveId?: string;
@@ -402,6 +403,7 @@ export interface CustomAvatarFrame {
 }
 
 export interface RoleData {
+  freeze?: import('./roleFreeze').RoleFreezeState;
   lifePlans?:RoleLifePlan[];
   lifeTasks?:LifeTask[];
   memory?: RoleMemoryLedger;

@@ -545,6 +545,11 @@ ${sharedTasksText?`公开待办背景：${sharedTasksText.slice(0,500)}`:''}
  * Lists all past calendar dates (`< toLocalDateKey(nowTs)`) that should have a character diary
  * for `role` but do not yet have a completed official character diary.
  */
+import {roleFrozen,freezeOverlaps} from './roleFreeze';
+
+export function freezeDiaryDate(r:RoleData,key:string,zone?:string):boolean{
+ const {startMs,endMs}=getLocalDayBounds(key,zone);return freezeOverlaps(r,startMs,endMs+1);
+}
 export function listMissingDiaryDateKeys(
   role: RoleData,
   nowTs = Date.now(),
@@ -608,7 +613,7 @@ export function listMissingDiaryDateKeys(
   }
 
   return Array.from(candidateDateKeys)
-    .filter(k=>Number.isFinite(Date.parse(k+'T00:00:00Z'))&&new Date(k+'T00:00:00Z').toISOString().slice(0,10)===k&&k<todayKey&&!hasCharacterDiaryForDate(role,k))
+    .filter(k=>Number.isFinite(Date.parse(k+'T00:00:00Z'))&&new Date(k+'T00:00:00Z').toISOString().slice(0,10)===k&&k<todayKey&&!hasCharacterDiaryForDate(role,k)&&!freezeDiaryDate(role,k,zone))
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -630,7 +635,7 @@ export function syncRoleDiaryTasks(
     zone?:string;
   } = {}
 ): DiaryGenerationTask[] {
-  if(awaitingNainOpening(role))return role.diaryTasks||[];
+  if(roleFrozen(role,nowTs)||awaitingNainOpening(role))return role.diaryTasks||[];
 
   if (!Array.isArray(role.diaryTasks)) {
     role.diaryTasks = [];
@@ -643,7 +648,7 @@ export function syncRoleDiaryTasks(
   const missingKeys = new Set(
     listMissingDiaryDateKeys(role, nowTs, options.maxBackfillDays ?? 7,options.zone)
   );
-  if (options.ensureYesterday && !hasCharacterDiaryForDate(role, yesterdayKey)) {
+  if (options.ensureYesterday && !freezeDiaryDate(role,yesterdayKey,options.zone) && !hasCharacterDiaryForDate(role, yesterdayKey)) {
     missingKeys.add(yesterdayKey);
   }
 

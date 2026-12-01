@@ -1,0 +1,3 @@
+# ALIGN-07B (draft)
+
+Remote-only is a relation/role-scoped independent switch, not freeze. Player supplies no reason. Core lifecycle, persisted event version and meeting guards only in this first commit. No production UI or model transition dispatch yet. Next: one role-authored start/end event with valid source, transactional original/translation archive, explicit failed-attempt recovery, location/diary/life/square context, UI, and full browser test matrix. No ALIGN-08 or timeline bug fix in this branch.

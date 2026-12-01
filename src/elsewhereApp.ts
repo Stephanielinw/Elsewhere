@@ -5,6 +5,7 @@ import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecove
 import {voiceProvider} from './core/voiceProvider';
 import {roleFrozen,freezeRevision,freezeRequestCurrent,scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,claimFreezeFarewell,recordFreezeFarewell,freezePrompt,recordFreezeContext} from './core/roleFreeze';
 import {freezeDiaryDate} from './core/diary';
+import {remoteOnly,remoteContext} from './core/roleRemote';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
@@ -1767,6 +1768,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   async function compileRequest(r:RoleData,kind:'chat'|'scene'|'play'|'intermission',build:(options:RequestPromptOptions)=>ConversationCompilation,valid:()=>boolean,novel?:{signal:AbortSignal;stage?:(phase:NovelPhase)=>void}){
     if(roleFrozen(r))throw Error('角色休眠中，请先解除冻结');
+    if(kind==='scene'&&remoteOnly(r))throw Error('当前仅限线上互动');
     let skipLegacyOnce=true;
     while(true){
       const mode=kind==='scene'?'meeting':kind==='play'?'theatre':kind;
@@ -1792,7 +1794,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true):Promise<string> {
       const settings={...data.settings};
-      const stickerRule=stickerPrompt(data)+bilingualChatContract,system=messages.findIndex(m=>m.role==='system');
+      const remote=remoteContext(r);
+      const stickerRule=stickerPrompt(data)+bilingualChatContract+(remote?'\n'+remote:''),system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const world=data,connection=apiConnectionVersion,credential=token;
       const revision=freezeRevision(r);
@@ -5482,6 +5485,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function runMeetingRound(r:RoleData,batch:ChatBatch):void {
+    if(remoteOnly(r)){failChatBatch(r,batch,'当前仅限线上互动');save();return;}
     const at=now(),scene=createEncounter(r,null,at,uid());
     const eligible=phoneMessagesAt(r,at);
     if(!scene||!batch.entry||!batch.sources.every(source=>eligible.some(m=>m.id===source.id))){
@@ -6415,6 +6419,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function meet(): void {
     const r = role();
     if (!r) return;
+    if(remoteOnly(r))return notify('当前仅限线上互动');
     if (ongoing(r)) {
       go('novel',r.scene?'scene':'play');
       return;

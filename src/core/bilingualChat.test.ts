@@ -27,3 +27,9 @@ test('legacy plain text remains readable and malformed structured responses do n
  assert.throws(()=>parseBilingualChat(d,'{"error":"bad"}',split));
  assert.equal(parseBilingualChat(d,JSON.stringify({bubbles:[{original:'Hi',zh:'Hi'}]}),split)[0].zh,'');
 });
+
+test('application clock metadata must not become a saved phone bubble',()=>{
+ const data=defaults();
+ assert.throws(()=>parseBilingualChat(data,JSON.stringify({bubbles:[{original:'【应用消息时间：2026-12-01 10:42】',zh:''}]}),s=>[s]));
+ assert.throws(()=>parseBilingualChat(data,'【本轮回复时钟：2026-12-01 10:42】\n你好',s=>[s]));
+});

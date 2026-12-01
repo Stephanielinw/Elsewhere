@@ -31,7 +31,7 @@ export function parseBilingualChat(data:AppData,raw:string,legacySplit:(value:st
    return parsed.bubbles.map((row:unknown)=>{
     if(!object(row)||typeof row.original!=='string'||typeof row.zh!=='string')throw Error('双语气泡字段无效');
     const original=row.original.trim(),zh=row.zh.trim();
-    if(!original||original.length>4000||zh.length>8000||/[\r\n]|\|\|\|/.test(original)||privateMarkup.test(original)||privateMarkup.test(zh)||unsupportedMedia.test(original)||/\[\[\s*STICKER\b/i.test(zh))throw Error('双语气泡内容无效');
+    if(!original||original.length>4000||zh.length>8000||/[\r\n]|\|\|\|/.test(original)||privateMarkup.test(original)||privateMarkup.test(zh)||clockMetadata.test(original)||clockMetadata.test(zh)||unsupportedMedia.test(original)||/\[\[\s*STICKER\b/i.test(zh))throw Error('双语气泡内容无效');
     if(hasVoiceMarker(original)){
      const spoken=voiceProvider.parse(original),translated=hasVoiceMarker(zh)?voiceProvider.parse(zh):zh;
      if(!spoken||hasVoiceMarker(zh)&&!translated)throw Error('模拟语音消息格式无效');

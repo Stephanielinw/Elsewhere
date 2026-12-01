@@ -32,4 +32,6 @@ test('application clock metadata must not become a saved phone bubble',()=>{
  const data=defaults();
  assert.throws(()=>parseBilingualChat(data,JSON.stringify({bubbles:[{original:'【应用消息时间：2026-12-01 10:42】',zh:''}]}),s=>[s]));
  assert.throws(()=>parseBilingualChat(data,'【本轮回复时钟：2026-12-01 10:42】\n你好',s=>[s]));
+ const escaped=JSON.stringify({bubbles:[{original:'Hello',zh:'【应用消息时间：2026-12-01 10:42】'}]}).replace(/[^\x00-\x7f]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+ assert.throws(()=>parseBilingualChat(data,escaped,s=>[s]));
 });

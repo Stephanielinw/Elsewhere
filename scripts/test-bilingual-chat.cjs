@@ -18,6 +18,12 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     assert.equal(req.method(),'POST');const body=req.postDataJSON();posts.push(body);
     assert(body.messages.some(m=>m.content.includes('最终手机回复格式')&&m.content.includes('"original"')&&m.content.includes('"zh"')));
+    const previous=body.messages.find(m=>m.role==='assistant'&&typeof m.content==='string'&&m.content.endsWith('\n旧消息'));
+    assert.match(previous?.content||'',/【应用消息时间：2026-11-29 13:59 GMT-8/);
+    const latest=body.messages.find(m=>m.role==='user'&&typeof m.content==='string'&&m.content.endsWith('晚上好！'));
+    assert.match(latest?.content||'',/【应用消息时间：2026-11-30 14:00 GMT-8/);
+    assert.match(latest?.content||'',/【本轮回复时钟：2026-11-30 14:/);
+    assert.match(latest?.content||'',/距上一条消息 1440 分钟/);
     const content=JSON.stringify({bubbles:[{original:'Good evening.',zh:'晚上好。'},{original:'How was your day?',zh:'今天过得怎么样？'},{original:'[[STICKER: dog-happy]]',zh:''}]});
     return route.fulfill({headers,json:{choices:[{message:{role:'assistant',content},finish_reason:'stop'}]}});
    }
@@ -26,15 +32,16 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
   });
   const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(8000);
   await p.clock.install({time:at-60000});await p.clock.pauseAt(at);
-  const world=defaults(),r=createRole('合成双语角色','','馆员','谨慎','虚构港口'),other=createRole('另一角色','','馆员','安静','虚构港口');
+  const world=defaults();world.worldTimeZone='America/Los_Angeles';const r=createRole('合成双语角色','','馆员','谨慎','虚构港口'),other=createRole('另一角色','','馆员','安静','虚构港口');
   for(const role of [r,other]){role.chats=[];role.events=[];role.diaries=[];role.diaryTasks=[];role.lifeAt=at;role.lastDiaryCheckDay='2026-11-30';role.firstMessageState={status:'ready',updatedAt:at};}
-  r.id='bilingual-fixture';other.id='other-fixture';r.chats=[{id:'legacy',speaker:'char',kind:'chat',text:'旧消息',at:at-1000,status:'active'}];
+  r.id='bilingual-fixture';other.id='other-fixture';r.chats=[{id:'legacy',speaker:'char',kind:'chat',text:'旧消息',at:at-86400000-1000,status:'active'}];
   r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};
   world.roles=[r,other];world.selected=null;world.settings={...world.settings,mode:'api',endpoint,model:'mock-bilingual',autonomousLife:false};
   await p.goto(url);await p.evaluate(({key,world,endpoint})=>{localStorage.setItem(key,JSON.stringify(world));localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'SYNTHETIC_BILINGUAL'}));},{key,world,endpoint});
   const enter=async()=>{await p.locator('#app[data-storage-state=ready]').waitFor();await p.locator('[data-action=enter][data-id=bilingual-fixture]').click();await p.locator('.dock [data-view=chat]').click();};
   const saved=()=>p.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
   await p.reload();await enter();
+  assert.equal(await p.locator('.daymark').first().innerText(),'昨天');
   await p.locator('#message-input').fill('晚上好！');await p.locator('#message-form .send-btn').click();
   await p.clock.fastForward(122000);
   await wait(()=>posts.length===1,'single reply POST');
@@ -51,6 +58,8 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
    assert(role.events.some(e=>e.detail==='Good evening.'));assert(!role.events.some(e=>e.detail==='晚上好。'));
    const translations=p.locator('.chat-reading-translation');await translations.first().waitFor();assert.deepEqual(await translations.allTextContents(),['晚上好。','今天过得怎么样？']);
    assert.equal(posts.length,1);
+   assert(role.chats.every(m=>!m.text.includes('【应用消息时间：')&&!m.text.includes('【本轮回复时钟：')));
+   assert.deepEqual(await p.locator('.daymark').allTextContents(),['昨天','今天']);
   };
   await check();await p.reload();await enter();await check();
   assert.deepEqual(errors,[]);console.log('PASS bilingual phone chat, rich bubbles and reload | POST=1');console.log(JSON.stringify({passed:1,posts:1,failures:0}));

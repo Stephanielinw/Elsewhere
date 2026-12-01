@@ -1,3 +1,4 @@
+import {virtualPhotoFields} from './chatPhotos';
 import {getActiveMessages} from './messageProvenance';
 export {getActiveMessages} from './messageProvenance';
 import {reconcileSceneSources} from './sceneRevisions';
@@ -69,12 +70,15 @@ export function editMessage(
   revision?: MessageRevisionRecord;
   hadPendingReply?: boolean;
 } {
-  const newText = String(newTextRaw ?? '').trim();
+  let newText = String(newTextRaw ?? '').trim();
   if (!newText) return { ok: false, reason: '消息内容不能为空' };
 
   const list = getScopeMessages(role, scope);
   const msg = list.find((m) => m.id === messageId && m.status !== 'retracted');
   if (!msg) return { ok: false, reason: '未找到目标消息' };
+  if(msg.photoKind==='gallery'||msg.kind==='photo'&&msg.mediaId)return {ok:false,reason:'真实照片不能编辑，请撤回后重新发送'};
+  const photoDescription=msg.photoKind==='virtual'?newText:undefined;
+  if(photoDescription!==undefined){if(photoDescription.length>2000)return {ok:false,reason:'照片描写最多 2000 字'};newText=virtualPhotoFields(msg.speaker==='me'?'me':'char',photoDescription).text;}
   if (msg.text === newText) return { ok: false, reason: '内容未发生变化' };
   if(scope==='chat')syncRoleMemory(role,nowTs);
 
@@ -102,6 +106,7 @@ export function editMessage(
   // A deliberate scene edit becomes its own source; the phone original and its events remain intact.
   if(bridgeSource)delete msg.sourceMessageId;
   msg.text = newText;
+  if(photoDescription!==undefined)msg.photoDescription=photoDescription;
   delete msg.translationZh; // Old translation no longer belongs to the edited original.
   msg.editedAt = nowTs;
   msg.revisionCount = (msg.revisionCount || 0) + 1;

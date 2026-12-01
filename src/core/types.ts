@@ -24,6 +24,8 @@ export interface PhoneCallRecord {id:string;kind:PhoneCallKind;status:'dialing'|
 export interface PhoneCallTurn {id:string;kind:PhoneCallKind;original:string;zh:string;description:string}
 
 export interface ChatMessage {
+  photoKind?: 'gallery'|'virtual';
+  photoDescription?: string;
   translationZh?: string; // Reader-only translation; text remains the canonical original.
   callRecord?:PhoneCallRecord;
   callTurn?:PhoneCallTurn;

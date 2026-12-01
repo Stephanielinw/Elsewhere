@@ -1,3 +1,6 @@
+import {virtualPhotoFields,galleryPhotoText,resolvePhotoInputs,blobPhotoData,compressGalleryFile} from './core/chatPhotos';
+import photoUserAsset from './assets/chat-photo-user.webp';
+import photoAiAsset from './assets/chat-photo-ai.webp';
 import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
@@ -1782,14 +1785,18 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
-  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0):Promise<string> {
+  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true):Promise<string> {
       const settings={...data.settings};
       const stickerRule=stickerPrompt(data)+bilingualChatContract,system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
+      const world=data,connection=apiConnectionVersion,credential=token;
+      const valid=()=>data===world&&world.roles.includes(r)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
+      const wire=await resolvePhotoInputs(messages,r,photoSources,async id=>blobPhotoData(await mediaGet(id)),valid);
+      if(!valid())throw Error('请求来源已改变，未发送');
       const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
         method:'POST',signal,
-        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-        body:JSON.stringify({model:settings.model,messages,stream:false,temperature:+settings.temperature,...(extra?increaseLimit(settings,'chat',extra):completionLimit(settings,task))}),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
+        body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...(extra?increaseLimit(settings,'chat',extra):completionLimit(settings,task))}),
       },onDispatch);
       const trace=promptTraces.get(r.id);if(trace?.mode==='chat')trace.sentAt=now();
       chatTyping.add(r.id);
@@ -1809,7 +1816,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const usedIds=new Set(compiled.value?.messages.flatMap(m=>m.sourceIds||[])||[]);
       const personal=preparePersonalReply(r,prepared?.messages||messages,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
       const timeline=prepareTimeline(data,r,now(),batch.id,'chat');
-      const privateReply=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',undefined,timeline?.extra),controller.signal));
+      const privateReply=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',undefined,timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal));
       const extracted=splitSceneReply(privateReply.text),text=extracted.text;
       if(!data.roles.includes(r)||!chatBatchValid(r,batch)){
         if(r.chatTiming?.inFlight?.id===batch.id){reviseChatTiming(r,now());save();}
@@ -1995,7 +2002,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }).catch(()=>{lifeJournalError='生活任务协调失败，自动推进已暂停。';}).finally(()=>{lifeBusy=false;});
   }
 
-  function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean {
+  function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean{return acceptPhoneMessages(r,[item],updateComposer);}
+  function acceptPhoneMessages(r:RoleData,items:ChatMessage[],updateComposer=true):boolean {
+    if(!items.length||!data.roles.includes(r)||!saveSession.current())return false;
+    const item=items[0];
     if(livePhone?.owner===r){notify('请先结束当前通话');return false;}
     const timing=r.chatTiming;
     if(timing?.inFlight?.entry||timing?.pending.length&&chatSceneEntry(timing)&&item.at>=timing.quietUntil){
@@ -2003,7 +2013,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
     const timingBefore=r.chatTiming?structuredClone(r.chatTiming):undefined;
     const chatsBefore=r.chats.length,eventsBefore=r.events.length,planBefore=r.meetingPlan,memoryBefore=r.memory;
-    r.chats.push(item);eMemory(r,item.text,'me','chat',item.at,item.id);syncRoleMemory(r,item.at);enqueueChat(r,item.id,item.at);r.meetingPlan=meetingPlan(r,item.at);
+    for(const item of items){r.chats.push(item);eMemory(r,item.text,'me','chat',item.at,item.id);enqueueChat(r,item.id,item.at);}
+    const last=items.at(-1)!;syncRoleMemory(r,last.at);r.meetingPlan=meetingPlan(r,last.at);
     if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.chatTiming=timingBefore;r.meetingPlan=planBefore;r.memory=memoryBefore;return false;}
     if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
     if(updateComposer&&role()===r)quotingMessage=null;
@@ -3111,6 +3122,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           )}</span></div>`
         : `${qHtml}<div class="legacy-sticker-note">[旧版表情：${esc(legacyStickerNames[m.sticker||'']||'贴纸')}]</div>`;
     }
+    if (m.kind === 'photo'&&m.photoKind==='virtual') {
+      return `${qHtml}<div class="image-attachment virtual-photo"><img src="${esc(m.speaker==='me'?photoUserAsset:photoAiAsset)}" alt="点击查看照片描写" loading="lazy"><small>虚拟照片</small></div>`;
+    }
     if (m.kind === 'photo') {
       return `${qHtml}<div class="image-attachment"><img data-media-id="${esc(
         m.mediaId || ''
@@ -3233,9 +3247,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return '<section class="chat-drawer" aria-label="表情包选择">'+bar+tabs+body+'<p class="drawer-note">所有角色共享表情包库</p></section>';
     }
     if (chatPanel === 'photo') {
-      return `<section class="chat-drawer" aria-label="发送照片">${bar}<p class="drawer-note">选择照片后直接发送。当前文字模型不能自动看懂图片，说明文字会传给角色。</p><input class="caption-field" id="photo-caption" placeholder="给照片写一句说明（可选）" maxlength="300"><label class="file-pick">${attachmentIcon(
-        'photo'
-      )} 选择照片（最大 8MB）<input type="file" id="photo-upload" accept="image/png,image/jpeg,image/gif,image/webp" class="file-input"></label></section>`;
+      return `<section class="chat-drawer" aria-label="发送照片">${bar}<p class="drawer-note">图库可选择多张真实照片；拍照只发送你填写的描写。</p><div class="photo-choice"><label class="file-pick">${attachmentIcon('photo')} 图库<input type="file" id="photo-upload" accept="image/*" multiple class="file-input"></label><button type="button" class="minor-btn" data-action="virtualphoto">${attachmentIcon('photo')} 拍照</button></div></section>`;
     }
     if (chatPanel === 'voice') {
       const owner=role(),phase=voiceOperation?.phase;
@@ -3322,8 +3334,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       m.id===msg.id)):[],
       count=related.length||1;
     const menu=[
+      ...(msg.kind==='photo'?[['viewphoto','查看照片']]:[]),
       ['quotemsg','引用'],
-      ...((!msg.kind||msg.kind==='chat')?[['starteditmsg','编辑']]:[]),
+      ...((!msg.kind||msg.kind==='chat'||msg.photoKind==='virtual')?[['starteditmsg','编辑']]:[]),
       ...(msg.speaker==='me'?[['retractmsg','撤回']]:[['regenmsg',`重抽这一轮（${count}条）`]]),
       ['forgetchatmsg','永久删除']
     ];
@@ -5923,6 +5936,68 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     finally{stickerPackBusy=false;if(button.isConnected)(button as HTMLButtonElement).disabled=false;}
   }
 
+  let photoPreparing=false;
+  function photoOwnerValid(world:AppData,r:RoleData):boolean{return data===world&&data.roles.includes(r)&&role()===r&&view==='chat'&&!livePhone&&!document.hidden&&saveSession.current();}
+  function photoDialog(title:string):HTMLDialogElement{
+    const dialog=document.createElement('dialog');dialog.className='phone-call-dialog photo-dialog';dialog.setAttribute('aria-label',title);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);return dialog;
+  }
+  function openVirtualPhoto(r:RoleData):void{
+    const world=data,quote=quotingMessage,dialog=photoDialog('虚拟拍照');
+    dialog.innerHTML='<header><small>A PHOTO, IN WORDS</small><h2>拍照</h2><p>你的镜头拍到了什么？只发送描写，不发送占位图。</p></header><img class="virtual-photo-preview" src="'+esc(photoUserAsset)+'" alt="照片占位图"><textarea class="caption-field" data-photo-description maxlength="2000" rows="5" placeholder="描述镜头内可见的画面"></textarea><footer><button type="button" class="btn secondary" data-photo-cancel>取消</button><button type="button" class="btn primary" data-photo-send>发送照片</button></footer>';
+    dialog.addEventListener('click',e=>{const target=e.target as Element;if(target.closest('[data-photo-cancel]'))dialog.close();if(!target.closest('[data-photo-send]'))return;
+      if(!photoOwnerValid(world,r))return notify('当前会话已改变，未发送照片');
+      try{const fields=virtualPhotoFields('me',dialog.querySelector<HTMLTextAreaElement>('[data-photo-description]')?.value||'');
+        const item:ChatMessage={...fields,id:uid(),speaker:'me',at:now(),status:'active',quote};
+        if(acceptPhoneMessages(r,[item],quotingMessage===quote)){dialog.close();setChatPanel('');render(false);}
+      }catch(error){notify(error instanceof Error?error.message:'照片描写无效');}
+    });dialog.showModal();
+  }
+  async function prepareGalleryPhotos(files:File[]):Promise<void>{
+    const r=role(),world=data,quote=quotingMessage;if(!r||!files.length||photoPreparing)return;
+    if(files.length>12)return notify('一次最多选择 12 张照片');
+    if(!token.trim()||!canUseRealModel(data.settings))return notify('请先连接支持图片输入的聊天模型');
+    photoPreparing=true;
+    const connection=apiConnectionVersion;
+    try{
+      const items:Awaited<ReturnType<typeof compressGalleryFile>>[]=[];
+      for(const file of files)items.push(await compressGalleryFile(file));
+      if(!photoOwnerValid(world,r)||chatPanel!=='photo'||connection!==apiConnectionVersion)return notify('当前会话已改变，未发送照片');
+      const dialog=photoDialog('照片预览');let sending=false;
+      const refresh=()=>{dialog.innerHTML='<header><small>PHOTO PREVIEW</small><h2>发送 '+items.length+' 张照片</h2><p>照片在本地保存，发送后当前聊天 API 会收到图片。请确认模型支持视觉输入。</p></header><div class="gallery-photo-grid">'+items.map((item,i)=>'<div><img src="'+esc(item.preview)+'" alt="照片预览"><button type="button" class="minor-btn" data-photo-remove="'+i+'">移除</button></div>').join('')+'</div><footer><button type="button" class="btn secondary" data-photo-cancel>取消</button><button type="button" class="btn primary" data-photo-send>发送</button></footer>';};
+      refresh();
+      dialog.addEventListener('cancel',e=>{if(sending)e.preventDefault();});
+      dialog.addEventListener('click',async e=>{
+        const target=e.target as Element;if(sending)return;
+        if(target.closest('[data-photo-cancel]')){dialog.close();return;}
+        const remove=target.closest<HTMLElement>('[data-photo-remove]');if(remove){items.splice(Number(remove.dataset.photoRemove),1);if(items.length)refresh();else dialog.close();return;}
+        if(!target.closest('[data-photo-send]'))return;
+        const valid=()=>dialog.isConnected&&photoOwnerValid(world,r)&&connection===apiConnectionVersion&&canUseRealModel(world.settings)&&Boolean(token.trim());
+        if(!valid())return notify('当前会话或 API 已改变，未发送照片');
+        sending=true;dialog.querySelectorAll('button').forEach(b=>b.disabled=true);
+        try{
+          const staged=items.map(item=>({id:uid(),blob:item.blob}));await mediaAddMany(staged);
+          if(!valid())throw Error('当前会话已改变，未发送照片');
+          const at=now(),messages:ChatMessage[]=staged.map((item,i)=>({id:uid(),speaker:'me',kind:'photo',photoKind:'gallery',mediaId:item.id,text:galleryPhotoText(),at:at+i,status:'active',quote:i===0?quote:null}));
+          if(!acceptPhoneMessages(r,messages,quotingMessage===quote))throw Error('照片消息保存未确认');
+          dialog.close();setChatPanel('');render(false);
+        }catch(error){notify(error instanceof Error?error.message:'发送照片失败');}
+        finally{sending=false;dialog.querySelectorAll('button').forEach(b=>b.disabled=false);}
+      });dialog.showModal();
+    }catch(error){notify(error instanceof Error?error.message:'照片读取失败');}
+    finally{photoPreparing=false;}
+  }
+  async function openChatPhoto(r:RoleData,id:string):Promise<void>{
+    const world=data,m=getActiveMessages(r.chats).find(m=>m.id===id&&m.kind==='photo');if(!m)return;
+    const title=m.speaker==='me'?'你发送的照片':'对方发送的照片';
+    let url='';try{
+      if(m.mediaId){const blob=await mediaGet(m.mediaId);if(!blob)throw Error('本地照片不可用');if(!photoOwnerValid(world,r)||!getActiveMessages(r.chats).includes(m))return;url=URL.createObjectURL(blob);}
+      const dialog=photoDialog(title);
+      dialog.innerHTML='<header><h2>'+title+'</h2></header>'+(url?'<img class="full-chat-photo" src="'+esc(url)+'" alt="真实照片">':'<div class="photo-description-paper">'+esc(m.photoDescription||m.caption||'没有保存照片描写')+'</div>')+'<footer><button type="button" class="btn secondary" data-photo-close>关闭</button></footer>';
+      if(url)dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});dialog.addEventListener('click',e=>{if((e.target as Element).closest('[data-photo-close]'))dialog.close();});dialog.showModal();
+    }catch(error){if(url)URL.revokeObjectURL(url);notify(error instanceof Error?error.message:'无法读取照片');}
+  }
+
   async function sendFileAttachment(
     file: File | undefined,
     kind: 'photo' | 'sticker' | 'voice',
@@ -6176,7 +6251,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const plan=regenerated.plan;if(!plan)throw new Error('有效来源不完整');
       const attempt=makeUid('thought');
       const timeline=prepareTimeline(data,r,now(),attempt,'thought');
-      const response=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(promptMessages,timeline?.instruction),signal,'chat',undefined,timeline?.extra),controller.signal));
+      const response=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(promptMessages,timeline?.instruction),signal,'chat',undefined,timeline?.extra,r.chats.filter(m=>plan.sourceIds.includes(m.id)),()=>chatRevisionKey(r)===revision&&r.scene===scene&&r.play===play),controller.signal));
       const text=response.text;
       if(!data.roles.includes(r)||chatRevisionKey(r)!==revision||r.scene!==scene||r.play!==play||!getActiveMessages(r.chats).some(m=>m.id===id))return;
       const bubbles=splitPhoneBubbles(text,r);
@@ -6443,6 +6518,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if (!b) return;
     const act = b.dataset.action;
     let r = role();
+    if(act==='virtualphoto'){if(r)openVirtualPhoto(r);return;}
+    if(act==='viewphoto'){if(r)void openChatPhoto(r,b.dataset.id||'');return;}
     if(act==='startphonecall'){if(r)void startPhoneCall(r,b.dataset.panel==='videocall'?'video':'voice');return;}
     if(act==='openphonecallrecord'){if(r)openPhoneCallRecord(r,b.dataset.id||'');return;}
     if(act==='closebubbleactions'){closeBubbleActionSheet();return;}
@@ -6847,7 +6924,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if (!msg) return;
       editingMessageId = msg.id;
       editingMessageScope = scope;
-      editingMessageDraft = msg.text;
+      editingMessageDraft = msg.photoKind==='virtual'?msg.photoDescription||'':msg.text;
       render(false);
       return;
     }
@@ -7770,13 +7847,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       })();
       return;
     }
-    if (el.id === 'photo-upload') {
-      sendFileAttachment(
-        el.files?.[0],
-        'photo',
-        ($('#photo-caption') as HTMLInputElement | null)?.value || ''
-      );
-    }
+    if(el.id==='photo-upload'){void prepareGalleryPhotos(Array.from(el.files||[]));return;}
     if(el.id==='sticker-pack-files'){
       const root=$('#sticker-pack-labels');if(root)root.innerHTML=Array.from(el.files||[]).slice(0,24).map((file,i)=>'<label class="sticker-label-row"><span>'+String(i+1)+'</span><input class="caption-field" data-sticker-label="'+i+'" maxlength="80" value="'+esc(file.name.replace(/\.[^.]+$/,'').slice(0,80))+'" aria-label="表情名称 '+String(i+1)+'"></label>').join('');
       return;

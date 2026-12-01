@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaults,createRole} from './defaults';
+import {galleryPhotoText,virtualPhotoFields,resolvePhotoInputs,validatePhotoMessages} from './chatPhotos';
+import {bilingualFields,parseBilingualChat} from './bilingualChat';
+import {sourceStillValid} from './chatScheduler';
+import {editMessage} from './revisions';
+import {collectReferencedMediaIds} from './media';
+import type {ChatMessage} from './types';
+test('virtual photo is Chinese metadata, not translated spoken dialogue; edit remains canonical',()=>{
+ const data=defaults(),r=createRole('A','','','','');r.chats=[];r.events=[];data.roles=[r];
+ const rows=parseBilingualChat(data,JSON.stringify({bubbles:[{original:'[[PHOTO: 一杯咖啡。]]',zh:'不要重复'},{original:'Hi',zh:'你好'}]}),s=>[s]);
+ const fields=bilingualFields(data,rows[0]);assert.equal(fields.photoKind,'virtual');assert.equal(fields.photoDescription,'一杯咖啡。');assert.equal(fields.translationZh,undefined);
+ const m:ChatMessage={id:'photo',speaker:'char',at:10,...fields};r.chats=[m];validatePhotoMessages(r.chats);
+ assert(editMessage(r,'chat',m.id,'桌上一杯茶。',20).ok);assert.equal(m.photoDescription,'桌上一杯茶。');assert.equal(m.text,virtualPhotoFields('char','桌上一杯茶。').text);
+ validatePhotoMessages(r.chats);assert.throws(()=>parseBilingualChat(data,'{"bubbles":[{"original":"[[PHOTO: bad","zh":""}]}',s=>[s]));
+});
+test('only protected current user gallery sources become visual input, no historical reupload',async()=>{
+ const data=defaults(),r=createRole('A','','','','');data.roles=[r];r.events=[];
+ const m:ChatMessage={id:'new',speaker:'me',at:20,kind:'photo',photoKind:'gallery',mediaId:'blob-new',text:galleryPhotoText()};
+ r.chats=[{...m,id:'old',mediaId:'blob-old',at:10},m];validatePhotoMessages(r.chats);
+ const wire=[{role:'system',content:'rules'},{role:'user',content:'old text'},{role:'user',content:'[消息 ID=new; createdAt=20]\n'+m.text}],reads:string[]=[];
+ const resolve=(sources:ChatMessage[],valid=()=>true)=>resolvePhotoInputs(wire,r,sources,async id=>{reads.push(id);return 'data:image/jpeg;base64,/9j/AA==';},valid);
+ const out=await resolve([m]);assert.deepEqual(reads,['blob-new']);assert.equal(out[1].content,'old text');assert(Array.isArray(out[2].content));assert.deepEqual(out[2].content[1],{type:'image_url',image_url:{url:'data:image/jpeg;base64,/9j/AA=='}});
+ assert(collectReferencedMediaIds(data).includes('blob-new'));assert(!editMessage(r,'chat',m.id,'wrong',30).ok);
+ assert(!sourceStillValid(r,{...m,mediaId:'foreign'}));
+ await assert.rejects(()=>resolve([{...m,mediaId:'foreign'}]));await assert.rejects(()=>resolve([m],()=>false));
+ await assert.rejects(()=>resolvePhotoInputs(wire,r,[m],async()=>'',()=>true));
+ assert.deepEqual(await resolve([]),wire);
+});

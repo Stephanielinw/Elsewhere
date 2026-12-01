@@ -127,3 +127,20 @@ test('a scheduled scene uses the original cutoff and a recovered preflight is kn
  retryChatTiming(restored);
  assert.equal(claimChatBatch(restored,90000,true)?.roundId,batch.roundId);
 });
+
+import {paceDelay,activityKind} from './chatPace';
+import {refreshChatPace} from './chatScheduler';
+test('ALIGN-11: idle/work ranges, sleep end and hot override without duplicate claim',()=>{
+ const r=fixture(),at=100000;send(r,'one',at);const quiet=at+60000;
+ const idle={kind:'idle' as const,key:'idle',until:0},work={kind:'work' as const,key:'work',until:0},sleep={kind:'sleep' as const,key:'sleep',until:at+3600000};
+ const i=paceDelay(r,quiet,quiet,idle).dueAt-at,w=paceDelay(r,quiet,quiet,work).dueAt-at;
+ assert.ok(i>=60000&&i<=20*60000);assert.ok(w>=20*60000&&w<=90*60000);
+ assert.equal(paceDelay(r,quiet,quiet,sleep).dueAt,sleep.until+60000);
+ assert.equal(activityKind('driving'),'occupied');
+ prepareChatDue(r,quiet,()=>0);refreshChatPace(r,quiet,(a,t)=>paceDelay(r,a,t,work));
+ assert.equal(claimChatBatch(r,quiet,true),null);
+ const before=chatTiming(r).replyDueAt;
+ refreshChatPace(r,quiet+1000,(a,t)=>paceDelay(r,a,t,work));assert.equal(chatTiming(r).replyDueAt,before);
+ setChatFocused(r,true);prepareChatDue(r,quiet+1000,()=>0);
+ assert.ok(claimChatBatch(r,quiet+1000,true));assert.equal(claimChatBatch(r,quiet+1000,true),null);
+});

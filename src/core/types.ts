@@ -253,6 +253,7 @@ export interface ChatTimingState {
   round?: {id:string;entry?:'scheduled'|'immediate';locked?:boolean;phoneAttempted?:boolean};
   quietUntil: number;
   replyDueAt?: number;
+  paceActivityKey?: string;
   inFlight?: ChatBatch;
   blocked?: 'api' | 'failed';
   error?: string;
@@ -590,6 +591,7 @@ export interface SystemLogRecord {
 }
 
 export interface ApiSettings {
+  proactiveMode?: 'off'|'daily'|'active';
   autonomousLife?:boolean;
   lifeDailyLimit?:number;
   mode: 'demo' | 'api';

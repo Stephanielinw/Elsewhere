@@ -10,7 +10,7 @@ export function chatTiming(r:RoleData):ChatTimingState {
 }
 export function setChatFocused(r:RoleData,focused:boolean):void {
   const state=chatTiming(r);if(state.focused===focused)return;
-  state.focused=focused;delete state.replyDueAt;
+  state.focused=focused;delete state.replyDueAt;delete state.paceActivityKey;
 }
 export function sourceStillValid(r:RoleData,source:ChatMessage):boolean {
   return messageStillValid(r.chats,source);
@@ -48,11 +48,23 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
   if(roleFrozen(r,now))return false;
   const state=chatTiming(r),ids=validIds(r,state.pending);
   let changed=ids.length!==state.pending.length;state.pending=ids;
-  if(!ids.length){if(state.replyDueAt!==undefined||state.round){delete state.replyDueAt;delete state.round;changed=true;}return changed;}
+  if(!ids.length){if(state.replyDueAt!==undefined||state.round){delete state.replyDueAt;delete state.round;delete state.paceActivityKey;changed=true;}return changed;}
   if(state.round&&!state.round.locked&&now>=state.quietUntil){state.round.locked=true;changed=true;}
   if(state.focused||chatSceneEntry(state)){if(state.replyDueAt!==state.quietUntil){state.replyDueAt=state.quietUntil;changed=true;}return changed;}
   if(now>=state.quietUntil && state.replyDueAt===undefined){state.replyDueAt=state.quietUntil+Math.max(0,delay(state.quietUntil));changed=true;}
   return changed;
+}
+// Re-evaluate a waiting normal round only when its trusted activity changes.
+export function refreshChatPace(r:RoleData,at:number,plan:(anchor:number,at:number)=>{key:string;dueAt:number}):boolean {
+ const s=chatTiming(r);
+ if(!s.pending.length||s.focused||chatSceneEntry(s)||at<s.quietUntil||s.blocked||s.inFlight)return false;
+ const next=plan(s.quietUntil,at);
+ if(s.paceActivityKey===next.key)return false;
+ // Initial legacy schedules are recalculated once. Later changes use the actual transition time.
+ const was=s.paceActivityKey;
+ const target=was===undefined?next:plan(Math.max(s.quietUntil,at),at);
+ s.paceActivityKey=target.key;s.replyDueAt=Math.max(s.quietUntil,target.dueAt);
+ return true;
 }
 export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=false):ChatBatch|null {
   if(roleFrozen(r,now))return null;
@@ -66,7 +78,7 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
   if(immediate&&remoteOnly(r))return null;
   const entry=remoteOnly(r)?undefined:immediate?'immediate':chatSceneEntry(state);
   const batch:ChatBatch={id:makeUid('chat-batch'),roundId:state.round?.id||makeUid('chat-round'),...(entry?{entry}:{}),roleId:r.id,generation:++state.generation,sources:structuredClone(sources),quietUntil:state.quietUntil,replyDueAt:state.replyDueAt??state.quietUntil,revisionKey:chatRevisionKey(r),sceneId:null,playId:null};
-  state.inFlight=batch;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.round;
+  state.inFlight=batch;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.paceActivityKey;delete state.round;
   return batch;
 }
 export function chatBatchValid(r:RoleData,batch:ChatBatch):boolean {

@@ -5993,8 +5993,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     let url='';try{
       if(m.mediaId){const blob=await mediaGet(m.mediaId);if(!blob)throw Error('本地照片不可用');if(!photoOwnerValid(world,r)||!getActiveMessages(r.chats).includes(m))return;url=URL.createObjectURL(blob);}
       const dialog=photoDialog(title);
-      dialog.innerHTML='<header><h2>'+title+'</h2></header>'+(url?'<img class="full-chat-photo" src="'+esc(url)+'" alt="真实照片">':'<div class="photo-description-paper">'+esc(m.photoDescription||m.caption||'没有保存照片描写')+'</div>')+'<footer><button type="button" class="btn secondary" data-photo-close>关闭</button></footer>';
-      if(url)dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});dialog.addEventListener('click',e=>{if((e.target as Element).closest('[data-photo-close]'))dialog.close();});dialog.showModal();
+      dialog.innerHTML='<header><h2>'+title+'</h2></header>'+(url?'<img class="full-chat-photo" src="'+esc(url)+'" alt="真实照片">':'<div class="photo-description-paper">'+esc(m.photoDescription||m.caption||'没有保存照片描写')+'</div>')+'<footer><button type="button" class="btn secondary" data-photo-close>关闭</button><button type="button" class="btn secondary" data-photo-actions>消息操作</button></footer>';
+      if(url)dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});dialog.addEventListener('click',e=>{const target=e.target as Element;if(target.closest('[data-photo-close]'))dialog.close();if(target.closest('[data-photo-actions]')){dialog.close();if(photoOwnerValid(world,r))openBubbleActionSheet(r,m.id);}});dialog.showModal();
     }catch(error){if(url)URL.revokeObjectURL(url);notify(error instanceof Error?error.message:'无法读取照片');}
   }
 
@@ -6523,7 +6523,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(act==='startphonecall'){if(r)void startPhoneCall(r,b.dataset.panel==='videocall'?'video':'voice');return;}
     if(act==='openphonecallrecord'){if(r)openPhoneCallRecord(r,b.dataset.id||'');return;}
     if(act==='closebubbleactions'){closeBubbleActionSheet();return;}
-    if(act==='openbubbleactions'){if(r&&b.dataset.id)openBubbleActionSheet(r,b.dataset.id);return;}
+    if(act==='openbubbleactions'){if(r&&b.dataset.id){const m=getActiveMessages(r.chats).find(m=>m.id===b.dataset.id);if(m?.kind==='photo')void openChatPhoto(r,m.id);else openBubbleActionSheet(r,b.dataset.id);}return;}
     if(b.closest('#chat-bubble-action-sheet'))closeBubbleActionSheet();
     if(act==='reloadworld'){
       if(window.confirm('重新读取会关闭当前页面的未保存草稿。请先复制需要保留的内容。现在重新读取？'))location.reload();

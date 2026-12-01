@@ -144,7 +144,7 @@ async function main() {
       ['storage-recovery',offline,26,12],
       ['request-timeout',pages,16,22],
       ['data-protection',pages,17,0],
-      ['life-history',pages,22,12],
+      ['life-history',pages,23,13],
       ['phone-calls',pages,3,5],
       ['bilingual-chat',pages,1,1],
       ['chat-photos',pages,1,2],

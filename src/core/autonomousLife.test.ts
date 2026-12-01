@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';
+import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY,lifeTaskState} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';
 const at=new Date(2026,10,3,17).getTime(),hour=3600000;
 function fixture(id='actor'){const r=createRole('合成守档者','','航路记录者','寡言','古代海港');r.id=id;r.profile='整理航路笔记，和朋友伊洛熟识。';r.canonNotes='远征尚未开始。';r.chats=[];r.events=[];r.diaries=[];r.firstMessageState={status:'ready',updatedAt:at-4*hour};return r;}
 function prepare(r=fixture()){const task=claimLifeTask([r],r,at,true)!;assert.ok(task);return {r,task,p:prepareLifeTask(r,defaults().user,task)};}
@@ -43,4 +43,19 @@ test('a failed attempt before midnight still blocks the same role within the rol
  const r=fixture(),late=new Date(2026,10,3,23,50).getTime();r.firstMessageState!.updatedAt=late-4*hour;
  const first=claimLifeTask([r],r,late,true)!;assert.ok(first);first.status='failed';
  const restored=JSON.parse(JSON.stringify(r));assert.equal(claimLifeTask([restored],restored,late+4*hour,true),null);
+});
+
+test('explicit planning skips only wait gates and keeps occupancy and durable quota',()=>{
+ const r=fixture();r.chats=[{id:'recent',speaker:'char',text:'刚聊过。',at:at-1000}];
+ assert.equal(claimLifeTask([r],r,at,true),null);assert.match(lifeTaskState([r],r,at,true,true),/最近一小时/);
+ const t=claimLifeTask([r],r,at,true,[],true)!;assert.ok(t);
+ assert.equal(claimLifeTask([r],r,at,true,[t],true),null);
+ const occupied=fixture('occupied');occupied.scene={id:'scene',startedAt:at-1000,where:'港口',messages:[]};
+ assert.equal(claimLifeTask([occupied],occupied,at,true,[],true),null);
+});
+test('full fenced response is accepted and authoritative terminal state wins over stale receipt',()=>{
+ const x=prepare(),receipt=structuredClone(x.task),raw=response(x,[activity(at-hour)]);
+ assert.equal(commitLifeTask(x.r,x.task,x.p,'\x60\x60\x60json\n'+raw+'\n\x60\x60\x60',at).length,1);
+ assert.match(lifeTaskState([x.r],x.r,at,true,true,[receipt]),/已归档/);
+ const y=prepare();assert.throws(()=>commitLifeTask(y.r,y.task,y.p,'prefix '+raw,at));
 });

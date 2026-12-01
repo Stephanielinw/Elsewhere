@@ -2066,8 +2066,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
     }
   }
-  function pumpRoleLife():void {
-    if(document.hidden||lifeJournalError||lifeBusy||busy||diaryQueueBusy||proactiveBusy||activeChatRequests.size||!token.trim()||!canUseRealModel(data.settings)||data.settings.autonomousLife===false||now()-lifeLastCheck<60000)return;
+  function pumpRoleLife(requestedRoleId?:string):void {
+    if(document.hidden||modelPageHidden||!saveSession.current()||lifeJournalError||lifeBusy||busy||diaryQueueBusy||proactiveBusy||activeChatRequests.size||!token.trim()||!canUseRealModel(data.settings)||data.settings.autonomousLife===false||!requestedRoleId&&now()-lifeLastCheck<60000){if(requestedRoleId)notify(lifeJournalError||'当前无法推进：请检查 API、存档权限及其他正在运行的任务。');return;}
     lifeLastCheck=now();
     if(!navigator.locks){lifeJournalError='此浏览器无法安全协调多标签页，自动推进已暂停。';return;}
     lifeBusy=true;
@@ -2075,11 +2075,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!lock)return;
       let journal:LifeTask[];try{journal=await syncLifeBudget([...readLifeJournal(localStorage),...data.roles.flatMap(r=>r.lifeTasks||[])]);lifeClaims=journal;}catch{lifeJournalError='生活调用额度记录无法核验，自动推进已暂停。';return;}
       if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw){lifeJournalError='其他标签页更新了存档，请刷新后继续生活推进。';return;}
-      const roles=[...data.roles].sort((a,b)=>(a.id===data.selected?-1:b.id===data.selected?1:0));
+      const roles=requestedRoleId?data.roles.filter(r=>r.id===requestedRoleId):[...data.roles].sort((a,b)=>(a.id===data.selected?-1:b.id===data.selected?1:0));
       for(const r of roles){
-        if(isRoleInActiveFocus(r))continue;
+        if(isRoleInActiveFocus(r)||novelTasks.has(r.id)){if(requestedRoleId)notify('当前角色有正在进行的活动。');continue;}
         const previous=r.lifeTasks?structuredClone(r.lifeTasks):undefined;
-        const task=claimLifeTask(data.roles,r,now(),true,journal);if(!task)continue;
+        const task=claimLifeTask(data.roles,r,now(),true,journal,Boolean(requestedRoleId));if(!task){if(requestedRoleId)notify(lifeTaskState(data.roles,r,now(),true,lifeEnabled(),journal));continue;}
         try{if(!await reserveLifeAttempt(task,journal)){r.lifeTasks=previous;return;}}catch{r.lifeTasks=previous;lifeJournalError='生活额度无法可靠占用，未发送请求。';return;}
         journal=[...journal,task];lifeClaims=journal;
         try{writeLifeJournal(localStorage,journal);}catch{r.lifeTasks=previous;lifeJournalError='无法保存生活调用额度，未发送请求。';return;}
@@ -2099,7 +2099,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             return {raw:parseChatResponse(body),usage:body.usage};
           },controller.signal);
           maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
-          if(controller.signal.aborted||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeVersion(r)!==version||data.settings.autonomousLife===false||isRoleInActiveFocus(r))throw Error('生活来源或任务已变化');
+          if(controller.signal.aborted||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeStageOccupied(r)||novelTasks.has(r.id)||lifeVersion(r)!==version||data.settings.autonomousLife===false||isRoleInActiveFocus(r))throw Error('生活来源或任务已变化');
           task.transport='returned';if(received.usage)task.usage={...(Number.isSafeInteger(received.usage.prompt_tokens)&&received.usage.prompt_tokens!>=0?{input:received.usage.prompt_tokens}:{}),...(Number.isSafeInteger(received.usage.completion_tokens)&&received.usage.completion_tokens!>=0?{output:received.usage.completion_tokens}:{})};
           commitLifeTask(r,task,prepared,received.raw,now());
           if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活记录保存失败');
@@ -2111,7 +2111,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           try{maySave=maySave&&localStorage.getItem(STORAGE_KEY)===saveSession.raw;}catch{maySave=false;}
           task.status=controller.signal.aborted?'cancelled':'failed';
           // Never log a model body or arbitrary transport error into diagnostics.
-          task.error=controller.signal.aborted?'已取消或超时':error instanceof Error&&error.message==='生活记录保存失败'?'本地保存失败':'响应或来源未通过校验';
+          const reason=error instanceof Error?error.message:'';
+          const known=['生活响应不是完整JSON','生活意图身份或结构无效','生活意图时间或条件无效','生活意图引用无效','生活来源或任务已变化','生活记录保存失败','生活响应结构无效','生活任务未能保存','生活领取未确认','生活来源已变化'];
+          task.error=controller.signal.aborted?'已取消或超时':known.includes(reason)?reason:'响应或来源未通过校验';
           if(maySave)save();
           syslog('life','独立生活未归档，额度已占用，不自动重试',{roleId:r.id,code:task.status});
         }finally{
@@ -2121,7 +2123,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         }
         return;
       }
-    }).catch(()=>{lifeJournalError='生活任务协调失败，自动推进已暂停。';}).finally(()=>{lifeBusy=false;});
+    }).catch(()=>{lifeJournalError='生活任务协调失败，自动推进已暂停。';}).finally(()=>{lifeBusy=false;if(view==='monitor'&&role())render(false);});
   }
 
   function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean{return acceptPhoneMessages(r,[item],updateComposer);}
@@ -3881,7 +3883,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       </div>${renderFootprintCalendarDrawer(r,monitorDateKey)}
       <div class="footprints-list" data-testid="footprints-list">${list||`<div class="fp-empty-card" data-testid="footprint-calm-empty">${uiIcon('leaf')}<h3>这一天还没有留下记录</h3></div>`}</div>
       ${thoughts.length?`<details class="life-private" data-testid="life-private"><summary>随手记下的话</summary><p class="tiny muted">这是${esc(r.name)}自己记下的想法、计划或判断，不等于外部事实，也不表示已经告诉了你。</p>${thoughts.map(t=>`<p>${esc(t.text)}<br><time class="tiny muted">${esc(roleTime(t.at))}</time></p>`).join('')}</details>`:''}
-      <details class="life-settings" data-testid="life-settings"><summary>生活设置与记录</summary><p data-testid="life-state">${esc(state)}</p><p class="tiny muted">网页打开且条件合适时执行生活意图；错过或中断的活动不会补写成已完成。每角色每天及最近 24 小时最多 1 次生活请求，全应用每天及最近 24 小时最多 2 次；失败计入额度，不自动重试。每次生活输出上限 2400 token（原为 1200，单次可能更贵），不增加请求次数。手机和日记可在同次请求补录生活；补录与已保存计划的执行不占独立生活次数。</p>${(r.lifeTasks||[]).filter(t=>t&&typeof t==='object').slice(-3).map(t=>`<p class="tiny muted life-cost-row">${esc(t.dateKey)} · ${t.transport==='not-sent'?'确定未发送':t.transport==='returned'?'正文已返回':t.status==='attempted'||t.transport==='unknown'?'发送或结果未确认':'既有调用记录'} · 输出上限 ${tokenCount(t.outputTokenLimit??1200)} token${t.usage?` · 服务商实报：输入 ${tokenCount(t.usage.input)} / 输出 ${tokenCount(t.usage.output)}`:' · 服务商未提供实际用量'}；计费以服务商为准。</p>`).join('')}<button class="btn small secondary" data-action="toggleautonomouslife">${data.settings.autonomousLife===false?'恢复自动推进':'暂停自动推进'}</button></details>
+      <details class="life-settings" data-testid="life-settings"><summary>生活设置与记录</summary><p data-testid="life-state">${esc(state)}</p><p class="tiny muted">网页打开且条件合适时执行生活意图；错过或中断的活动不会补写成已完成。每角色每天及最近 24 小时最多 1 次生活请求，全应用每天及最近 24 小时最多 2 次；失败计入额度，不自动重试。每次生活输出上限 2400 token（原为 1200，单次可能更贵），不增加请求次数。手机和日记可在同次请求补录生活；补录与已保存计划的执行不占独立生活次数。</p>${(r.lifeTasks||[]).filter(t=>t&&typeof t==='object').slice(-3).map(t=>`<p class="tiny muted life-cost-row">${esc(t.dateKey)} · ${t.transport==='not-sent'?'确定未发送':t.transport==='returned'?'正文已返回':t.status==='attempted'||t.transport==='unknown'?'发送或结果未确认':'既有调用记录'} · 输出上限 ${tokenCount(t.outputTokenLimit??1200)} token${t.usage?` · 服务商实报：输入 ${tokenCount(t.usage.input)} / 输出 ${tokenCount(t.usage.output)}`:' · 服务商未提供实际用量'}；计费以服务商为准。</p>`).join('')}<button class="btn small secondary" data-action="runautonomouslife">安排接下来的生活（使用一次额度）</button><button class="btn small secondary" data-action="toggleautonomouslife">${data.settings.autonomousLife===false?'恢复自动推进':'暂停自动推进'}</button></details>
     </div>`);
   }
 
@@ -7277,6 +7279,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       return;
     }
+    if(act==='runautonomouslife'){const r=role();if(r)pumpRoleLife(r.id);return;}
     if(act==='toggleautonomouslife'){
       const previous=data.settings.autonomousLife;data.settings.autonomousLife=previous===false;
       if(!save()){data.settings.autonomousLife=previous;return;}

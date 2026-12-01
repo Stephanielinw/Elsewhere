@@ -5264,7 +5264,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let leavingPresets=false;
   window.addEventListener('beforeunload',(event)=>{captureDrafts();if(fruitManager.hasUnsaved()){event.preventDefault();event.returnValue='';}});
   function go(v: string,kind?:NovelKind,persist=true,settlingScene=false): void {
-    const owner=role();if(owner&&roleFrozen(owner)&&['novel','intermission','drama'].includes(v)){notify('角色休眠中，请先解除冻结');return;}
+    const freezeOwner=role();if(freezeOwner&&roleFrozen(freezeOwner)&&['novel','intermission','drama'].includes(v)){notify('角色休眠中，请先解除冻结');return;}
     const previousStage=(view==='novel'||view==='intermission')?(novelViewKind==='play'?role()?.play:role()?.scene):undefined;
     if(kind)novelViewKind=kind;
     if(v==='intermission')novelViewKind='play';

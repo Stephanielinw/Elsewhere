@@ -20,7 +20,7 @@ async function main(){
   const browser=await chromium.launch({ignoreDefaultArgs:['--disable-back-forward-cache'],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   const deadline=setTimeout(()=>{console.error('Life history suite exceeded its deadline');process.exitCode=1;void browser.close();},180000);
   let failures=0;
-  async function run(label,check,{live=false,hold=false,archiveFailure=false,basis=false,diary=false,tz='America/Los_Angeles',alter}={}){
+  async function run(label,check,{live=false,hold=false,archiveFailure=false,basis=false,diary=false,timeline=false,tz='America/Los_Angeles',alter}={}){
     if(process.env.TEST_CASE&&!label.includes(process.env.TEST_CASE))return;
     const ctx=await browser.newContext({...devices['iPhone 13'],ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:tz});
     await approveBackupImports(ctx);
@@ -45,7 +45,7 @@ async function main(){
           posts.push({kind:life?'life':wire.includes('【私人日记】')?'diary':'chat',body,wire});
           if(hold&&life)await gate;
           const task=life?JSON.parse(body.messages.at(-1).content):null;
-          const content=life?JSON.stringify({requestId:task.requestId,roleId:task.roleId,events:[{at:task.window.to-20*60000,action:'walk',durationMinutes:5,location:{sourceId:'profile:'+task.roleId,quote:'旧港口'}}]}):wire.includes('【私人日记】')?'合成历史日记。':'合成手机回复。';
+          const content=life&&timeline?JSON.stringify({requestId:task.requestId,roleId:task.roleId,life:[{id:'rest',from:task.missingElapsedMinutes[0][0],to:task.missingElapsedMinutes[0][0]+10,action:'rest'}]}):life?JSON.stringify({requestId:task.requestId,roleId:task.roleId,events:[{at:task.window.to-20*60000,action:'walk',durationMinutes:5,location:{sourceId:'profile:'+task.roleId,quote:'旧港口'}}]}):wire.includes('【私人日记】')?'合成历史日记。':'合成手机回复。';
           return route.fulfill({headers,json:{choices:[{finish_reason:'stop',message:{role:'assistant',content}}]}}).catch(()=>{});
         }
         if(req.method()==='GET'&&(new URL(dest).protocol==='file:'||new URL(dest).origin===new URL(url).origin))return route.continue();
@@ -281,6 +281,20 @@ async function main(){
       assert.equal((await t.owner()).lifeTasks.filter(task=>task.id===taskId).length,1);
       await t.p.clock.fastForward(120000);assert.equal(t.posts.length,1);
     },{live:true});
+    await run('standalone timeline catch-up and configurable cap survive reload without another POST',async t=>{
+      await wait(async()=>(await t.owner()).lifeTasks?.[0]?.status==='completed','timeline archived');
+      const record=(await t.owner()).events.find(e=>e.lifeRecord?.version===3);
+      assert.ok(record);assert.equal(record.lifeRecord.timeline.state,'ended');assert.equal(t.posts.length,1);
+      assert.ok(t.posts[0].wire.includes('missingElapsedMinutes'));
+      await t.monitor();assert.equal(await t.lifeCards.count(),1);
+      await t.p.getByTestId('life-settings').locator('summary').click();
+      await t.p.locator('[data-action=lifedailylimit][data-limit="8"]').click();
+      assert.equal(JSON.parse(await t.raw()).settings.lifeDailyLimit,8);
+      await t.reload();await t.monitor();
+      assert.equal(JSON.parse(await t.raw()).settings.lifeDailyLimit,8);
+      assert.deepEqual((await t.owner()).events.find(e=>e.id===record.id),record);
+      await t.p.clock.fastForward(120000);assert.equal(t.posts.length,1);
+    },{live:true,timeline:true});
     await run('another writer updating the world blocks stale profile saves while preserving history',async t=>{
       const b=await t.ctx.newPage();b.setDefaultTimeout(8000);
       try{

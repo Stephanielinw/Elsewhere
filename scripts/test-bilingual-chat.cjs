@@ -35,6 +35,9 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
   const world=defaults();world.worldTimeZone='America/Los_Angeles';const r=createRole('合成双语角色','','馆员','谨慎','虚构港口'),other=createRole('另一角色','','馆员','安静','虚构港口');
   for(const role of [r,other]){role.chats=[];role.events=[];role.diaries=[];role.diaryTasks=[];role.lifeAt=at;role.lastDiaryCheckDay='2026-11-30';role.firstMessageState={status:'ready',updatedAt:at};}
   r.id='bilingual-fixture';other.id='other-fixture';r.chats=[{id:'legacy',speaker:'char',kind:'chat',text:'旧消息',at:at-86400000-1000,status:'active'}];
+  // A historical message otherwise legitimately schedules a diary POST.
+  r.diaries=[{id:'prior-diary',speaker:'char',source:'manual',dateKey:'2026-11-29',at:at-86400000,text:'既有测试日记。'}];
+  r.proactive={attempts:[{id:'prior-contact',roleId:r.id,topicId:'none',topic:'',topicVersion:'',chatVersion:'',at,status:'skipped'}],sentTopics:[]};
   r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};
   world.roles=[r,other];world.selected=null;world.settings={...world.settings,mode:'api',endpoint,model:'mock-bilingual',autonomousLife:false};
   await p.goto(url);await p.evaluate(({key,world,endpoint})=>{localStorage.setItem(key,JSON.stringify(world));localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'SYNTHETIC_BILINGUAL'}));},{key,world,endpoint});

@@ -13,7 +13,7 @@ function openBudget():Promise<IDBDatabase> {
  });
 }
 /** The receipt is never removed or refunded, even if the page closes before fetch. */
-async function accessBudget(prior:LifeTask[],candidate?:LifeTask):Promise<{tasks:LifeTask[];claimed:boolean}> {
+async function accessBudget(prior:LifeTask[],candidate?:LifeTask,limit=2):Promise<{tasks:LifeTask[];claimed:boolean}> {
  for(const task of prior)decodeLifeJournal({version:1,tasks:[task]});
  prior=[...new Map(prior.map(t=>[t.id,t])).values()];
  if(candidate)decodeLifeJournal({version:1,tasks:[candidate]});
@@ -25,7 +25,7 @@ async function accessBudget(prior:LifeTask[],candidate?:LifeTask):Promise<{tasks
   request.onsuccess=()=>{
    try{
     const saved=decodeLifeJournal(request.result),tasks=[...new Map([...prior,...saved].map(t=>[t.id,t])).values()];
-    const claimed=!!candidate&&lifeQuotaAvailable(tasks,candidate.roleId,candidate.at);
+    const claimed=!!candidate&&lifeQuotaAvailable(tasks,candidate.roleId,candidate.at,limit);
     if(claimed)tasks.push(structuredClone(candidate!));
     journal.put({version:1,tasks},key);result={tasks,claimed};
    }catch{reason='生活额度记录不可验证，自动推进已暂停';tx.abort();}
@@ -35,4 +35,4 @@ async function accessBudget(prior:LifeTask[],candidate?:LifeTask):Promise<{tasks
  });}finally{db.close();}
 }
 export async function syncLifeBudget(prior:LifeTask[]):Promise<LifeTask[]> {return (await accessBudget(prior)).tasks;}
-export async function reserveLifeAttempt(task:LifeTask,prior:LifeTask[]):Promise<boolean> {return (await accessBudget(prior,task)).claimed;}
+export async function reserveLifeAttempt(task:LifeTask,prior:LifeTask[],limit=2):Promise<boolean> {return (await accessBudget(prior,task,limit)).claimed;}

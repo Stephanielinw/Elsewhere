@@ -591,6 +591,7 @@ export interface SystemLogRecord {
 
 export interface ApiSettings {
   autonomousLife?:boolean;
+  lifeDailyLimit?:number;
   mode: 'demo' | 'api';
   endpoint: string;
   model: string;

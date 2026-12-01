@@ -18,7 +18,7 @@ export interface TimelineEntry {
 }
 export interface TimelineTicket {
  id:string;roleId:string;zone:string;at:number;start:number;end:number;cutoff:number;gaps:Span[];historyStart?:number;
- profile:PersonalSource;life:boolean;mode:'chat'|'diary'|'thought';
+ profile:PersonalSource;life:boolean;mode:'chat'|'diary'|'thought'|'life';
 }
 interface Aux {
  requestId?:unknown;roleId?:unknown;life?:unknown;thought?:unknown;thoughts?:unknown;
@@ -71,14 +71,14 @@ function missingSpans(from:number,to:number,occupied:Span[]):Span[] {
 
 export function prepareTimeline(data:AppData,r:RoleData,at:number,id:string,mode:TimelineTicket['mode'],dateKey?:string,through=Infinity) {
  const zone=data.worldTimeZone,limit=completionLimit(data.settings,mode==='diary'?'diary':'chat');
- if(!validWorldZone(zone)||!Object.keys(limit).length)return;
+ if(!validWorldZone(zone)||mode!=='life'&&!Object.keys(limit).length)return;
  const {startMs:start,endMs}=worldDay(dateKey||worldDate(at,zone),zone);
  const end=endMs+1,cutoff=Math.min(end,at,through),life=mode!=='thought'&&data.settings.autonomousLife!==false;
  if(mode==='diary'&&!life)return;
  const occupied=life?recordedSpans(r,cutoff):[];
- const previousStart=life&&mode==='chat'?worldDay(worldDate(start-1,zone),zone).startMs:start;
+ const previousStart=life&&(mode==='chat'||mode==='life')?worldDay(worldDate(start-1,zone),zone).startMs:start;
  const onPreviousDay=(ts:number)=>ts>=previousStart&&ts<start;
- const historyStart=mode==='chat'&&(occupied.some(([a,b])=>a<start&&b>previousStart)||
+ const historyStart=(mode==='chat'||mode==='life')&&(occupied.some(([a,b])=>a<start&&b>previousStart)||
   r.events.some(e=>e.lifeRecord?.timeline&&onPreviousDay(e.lifeRecord.timeline.generatedAt))||
   r.chats.some(m=>m.status!=='retracted'&&onPreviousDay(m.at)))?previousStart:start;
  const gaps=life?missingSpans(historyStart,cutoff,occupied).flatMap(([a,b])=>{
@@ -102,6 +102,14 @@ ${facts}
  return {ticket,instruction,limit:increaseLimit(data.settings,mode==='diary'?'diary':'chat',extra),extra};
 }
 
+// Standalone catch-up shares the same event validation and ledger as chat/diary.
+export function prepareLifeTimeline(data:AppData,r:RoleData,from:number,to:number,id:string,blocked:Span[]=[]):TimelineTicket|undefined {
+ const prepared=prepareTimeline(data,r,to,id,'life');if(!prepared||!prepared.ticket.life||!Number.isFinite(from)||from>to)return;
+ const t=prepared.ticket;
+ const floor=Math.max(from,t.historyStart??t.start);
+ t.gaps=missingSpans(floor,to,[...recordedSpans(r,to),...blocked]).flatMap(([a,b])=>{const start=Math.ceil((a-t.start)/minute),end=Math.floor((b-t.start)/minute);return start<end?[[start,end] as Span]:[];}).slice(0,24);
+ return t;
+}
 export function increaseLimit(settings:ApiSettings,mode:'chat'|'diary',extra:number) {
  const limit=completionLimit(settings,mode),bounded=Math.max(0,Math.min(1536,extra));
  return limit.max_tokens?{max_tokens:limit.max_tokens+bounded}:limit.max_completion_tokens?{max_completion_tokens:limit.max_completion_tokens+bounded}:limit;
@@ -149,7 +157,7 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
   ticket.start>ticket.cutoff||ticket.cutoff>ticket.at||ticket.at>at||ticket.cutoff>ticket.end||ticket.end-ticket.start>26*3600000||
   !Array.isArray(ticket.gaps)||ticket.gaps.some(gap=>!Array.isArray(gap)||gap.length!==2||!gap.every(Number.isInteger)))return result;
  const historyStart=ticket.historyStart??ticket.start;
- if(ticket.historyStart!==undefined&&(ticket.mode!=='chat'||!Number.isFinite(historyStart)||historyStart>=ticket.start||ticket.start-historyStart>26*3600000))return result;
+ if(ticket.historyStart!==undefined&&((ticket.mode!=='chat'&&ticket.mode!=='life')||!Number.isFinite(historyStart)||historyStart>=ticket.start||ticket.start-historyStart>26*3600000))return result;
  const claimsPlaces=r.events.map(e=>e.where).filter((s):s is string=>!!s&&s.length>=2);
  const occupied=[...recordedSpans(r,at),...blocked];
  const declaredAction=(Object.keys(actions) as Action[]).find(action=>

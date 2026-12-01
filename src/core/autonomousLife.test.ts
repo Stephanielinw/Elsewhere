@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY,lifeTaskState} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';
+import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY,lifeTaskState,lifeQuotaAvailable} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';
 const at=new Date(2026,10,3,17).getTime(),hour=3600000;
 function fixture(id='actor'){const r=createRole('合成守档者','','航路记录者','寡言','古代海港');r.id=id;r.profile='整理航路笔记，和朋友伊洛熟识。';r.canonNotes='远征尚未开始。';r.chats=[];r.events=[];r.diaries=[];r.firstMessageState={status:'ready',updatedAt:at-4*hour};return r;}
 function prepare(r=fixture()){const task=claimLifeTask([r],r,at,true)!;assert.ok(task);return {r,task,p:prepareLifeTask(r,defaults().user,task)};}
@@ -58,4 +58,19 @@ test('full fenced response is accepted and authoritative terminal state wins ove
  assert.equal(commitLifeTask(x.r,x.task,x.p,'\x60\x60\x60json\n'+raw+'\n\x60\x60\x60',at).length,1);
  assert.match(lifeTaskState([x.r],x.r,at,true,true,[receipt]),/已归档/);
  const y=prepare();assert.throws(()=>commitLifeTask(y.r,y.task,y.p,'prefix '+raw,at));
+});
+
+test('configurable global cap still preserves per-role rolling-day reservation',()=>{
+ const a=fixture('a'),b=fixture('b'),c=fixture('c');
+ const x=claimLifeTask([a,b,c],a,at,true)!;const y=claimLifeTask([a,b,c],b,at,true)!;
+ assert.equal(lifeQuotaAvailable([x,y],c.id,at),false);assert.equal(lifeQuotaAvailable([x,y],c.id,at,4),true);
+ assert.equal(lifeQuotaAvailable([x,y],a.id,at,16),false);
+});
+test('standalone catch-up uses shared timeline and cannot overwrite existing intervals',()=>{
+ const r=fixture();const data=defaults();data.roles=[r];data.worldTimeZone='America/Los_Angeles';
+ const task=claimLifeTask([r],r,at,true)!;const p=prepareLifeTask(r,data.user,task,data);
+ assert.ok(p.timeline);const t=p.timeline!,gap=t.gaps.find(([a,b])=>b-a>=10)!;assert.ok(gap);
+ const payload=JSON.stringify({requestId:task.id,roleId:r.id,life:[{id:'rest',from:gap[0],to:gap[0]+10,action:'rest'}]});
+ const events=commitLifeTask(r,task,p,payload,at);assert.equal(events.length,1);assert.equal(events[0].lifeRecord?.version,3);
+ assert.equal(collectRoleLife(r,at).events.length,1);assert.throws(()=>commitLifeTask(r,task,p,payload,at));
 });

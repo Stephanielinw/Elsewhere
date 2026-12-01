@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaults,normalizeAndMigrateData,createRole} from './defaults';
+import {builtinStickers,stickerCatalog,stickerPrompt,stickerMessageFields,splitStickerBubbles,validateStickerPacks} from './stickers';
+import {collectReferencedMediaIds} from './media';
+import {validateStoredWorld} from './storageSession';
+import {applyGeneratedFirstMessage} from './firstMessage';
+test('shared sticker catalog preserves old uploads, custom media and independent chat history',()=>{
+ const d=defaults(),a=createRole('A','','','',''),b=createRole('B','','','','');
+ a.chats=[{id:'old',speaker:'me',kind:'sticker',mediaId:'old-media',caption:'旧表情',text:'原文',at:1}];b.chats=[];d.roles=[a,b];
+ normalizeAndMigrateData(d);assert.equal(d.stickerPacks?.[0].items[0].mediaId,'old-media');
+ assert.equal(a.chats[0].text,'原文');assert.deepEqual(b.chats,[]);
+ normalizeAndMigrateData(d);assert.equal(d.stickerPacks?.[0].items.length,1);
+ a.chats=[];assert(stickerCatalog(d).some(s=>s.mediaId==='old-media'));
+ d.stickerPacks!.push({id:'custom',name:'新系列',items:[{id:'custom-1',caption:'小猫',mediaId:'new-media'}]});
+ validateStickerPacks(d.stickerPacks);assert(collectReferencedMediaIds(d).includes('new-media'));assert(collectReferencedMediaIds(d).includes('old-media'));
+ assert.equal(stickerCatalog(d).length,9);assert.equal(builtinStickers.length,7);assert(!stickerCatalog(d).some(s=>s.id==='dog-cover'));
+ const prompt=stickerPrompt(d);assert(prompt.includes('custom-1'));assert(!prompt.includes('new-media'));assert(!prompt.includes('原文'));
+ const restored=normalizeAndMigrateData(JSON.parse(JSON.stringify(d)));assert.deepEqual(restored.stickerPacks,d.stickerPacks);
+ assert.throws(()=>validateStoredWorld({...d,stickerPacks:[{id:'bad',name:'bad',items:[{id:'dog-shock',mediaId:'x',caption:'a'}]}]}));
+});
+test('character stickers become semantic rich messages; unknown IDs and mixed markup rejected',()=>{
+ const d=defaults(),r=createRole('B','','','','');r.chats=[];r.events=[];
+ d.stickerPacks=[{id:'custom',name:'系列',items:[{id:'custom-1',caption:'小猫',mediaId:'abc'}]}];
+ const bubbles=splitStickerBubbles(d,'你好\n[[STICKER: dog-shock]]|||[[STICKER: custom-1]]',s=>s.trim().split('\n'));
+ assert.equal(bubbles.length,3);assert.deepEqual(stickerMessageFields(d,bubbles[1]),{kind:'sticker',text:'[发送表情包：小金毛 · 震惊]',sticker:'dog-shock',caption:'小金毛 · 震惊'});
+ assert.equal(stickerMessageFields(d,bubbles[2]).mediaId,'abc');
+ assert.throws(()=>splitStickerBubbles(d,'[[STICKER: nonexistent]]',s=>[s]));assert.throws(()=>splitStickerBubbles(d,'mixed [[STICKER: dog-shock]]',s=>[s]));
+ const created=applyGeneratedFirstMessage(r,bubbles,100,s=>stickerMessageFields(d,s));
+ assert.equal(created[2].kind,'sticker');assert.equal(r.events[2].detail,'[发送表情包：小猫]');assert.equal(created[0].text,'你好');
+});

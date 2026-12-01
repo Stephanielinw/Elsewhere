@@ -90,7 +90,8 @@ export function buildFirstMessagePrompt(
 export function applyGeneratedFirstMessage(
   role: RoleData,
   bubbles: string[],
-  nowTs = Date.now()
+  nowTs = Date.now(),
+  decorate:(text:string)=>Partial<ChatMessage>=()=>({})
 ): ChatMessage[] {
   const clean = bubbles.map((b) => String(b || '').trim()).filter(Boolean);
   const created: ChatMessage[] = [];
@@ -104,13 +105,14 @@ export function applyGeneratedFirstMessage(
       kind: 'chat',
       proactive: true,
       status: 'active',
+      ...decorate(clean[i]),
     };
     role.chats.push(msg);
     role.events.push({
       id: makeUid('ev'),
       kind: 'chat',
       title: `${role.name}发来首条消息`,
-      detail: clean[i],
+      detail: msg.text,
       at,
       speaker: 'char',
       messageId: msg.id,

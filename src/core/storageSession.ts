@@ -1,5 +1,6 @@
 import {DEFAULT_API_SETTINGS,STORAGE_KEY,normalizeAndMigrateData} from './defaults';
 import {normalizeApiBase} from './modelDiscovery';
+import {validateStickerPacks} from './stickers';
 
 type Store=Pick<Storage,'getItem'|'setItem'>;
 export const SAVE_ACCESS_EVENT='elsewhere-save-access';
@@ -36,6 +37,7 @@ export function validateStoredWorld(value:unknown):Record<string,unknown> {
   if(typeof maxTokens!=='number'||!Number.isSafeInteger(maxTokens)||maxTokens<=0)throw Error('输出预算必须是正整数');
   if(autonomousLife!==undefined&&typeof autonomousLife!=='boolean')throw Error('生活推进开关必须是布尔值');
   if(!arrays(value,['customFrames','customFonts','bubblePresets','logs']))throw Error('存档列表无效');
+  validateStickerPacks(value.stickerPacks);
   if(value.sharedTasks!==undefined&&(!object(value.sharedTasks)||!arrays(value.sharedTasks,['ddl','todo'])))throw Error('待办结构无效');
   if(value.focus!=null){
     const focus=value.focus;

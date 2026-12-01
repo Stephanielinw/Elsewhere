@@ -52,7 +52,8 @@ import {appearanceTheme} from './core/appearance';
 import {createTerminalAppearance,appearanceFontFamily,hydrateAppearanceFont} from './terminalAppearance';
 import {completionLimit} from './core/outputBudget';
 import {estimateTextTokens} from './core/contextBudget';
-import {uploadedStickers} from './core/stickers';
+import {stickerPacks,stickerById,stickerPrompt,splitStickerBubbles,stickerMessageFields,validateStickerPacks} from './core/stickers';
+import {dogStickerCover,dogStickerImage} from './stickerAssets';
 import {migrateUntouchedNainDemo,resetNainStart,NAIN_BACKUP_PREFIX} from './core/nainStart';
 import { createTerminalApi } from './terminalApi';
 import { createFruitManager } from './fruitManager';
@@ -80,6 +81,7 @@ import {
   createMediaSources,
   mediaGet,
   mediaPut,
+  mediaAddMany,
   stageBackupMedia,
 } from './core/media';
 import {
@@ -1777,6 +1779,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0):Promise<string> {
       const settings={...data.settings};
+      const stickerRule=stickerPrompt(data),system=messages.findIndex(m=>m.role==='system');
+      messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
         method:'POST',signal,
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
@@ -1806,7 +1810,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(r.chatTiming?.inFlight?.id===batch.id){reviseChatTiming(r,now());save();}
         return;
       }
-      const bubbles=splitChatBubbles(text,r);
+      const bubbles=splitPhoneBubbles(text,r);
       if(!bubbles.length)throw new Error('回复中没有有效的手机消息');
       const timingBefore=structuredClone(r.chatTiming),outboxBefore=r.pendingReplies;
       if(!completeChatBatch(r,batch))return;
@@ -1867,7 +1871,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(!save()){r.proactive=previous;r.personalThreads=privateBefore;throw new Error('私人关注未能保存');}
         return;
       }
-      const bubbles=splitChatBubbles(response.text,r);if(!bubbles.length)throw new Error('主动联系没有有效正文');
+      const bubbles=splitPhoneBubbles(response.text,r);if(!bubbles.length)throw new Error('主动联系没有有效正文');
       const outbox=r.pendingReplies,previous=structuredClone(r.proactive),base=now();
       r.pendingReplies=[...(outbox||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:'',replyTurnId:task.id,proactiveId:task.id,bubbles:[bubble],dueAt:base+i*240,...(i===bubbles.length-1&&response.payload?{personalReply:{ticket:personal.ticket,payload:response.payload}}:{})}))];
       finishProactive(r,task,'queued');
@@ -2451,6 +2455,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return bubbles.length ? bubbles : [String(text || '').trim()].filter(Boolean);
   }
 
+  function splitPhoneBubbles(text:string,r:RoleData):string[]{return splitStickerBubbles(data,text,chunk=>splitChatBubbles(chunk,r));}
+
   function deliverPending(r?:RoleData):boolean {
     if(!r?.pendingReplies?.length||!data.roles.includes(r))return false;
     const before=r.pendingReplies,chats=r.chats.length,events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
@@ -2463,9 +2469,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(job.dueAt>now()){remaining.push(job);continue;}
       const turnId=job.replyTurnId||job.id;
       for(const [index,bubble] of job.bubbles.entries()){
-        const at=now()+index,item:ChatMessage={id:uid(),speaker:'char',text:bubble,at,kind:'chat',replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
+        const at=now()+index,item:ChatMessage={id:uid(),speaker:'char',...stickerMessageFields(data,bubble),at,replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
         if(job.sceneReply&&index===job.bubbles.length-1)item.sceneReply=job.sceneReply;
-        r.chats.push(item);eMemory(r,bubble,'char','chat',at,item.id);
+        r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);
         if(r.firstMessageState?.status!=='ready')r.firstMessageState={status:'ready',updatedAt:at};
       }
       if(contact)recordProactiveDelivery(r,contact);
@@ -2986,6 +2992,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function bubbleContent(m: ChatMessage, r: RoleData): string {
     const qHtml = quoteBubbleHtml(m, r);
     if (m.kind === 'sticker') {
+      const builtin=dogStickerImage(m.sticker);
+      if(builtin&&!m.mediaId)return `${qHtml}<div class="image-sticker"><img src="${esc(builtin)}" alt="${esc(m.caption||'表情包')}" loading="lazy"><span>${esc(m.caption||'表情包')}</span></div>`;
       return m.mediaId
         ? `${qHtml}<div class="image-sticker"><img data-media-id="${esc(
             m.mediaId
@@ -3073,6 +3081,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     </section>`;
   }
 
+  let selectedStickerPack='builtin-dogs',stickerPackBusy=false;
+  function stickerImage(item:{id:string;mediaId?:string;caption:string}):string {
+    const src=dogStickerImage(item.id);
+    return `<img ${item.mediaId?'data-media-id="'+esc(item.mediaId)+'"':'src="'+esc(src)+'"'} alt="${esc(item.caption)}" loading="lazy">`;
+  }
   function chatDrawer(): string {
     if (!chatPanel) return '';
     const titles: Record<string, string> = {
@@ -3103,8 +3116,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起专注</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
     }
     if (chatPanel === 'sticker') {
-      const gallery=uploadedStickers(role()?.chats||[]);
-      return `<section class="chat-drawer" aria-label="表情包选择">${bar}${gallery.length?`<div class="sticker-grid">${gallery.map(item=>`<button data-action="senduploadedsticker" data-media-id="${esc(item.mediaId)}"><img data-media-id="${esc(item.mediaId)}" alt="${esc(item.caption)}"><small>${esc(item.caption)}</small></button>`).join('')}</div>`:'<p class="drawer-note">还没有表情包，上传你的第一张吧。</p>'}<label class="file-pick">${attachmentIcon('photo')} 上传你的表情包（PNG / JPG / GIF / WebP）<input type="file" id="sticker-upload" accept="image/png,image/jpeg,image/gif,image/webp" class="file-input"></label><input class="caption-field" id="sticker-caption" placeholder="自定义表情名字（可选）" maxlength="80" aria-label="表情包名字"></section>`;
+      const packs=stickerPacks(data),active=packs.find(p=>p.id===selectedStickerPack)||packs[0],creating=selectedStickerPack==='create';
+      const tabs='<div class="shared-sticker-tabs" aria-label="表情包系列"><button type="button" class="'+(creating?'active':'')+'" data-action="selectstickerpack" data-id="create" aria-label="新建表情包系列"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 20 4 12C-1 6 8 1 12 7c4-6 13-1 8 5z"/></svg></button>'+packs.map(p=>'<button type="button" data-action="selectstickerpack" data-id="'+esc(p.id)+'" class="'+(!creating&&p.id===active.id?'active':'')+'" aria-label="'+esc(p.name)+'">'+(p.id==='builtin-dogs'?'<img src="'+esc(dogStickerCover)+'" alt="">':stickerImage(p.items[0]))+'</button>').join('')+'</div>';
+      const body=creating?'<div class="shared-sticker-create"><p class="drawer-note">创建一次，所有角色都可以使用。不会自动发送。</p><input class="caption-field" id="sticker-pack-name" placeholder="系列名称" maxlength="80"><label class="file-pick">'+attachmentIcon('photo')+' 选择图片（最多 24 张，每张 8MB）<input type="file" id="sticker-pack-files" multiple accept="image/png,image/jpeg,image/gif,image/webp" class="file-input"></label><div id="sticker-pack-labels"></div><button type="button" class="minor-btn" data-action="createstickerpack">保存系列</button></div>':'<div class="sticker-grid">'+active.items.map(item=>'<button type="button" data-action="sendsharedsticker" data-id="'+esc(item.id)+'">'+stickerImage(item)+'<small>'+esc(item.caption)+'</small></button>').join('')+'</div>';
+      return '<section class="chat-drawer" aria-label="表情包选择">'+bar+tabs+body+'<p class="drawer-note">所有角色共享表情包库</p></section>';
     }
     if (chatPanel === 'photo') {
       return `<section class="chat-drawer" aria-label="发送照片">${bar}<p class="drawer-note">选择照片后直接发送。当前文字模型不能自动看懂图片，说明文字会传给角色。</p><input class="caption-field" id="photo-caption" placeholder="给照片写一句说明（可选）" maxlength="300"><label class="file-pick">${attachmentIcon(
@@ -5284,10 +5299,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const personal=preparePersonalReply(r,prompt,now(),makeUid('opening-private'));
       const raw=splitPersonalReply(await requestPhoneReply(r,personal.messages,controller.signal,'first-message')),rawText=raw.text;
       if(!data.roles.includes(r)||chatRevisionKey(r)!==revision||r.scene!==scene||r.play!==play)throw new Error('聊天状态已变化，首条消息未写入');
-      const bubbles = splitChatBubbles(rawText,r);
+      const bubbles = splitPhoneBubbles(rawText,r);
       if(!bubbles.length)throw new Error('模型未返回有效的手机消息');
       const chatsBefore=r.chats.length,eventsBefore=r.events.length,firstBefore=r.firstMessageState,privateBefore=r.personalThreads;
-      const created=applyGeneratedFirstMessage(r, bubbles, now());
+      const created=applyGeneratedFirstMessage(r, bubbles, now(),bubble=>stickerMessageFields(data,bubble));
       if(raw.payload)applyPersonalReply(r,personal.ticket,raw.payload,now(),created);
       if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.firstMessageState=firstBefore;r.personalThreads=privateBefore;offerUnstoredReply(bubbles.join('\n'));throw new Error('首条消息已返回，保存未确认；重新发送可能再次计费');}
       syslog('role', `${r.name} 已生成首条开场消息`);
@@ -5739,7 +5754,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function mediaNote(item: Partial<ChatMessage>): string {
     if (item.kind === 'sticker') {
       return item.caption
-        ? `[发送自定义表情包：${item.caption}]`
+        ? `[发送表情包：${item.caption}]`
         : `[发送表情包：${legacyStickerNames[item.sticker || ''] || '贴纸'}]`;
     }
     if (item.kind === 'packet') {
@@ -5773,6 +5788,26 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       else patchDynamicRegionsOnTick();
     }
     return true;
+  }
+
+  async function createSharedStickerPack(button:HTMLElement):Promise<void>{
+    if(stickerPackBusy||view!=='chat'||chatPanel!=='sticker'||selectedStickerPack!=='create'||!saveSession.current())return;
+    const world=data,owner=role(),name=($('#sticker-pack-name') as HTMLInputElement|null)?.value.trim()||'';
+    const files=Array.from(($('#sticker-pack-files') as HTMLInputElement|null)?.files||[]);
+    if(!owner||!name||!files.length||files.length>24)return notify('请填写系列名称并选择 1–24 张图片');
+    if(files.some(f=>!['image/png','image/jpeg','image/gif','image/webp'].includes(f.type)||!f.size||f.size>8*1024*1024))return notify('图片格式无效或超过 8MB');
+    const items=files.map((file,i)=>({id:makeUid('sticker'),mediaId:uid(),caption:(document.querySelector<HTMLInputElement>('[data-sticker-label="'+i+'"]')?.value.trim()||file.name.replace(/\.[^.]+$/,'')||'表情').slice(0,80)}));
+    const pack={id:makeUid('sticker-pack'),name:name.slice(0,80),items};
+    stickerPackBusy=true;(button as HTMLButtonElement).disabled=true;
+    try{
+      validateStickerPacks([...(world.stickerPacks||[]),pack]);
+      await mediaAddMany(items.map((item,i)=>({id:item.mediaId,blob:files[i]})));
+      if(data!==world||!saveSession.current())throw Error('世界存档已变化，未创建表情包');
+      const prior=world.stickerPacks;world.stickerPacks=[...(prior||[]),pack];
+      if(!save(world)){world.stickerPacks=prior;throw Error('共享表情包库保存未确认');}
+      selectedStickerPack=pack.id;if(view==='chat'&&chatPanel==='sticker')render(false);notify('表情包系列已保存，所有角色可用');
+    }catch(error){notify('创建失败：'+(error instanceof Error?error.message:String(error)));}
+    finally{stickerPackBusy=false;if(button.isConnected)(button as HTMLButtonElement).disabled=false;}
   }
 
   async function sendFileAttachment(
@@ -6031,13 +6066,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const response=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(promptMessages,timeline?.instruction),signal,'chat',undefined,timeline?.extra),controller.signal));
       const text=response.text;
       if(!data.roles.includes(r)||chatRevisionKey(r)!==revision||r.scene!==scene||r.play!==play||!getActiveMessages(r.chats).some(m=>m.id===id))return;
-      const bubbles=splitChatBubbles(text,r);
+      const bubbles=splitPhoneBubbles(text,r);
       if(!bubbles.length)throw new Error('回复中没有有效的手机消息');
       const before={chats:structuredClone(r.chats),events:structuredClone(r.events),messageRevisions:structuredClone(r.messageRevisions),pendingReplies:structuredClone(r.pendingReplies),firstMessageState:structuredClone(r.firstMessageState)};
       const sceneBefore=r.scene?structuredClone({where:r.scene.where,agreement:r.scene.agreement,locationEvidence:r.scene.locationEvidence}):null;
       const insertAt=Math.max(...plan.targetIds.map(target=>r.chats.findIndex(m=>m.id===target)))+1;
       if(!prepareRegenerateReply(r,'chat',id,now()).ok)return;
-      const turnId=makeUid('turn'),messages=bubbles.map((bubble,i):ChatMessage=>({id:uid(),speaker:'char',kind:'chat',text:bubble,at:plan.targetAt+i,status:'active',replyTurnId:turnId,replyTo:plan.sourceIds.at(-1),replySourceIds:plan.sourceIds}));
+      const turnId=makeUid('turn'),messages=bubbles.map((bubble,i):ChatMessage=>({id:uid(),speaker:'char',...stickerMessageFields(data,bubble),at:plan.targetAt+i,status:'active',replyTurnId:turnId,replyTo:plan.sourceIds.at(-1),replySourceIds:plan.sourceIds}));
       if(timeline)attachThoughts(r,messages,response.aux,attempt);
       r.chats.splice(insertAt,0,...messages);
       for(const item of messages)eMemory(r,item.text,'char','chat',item.at,item.id);
@@ -6163,10 +6198,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!current()||source()!==basis||attempts.at(-1)!==attempt||!compileSource||JSON.stringify(requestMessages(compileSource()))!==JSON.stringify(prompt))return;
       if(!saveSession.current()){curtainRecovery.set(p,reply);return;}
       const chats=r.chats.length,events=r.events.length;
-      for(const text of splitChatBubbles(reply,r)){
-        const id=uid(),replyAt=now();
-        r.chats.push({id,speaker:'char',text,at:replyAt,kind:'chat',status:'active',replyTurnId:attempt.id,playSource:{playId:p.id,endedAt,attemptId:attempt.id}});
-        eMemory(r,text,'char','chat',replyAt,id);
+      for(const text of splitPhoneBubbles(reply,r)){
+        const id=uid(),replyAt=now(),fields=stickerMessageFields(data,text);
+        r.chats.push({id,speaker:'char',...fields,at:replyAt,status:'active',replyTurnId:attempt.id,playSource:{playId:p.id,endedAt,attemptId:attempt.id}});
+        eMemory(r,fields.text,'char','chat',replyAt,id);
       }
       attempts[attempts.length-1]={...attempt,status:'archived'};
       if(!save()){
@@ -6355,9 +6390,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       return;
     }
-    if(act==='senduploadedsticker'){
-      const item=uploadedStickers(r?.chats||[]).find(item=>item.mediaId===b.dataset.mediaId);
-      if(item)void sendRichMessage({kind:'sticker',mediaId:item.mediaId,caption:item.caption});
+    if(act==='selectstickerpack'){if(stickerPackBusy)return;selectedStickerPack=b.dataset.id||'builtin-dogs';render(false);return;}
+    if(act==='createstickerpack'){void createSharedStickerPack(b);return;}
+    if(act==='sendsharedsticker'){
+      const item=stickerById(data,b.dataset.id||'');
+      if(item&&r)void sendRichMessage({kind:'sticker',sticker:item.id,mediaId:item.mediaId,caption:item.caption});
       return;
     }
     if (act === 'recordtoggle') {
@@ -7625,12 +7662,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         ($('#photo-caption') as HTMLInputElement | null)?.value || ''
       );
     }
-    if (el.id === 'sticker-upload') {
-      sendFileAttachment(
-        el.files?.[0],
-        'sticker',
-        ($('#sticker-caption') as HTMLInputElement | null)?.value || ''
-      );
+    if(el.id==='sticker-pack-files'){
+      const root=$('#sticker-pack-labels');if(root)root.innerHTML=Array.from(el.files||[]).slice(0,24).map((file,i)=>'<label class="sticker-label-row"><span>'+String(i+1)+'</span><input class="caption-field" data-sticker-label="'+i+'" maxlength="80" value="'+esc(file.name.replace(/\.[^.]+$/,'').slice(0,80))+'" aria-label="表情名称 '+String(i+1)+'"></label>').join('');
+      return;
     }
     if (el.id === 'audio-upload') {
       sendFileAttachment(

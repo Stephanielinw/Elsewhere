@@ -1,0 +1,11 @@
+import shock from './assets/stickers/dog-shock.png';
+import happy from './assets/stickers/dog-happy.png';
+import sleep from './assets/stickers/dog-sleep.png';
+import confused from './assets/stickers/dog-confused.png';
+import stars from './assets/stickers/dog-stars.png';
+import smug from './assets/stickers/dog-smug.png';
+import angry from './assets/stickers/dog-angry.png';
+import cover from './assets/stickers/dog-cover.png';
+export const dogStickerCover=cover;
+const assets:Record<string,string>={'dog-shock':shock,'dog-happy':happy,'dog-sleep':sleep,'dog-confused':confused,'dog-stars':stars,'dog-smug':smug,'dog-angry':angry};
+export const dogStickerImage=(id:unknown)=>typeof id==='string'&&Object.hasOwn(assets,id)?assets[id]:'';

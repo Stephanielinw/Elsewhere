@@ -585,7 +585,10 @@ export interface ApiSettings {
   temperature: number;
 }
 
+export interface StickerItem {id:string;caption:string;mediaId?:string}
+export interface StickerPack {id:string;name:string;items:StickerItem[]}
 export interface AppData {
+  stickerPacks?: StickerPack[];
   version: number;
   diaryWorldId?: string;
   worldTimeZone?:string;

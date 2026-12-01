@@ -2,6 +2,7 @@ import type { ApiSettings, AppData, RoleData } from './types';
 import { makeUid } from './revisions';
 import { initNewRoleFirstMessageState } from './firstMessage';
 import {safeBubbleCSS,BUBBLE_CSS_LIMIT} from './bubbleCss';
+import {migrateLegacyStickers} from './stickers';
 
 export const STORAGE_KEY = 'elsewhere-v01';
 export const DEFAULT_API_SETTINGS: Readonly<ApiSettings> = {
@@ -210,5 +211,6 @@ export function normalizeAndMigrateData(raw: unknown): AppData {
       r.footprintsByDate = {};
     }
   }
+  migrateLegacyStickers(data);
   return data;
 }

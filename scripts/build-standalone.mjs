@@ -15,7 +15,7 @@ const result = await esbuild.build({
   write: false,
   format: 'iife',
   target: ['es2020'],
-  loader: { '.css': 'empty' },
+  loader: { '.css': 'empty', '.png': 'dataurl' },
   minify: false,
   plugins: [{
     name: 'local-worker-source',

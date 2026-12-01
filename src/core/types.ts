@@ -454,6 +454,9 @@ export interface RoleData {
   meetingPlan?: MeetingPlan | null;
   messageRevisions?: MessageRevisionRecord[];
   firstMessageState?: FirstMessageState;
+  diaryCreatedAt?: number;
+  diaryMode?: 'active' | 'daily' | 'off';
+  diaryModeSince?: string;
   diaryTasks?: DiaryGenerationTask[];
   lastDiaryCheckDay?: string;
   footprintsByDate?: Record<string, DailyFootprintsArchive>;

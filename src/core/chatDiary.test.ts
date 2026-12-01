@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRole,defaults} from './defaults';
-import {buildCharacterDiaryPrompt,applyGeneratedCharacterDiary,getLocalDayBounds} from './diary';
+import {buildCharacterDiaryPrompt,applyGeneratedCharacterDiary,getLocalDayBounds,diaryDateEligible,listMissingDiaryDateKeys} from './diary';
 import {buildNativeContext} from './prompt';
 import {diaryEvidenceValid} from './diaryEvidence';
 import {createHash} from 'node:crypto';
@@ -113,4 +113,22 @@ test('synchronous diary fingerprints match SHA-256 across ASCII, multibyte and p
  for(const value of ['',null,'a'.repeat(53),'a'.repeat(54),'a'.repeat(55),'新来源'.repeat(120),['source',42]]){
   assert.equal(diaryFingerprint(value),createHash('sha256').update(JSON.stringify(value)).digest('hex'));
  }
+});
+
+test('ALIGN-10: creation boundary, closed dates, interaction and independent-life eligibility',()=>{
+ const r=fixture(),next=at+1;
+ r.diaryCreatedAt=getLocalDayBounds(day).startMs;
+ r.chats=[{id:'greeting',speaker:'char',text:'自动问候',at:at-5000}];
+ assert.equal(diaryDateEligible(r,day,next),false);
+ r.chats.push({id:'user',speaker:'me',text:'真实互动',at:at-1000});
+ assert.equal(diaryDateEligible(r,day,next),true);
+ assert.equal(diaryDateEligible(r,day,at),false);
+ assert.deepEqual(listMissingDiaryDateKeys(r,next),[day]);
+ r.diaryCreatedAt=next;
+ assert.equal(diaryDateEligible(r,day,next),false);
+ r.diaryCreatedAt=getLocalDayBounds(day).startMs;r.chats=[];r.diaryMode='daily';
+ assert.equal(diaryDateEligible(r,day,next),false);
+ r.events=[{id:'life',kind:'life',title:'整理材料',detail:'实际记录',at:at-1000,source:'manual',lifeEvidence:'confirmed',knownBy:[r.id]}];
+ assert.equal(diaryDateEligible(r,day,next),true);
+ r.diaryMode='off';assert.equal(diaryDateEligible(r,day,next),false);
 });

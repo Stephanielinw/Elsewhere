@@ -22,6 +22,8 @@ export function createRole(
 ): RoleData {
   return {
     id: makeUid('e'),
+    diaryCreatedAt: Date.now(),
+    diaryMode: 'active',
     name,
     emoji,
     job,

@@ -4,7 +4,7 @@ import photoAiAsset from './assets/chat-photo-ai.webp';
 import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
 import {voiceProvider} from './core/voiceProvider';
 import {roleFrozen,freezeRevision,freezeRequestCurrent,scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,claimFreezeFarewell,recordFreezeFarewell,freezePrompt,recordFreezeContext} from './core/roleFreeze';
-import {freezeDiaryDate} from './core/diary';
+import {freezeDiaryDate,diaryDateEligible} from './core/diary';
 import {remoteOnly,remoteContext,switchRemote,claimRemoteEvent,recordRemoteEvent,retryRemoteEvent,remoteEventInstruction,parseRemoteEvent} from './core/roleRemote';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
@@ -3600,7 +3600,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenDiary(): string {
     const r = role()!;
-    syncRoleDiaryTasks(r, data.settings, now(),{zone:activeWorldZone()});
     const entries = [...r.diaries]
       .filter((x) => x.speaker === diaryTab && !(x.speaker === 'char' && x.source === 'life'))
       .sort((a, b) => {
@@ -3637,8 +3636,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           : `<div class="hint">每天世界时间 00:00，系统会基于前一天真实发生的聊天、见面、共同专注与角色生活，由 AI 以 ${esc(
               r.name
             )} 的第一人称归档一篇私人日记。你读过日记，不等于角色知道你读过。</div>`
-      }${diaryTab==='char'&&!hasCharacterDiaryForDate(r,roleDate(now()))&&!pendingTasks.some(t=>t.dateKey===roleDate(now()))?
-        `<button type="button" class="btn small secondary" data-action="retrydiary" data-date="${esc(roleDate(now()))}" ${diaryQueueBusy?'disabled':''}>生成今日日记 · 截至此刻</button>`:''}${
+      }${diaryTab==='char'?`<div class="section">日记生成策略</div><div class="tabs">${(['active','daily','off'] as const).map(mode=>`<button type="button" data-action="diarymode" data-mode="${mode}" class="${(r.diaryMode||'active')===mode?'active':''}">${mode==='active'?'互动日记':mode==='daily'?'独立生活日记':'停止生成'}</button>`).join('')}</div><div class="hint">零点自动结算；关闭应用后下次打开自动检查。仅为已结束且有资格的日期生成；翻阅日记不会请求模型。</div>`:''}${
         diaryTab === 'char' && pendingTasks.length
           ? `<div class="section">待补写与生成状态 · ${pendingTasks.length} 篇</div>
              <div class="diary-task-list" data-testid="diary-task-list">
@@ -5632,17 +5630,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const zone=activeWorldZone(),today=roleDate(now()),isToday=dateKey===today;
     let bounds:ReturnType<typeof getLocalDayBounds>;
     try{bounds=getLocalDayBounds(dateKey,zone);}catch{return false;}
-    if(worldDate(bounds.startMs,zone)!==dateKey||dateKey>today||isToday&&!manualTrigger&&!onlyLocal)return false;
+    if(worldDate(bounds.startMs,zone)!==dateKey||dateKey>today||(!onlyLocal&&(isToday||!diaryDateEligible(r,dateKey,now(),zone))))return false;
     if(hasCharacterDiaryForDate(r,dateKey)){if(manualTrigger)notify('这一天已有归档日记，原文保留。');return true;}
     syncRoleDiaryTasks(r,world.settings,now(),{zone});
     let task=r.diaryTasks?.find(item=>item.dateKey===dateKey&&item.roleId===r.id);
-    if(!task&&isToday&&action==='recover'){
-      if(!token.trim()||!canUseRealModel(world.settings)){notify('请先在终端配置 API。');return false;}
-      const created=now();
-      task={id:uid(),roleId:r.id,dateKey,status:'pending',attempts:0,createdAt:created,updatedAt:created,cutoffAt:created};
-      (r.diaryTasks??=[]).push(task);
-      if(!save()){r.diaryTasks.pop();return false;}
-    }
     if(!task)return false;
     const through=task.cutoffAt??Infinity;
     const status=(state:DiaryTaskStatus,message?:string)=>{
@@ -5931,7 +5922,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           ...data.roles.filter((x) => x.id !== role()?.id),
         ];
         const candidates=orderedRoles.filter(r=>!roleFrozen(r)).flatMap(r=>(r.diaryTasks||[])
-          .filter(t=>!freezeDiaryDate(r,t.dateKey,activeWorldZone())&&(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
+          .filter(t=>diaryDateEligible(r,t.dateKey,now(),activeWorldZone())&&(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
           .map(task=>({r,task})));
         // Check unresolved writes before dispatching a different date or role.
         const next=candidates.find(({task})=>task.status!=='pending')||candidates[0];
@@ -7035,6 +7026,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       notify(`已将这篇日记分享给 ${r.name}`);
       return;
+    }
+    if(act==='diarymode'){
+      const mode=b.dataset.mode;
+      if(!r||diaryQueueBusy||(mode!=='active'&&mode!=='daily'&&mode!=='off'))return;
+      const before={diaryMode:r.diaryMode,diaryModeSince:r.diaryModeSince};
+      r.diaryMode=mode;r.diaryModeSince=roleDate(now());
+      if(!save()){restoreFields(r,before);notify('日记设置未保存。');return;}
+      render(false);return;
     }
     if (act === 'retrydiary'||act==='regeneratediary'||act==='viewdiaryresult') {
       const dateKey = b.dataset.date || '';

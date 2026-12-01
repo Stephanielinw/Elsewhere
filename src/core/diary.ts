@@ -261,7 +261,8 @@ export function collectDailyDiaryFacts(
   through = Infinity,
   zone?:string
 ): DailyDiaryFacts {
-  const { startMs, endMs, label, shortLabel } = getLocalDayBounds(dateKey,zone);
+  const { startMs: dayStart, endMs, label, shortLabel } = getLocalDayBounds(dateKey,zone);
+  const startMs = Math.max(dayStart, Number.isFinite(role.diaryCreatedAt) ? role.diaryCreatedAt! : dayStart);
 
   const cutoff=Math.min(endMs,through);
   const onDay=(m:ChatMessage)=>m.at>=startMs;
@@ -330,12 +331,10 @@ export function collectDailyDiaryFacts(
   // Note: A lone initial greeting generated automatically without user reply or interaction is still the character's own message,
   // whereas any 'me' message, scene, play, focus session, or shared diary is a confirmed two-way interaction.
   const hasUserChat = chatMessages.some((m) => m.speaker === 'me');
-  const hasAnyChat = chatMessages.length > 0;
   const hasUserInteraction =
     hasUserChat ||
-    hasAnyChat ||
-    sceneMsgCount > 0 ||
-    dramaMsgCount > 0 ||
+    sceneBlocks.some(b=>b.messages.some(m=>m.speaker==='me')) ||
+    playBlocks.some(b=>[...b.messages,...b.intermissionMessages].some(m=>m.speaker==='me')) ||
     focusEvents.length > 0 ||
     sharedUserDiaries.length > 0;
 
@@ -550,6 +549,17 @@ import {roleFrozen,freezeOverlaps} from './roleFreeze';
 export function freezeDiaryDate(r:RoleData,key:string,zone?:string):boolean{
  const {startMs,endMs}=getLocalDayBounds(key,zone);return freezeOverlaps(r,startMs,endMs+1);
 }
+// Read-only qualification: no model calls, no invented creation dates for old archives.
+export function diaryDateEligible(role:RoleData,key:string,nowTs=Date.now(),zone?:string):boolean {
+  if(role.diaryMode==='off'||!/^\d{4}-\d{2}-\d{2}$/.test(key))return false;
+  const today=zone?worldDate(nowTs,zone):toLocalDateKey(nowTs);
+  if(key>=today||!Number.isFinite(Date.parse(key+'T00:00:00Z'))||new Date(key+'T00:00:00Z').toISOString().slice(0,10)!==key||freezeDiaryDate(role,key,zone))return false;
+  const bounds=getLocalDayBounds(key,zone);
+  if(Number.isFinite(role.diaryCreatedAt)&&role.diaryCreatedAt!>bounds.endMs)return false;
+  const facts=collectDailyDiaryFacts(role,key,true,Infinity,zone);
+  if(facts.summary.hasUserInteraction)return true;
+  return role.diaryMode==='daily'&&(!role.diaryModeSince||key>=role.diaryModeSince)&&facts.lifeRoutines.length>0;
+}
 export function listMissingDiaryDateKeys(
   role: RoleData,
   nowTs = Date.now(),
@@ -613,7 +623,7 @@ export function listMissingDiaryDateKeys(
   }
 
   return Array.from(candidateDateKeys)
-    .filter(k=>Number.isFinite(Date.parse(k+'T00:00:00Z'))&&new Date(k+'T00:00:00Z').toISOString().slice(0,10)===k&&k<todayKey&&!hasCharacterDiaryForDate(role,k)&&!freezeDiaryDate(role,k,zone))
+    .filter(k=>Number.isFinite(Date.parse(k+'T00:00:00Z'))&&new Date(k+'T00:00:00Z').toISOString().slice(0,10)===k&&k<todayKey&&!hasCharacterDiaryForDate(role,k)&&diaryDateEligible(role,k,nowTs,zone))
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -648,7 +658,7 @@ export function syncRoleDiaryTasks(
   const missingKeys = new Set(
     listMissingDiaryDateKeys(role, nowTs, options.maxBackfillDays ?? 7,options.zone)
   );
-  if (options.ensureYesterday && !freezeDiaryDate(role,yesterdayKey,options.zone) && !hasCharacterDiaryForDate(role, yesterdayKey)) {
+  if (options.ensureYesterday && diaryDateEligible(role,yesterdayKey,nowTs,options.zone) && !hasCharacterDiaryForDate(role, yesterdayKey)) {
     missingKeys.add(yesterdayKey);
   }
 
@@ -683,6 +693,8 @@ export function syncRoleDiaryTasks(
   const byDate = new Map<string, DiaryGenerationTask>();
   for (const task of role.diaryTasks) {
     if (!task || !/^\d{4}-\d{2}-\d{2}$/.test(task.dateKey)) continue;
+    // Do not discard sent/uncertain/ready results or their receipts. Only prune untouched tasks.
+    if((task.status==='pending'||task.status==='awaiting_api')&&!task.attempts&&!task.requestAttempt&&!diaryDateEligible(role,task.dateKey,nowTs,options.zone))continue;
     const prev = byDate.get(task.dateKey);
     if (!prev || task.status === 'completed' || task.updatedAt > prev.updatedAt) {
       byDate.set(task.dateKey, task);
@@ -690,7 +702,7 @@ export function syncRoleDiaryTasks(
   }
 
   for (const dateKey of Array.from(missingKeys).sort()) {
-    const facts = collectDailyDiaryFacts(role, dateKey,false,Infinity,options.zone);
+    const facts = collectDailyDiaryFacts(role, dateKey,true,Infinity,options.zone);
     const existing = byDate.get(dateKey);
     if (existing) {
       existing.factSummary = facts.summary;

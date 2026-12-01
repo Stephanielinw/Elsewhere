@@ -18,7 +18,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
     if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
     assert.equal(req.method(),'POST');const body=req.postDataJSON();posts.push(body);
     const images=body.messages.flatMap(m=>Array.isArray(m.content)?m.content.filter(p=>p.type==='image_url'):[]);
-    assert.equal(images.length,posts.length===1?1:0);assert(images.every(p=>p.image_url.url.startsWith('data:image/jpeg;base64,')));
+    assert.equal(images.length,posts.length===1?1:0);if(posts.length===1){const imageMessage=body.messages.find(m=>Array.isArray(m.content)&&m.content.some(p=>p.type==='image_url'));assert.match(imageMessage.content[0].text,/^\[消息 ID=/);assert.match(imageMessage.content[0].text,/【应用消息时间：2026-11-30/);assert.match(imageMessage.content[0].text,/【本轮回复时钟：/);}assert(images.every(p=>p.image_url.url.startsWith('data:image/jpeg;base64,')));
     assert(body.messages.some(m=>typeof m.content==='string'&&m.content.includes('虚拟照片')));
     const content=JSON.stringify({bubbles:posts.length===1?[{original:'[[PHOTO: 桌上放着一杯咖啡。]]',zh:''},{original:'Good evening.',zh:'晚上好。'}]:[{original:'See you.',zh:'再见。'}]});
     return route.fulfill({headers,json:{choices:[{message:{role:'assistant',content},finish_reason:'stop'}]}});

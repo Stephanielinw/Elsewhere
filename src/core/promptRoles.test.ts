@@ -7,6 +7,7 @@ import {enqueueChat,prepareChatDue,claimChatBatch} from './chatScheduler';
 import {retractMessage} from './revisions';
 
 const at=Date.parse('2026-10-30T14:00:00Z');
+const withoutPhoneClock=(s:string)=>s.replace(/^【应用消息时间：[^\n]*】\n/,'').replace(/^【本轮回复时钟：[^\n]*】\n/,'');
 function fixture(){
  const data=defaults(),r=createRole('角色甲','','合成职业','轻快而有主见','测试地点');
  data.roles=[r];data.user.name='测试用户';data.preset=null;
@@ -24,7 +25,7 @@ test('native phone controls precede real conversation without a trailing system 
  assert.match(messages[0].content,/日常聊天只展示手机消息正文/);
  assert.match(messages[0].content,/独立的手机消息气泡/);
  assert.match(messages[0].content,/轻快而有主见/);
- assert.equal(messages[1].content,r.chats[0].text);assert.equal(messages.at(-1)?.content,r.chats[2].text);
+ assert.equal(withoutPhoneClock(messages[1].content),r.chats[0].text);assert.equal(withoutPhoneClock(messages.at(-1)!.content),r.chats[2].text);assert.match(messages[1].content,/^【应用消息时间：/);assert.match(messages.at(-1)!.content,/【本轮回复时钟：/);
  assert.ok(!messages[0].content.includes(r.chats[2].text));
 });
 test('batch inputs keep individual IDs, timestamps and quotes; controls stay before history',()=>{
@@ -51,7 +52,7 @@ test('active assistant claims remain in history and distinct summaries, while re
  r.chats=[{id:'bad',speaker:'char',text:claim,at,status:'active'}];
  r.events=[{id:'claim',kind:'chat',title:'角色甲说过',detail:'尚无其他证据确认这段说法；角色声称：'+claim,at,messageId:'bad',speaker:'char',knownBy:[r.id],status:'active'}];
  const before=buildMessagesForModel(data,r,'chat','格式规范',{nowTs:at+1000});
- assert.ok(before.some(m=>m.role==='assistant'&&m.content===claim));
+ assert.ok(before.some(m=>m.role==='assistant'&&withoutPhoneClock(m.content)===claim));
  assert.ok(before[0].content.includes(claim));
  retractMessage(r,'chat','bad',at+2000);
  const after=buildMessagesForModel(data,r,'chat','格式规范',{nowTs:at+3000});
@@ -63,7 +64,7 @@ test('explicit legacy tail system keeps its role and source data; scene controls
  const original=structuredClone(data.preset);
  const messages=buildMessagesForModel(data,r,'chat','真实测试输入',{nowTs:at+1000});
  assert.deepEqual(messages.at(-1),{role:'system',content:'显式旧预设控制'});
- assert.equal(messages.find(m=>m.content==='真实测试输入')?.role,'user');
+ assert.equal(messages.find(m=>withoutPhoneClock(m.content)==='真实测试输入')?.role,'user');
  assert.deepEqual(data.preset,original);
  data.preset=null;r.scene={id:'scene',where:'合成场景',startedAt:at,messages:[]};
  assert.deepEqual(buildMessagesForModel(data,r,'scene','测试',{nowTs:at+1000}).at(-1),{role:'system',content:'这是面对面的文字小说，仅描述自己和环境，不替用户行动。'});

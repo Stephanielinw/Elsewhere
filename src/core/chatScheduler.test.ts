@@ -127,3 +127,18 @@ test('a scheduled scene uses the original cutoff and a recovered preflight is kn
  retryChatTiming(restored);
  assert.equal(claimChatBatch(restored,90000,true)?.roundId,batch.roundId);
 });
+
+test('phone model payload binds source dates and current clock across midnight, without changing stored messages',()=>{
+ const data=defaults(),r=fixture();data.roles=[r];data.worldTimeZone='America/Los_Angeles';
+ const prev=Date.parse('2026-12-01T05:45:00Z'),sent=Date.parse('2026-12-01T18:24:00Z'),at=Date.parse('2026-12-01T18:42:00Z');
+ r.chats.push({id:'night-user',speaker:'me',text:'晚餐后头疼',at:prev-60000},{id:'night-ai',speaker:'char',text:'喝点水',at:prev},{id:'old-claim',speaker:'char',text:'我们刚才聊过晚餐',at:sent-120000});
+ send(r,'那是昨天，看看时间',sent);prepareChatDue(r,at,()=>0);const batch=claimChatBatch(r,at,true)!;assert.ok(batch);
+ const before=structuredClone(r),messages=buildChatBatchMessages(data,r,batch,at);
+ const historic=messages.find(m=>m.role==='assistant'&&m.content.endsWith('\n喝点水'))!;
+ assert.match(historic.content,/【应用消息时间：2026-11-30 21:45 GMT-8/);
+ const latest=messages.at(-1)!;assert.equal(latest.role,'user');assert.match(latest.content,/【本轮回复时钟：2026-12-01 10:42 GMT-8/);
+ assert.match(latest.content,/最后用户消息 2026-12-01 10:24 GMT-8/);
+ assert.match(messages.find(m=>m.content.endsWith('\n我们刚才聊过晚餐'))!.content,/距上一条消息 757 分钟/);
+ assert.ok(latest.content.endsWith('那是昨天，看看时间'));assert.match(messages[0].content,/角色之前的台词、估计或误解不是系统事实/);
+ assert.deepEqual(r,before);assert.ok(!r.chats.some(m=>m.text.includes('【应用消息时间：')));
+});

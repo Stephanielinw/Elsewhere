@@ -58,6 +58,8 @@ function invalidateDependentReplies(role:RoleData,scope:'chat'|'intermission',ms
   }
 }
 
+import {voiceProvider} from './voiceProvider';
+
 export function editMessage(
   role: RoleData,
   scope: RevisionScope,
@@ -77,6 +79,10 @@ export function editMessage(
   const msg = list.find((m) => m.id === messageId && m.status !== 'retracted');
   if (!msg) return { ok: false, reason: '未找到目标消息' };
   if(msg.photoKind==='gallery'||msg.kind==='photo'&&msg.mediaId)return {ok:false,reason:'真实照片不能编辑，请撤回后重新发送'};
+  if(scope==='chat'&&voiceProvider.parse(msg.text)){
+    newText=voiceProvider.format(voiceProvider.parse(newText)||newText);
+    if(!newText)return {ok:false,reason:'模拟语音内容无效'};
+  }
   const photoDescription=msg.photoKind==='virtual'?newText:undefined;
   if(photoDescription!==undefined){if(photoDescription.length>2000)return {ok:false,reason:'照片描写最多 2000 字'};newText=virtualPhotoFields(msg.speaker==='me'?'me':'char',photoDescription).text;}
   if (msg.text === newText) return { ok: false, reason: '内容未发生变化' };

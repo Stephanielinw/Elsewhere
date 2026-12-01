@@ -2,6 +2,7 @@ import {virtualPhotoFields,galleryPhotoText,resolvePhotoInputs,blobPhotoData,com
 import photoUserAsset from './assets/chat-photo-user.webp';
 import photoAiAsset from './assets/chat-photo-ai.webp';
 import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
+import {voiceProvider} from './core/voiceProvider';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
@@ -3111,6 +3112,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function bubbleContent(m: ChatMessage, r: RoleData): string {
     const qHtml = quoteBubbleHtml(m, r);
+    const simulated=(!m.kind||m.kind==='chat')?voiceProvider.parse(m.text):'';
+    if(simulated)return `${qHtml}<div class="voice-attachment simulated-voice"><div class="voice-title">${attachmentIcon('voice')} <span>模拟语音</span></div><div class="attachment-caption">${esc(simulated)}</div>${m.speaker==='char'&&m.translationZh&&m.translationZh!==simulated?`<div class="chat-reading-translation" lang="zh-Hans">${esc(voiceProvider.parse(m.translationZh)||m.translationZh)}</div>`:''}</div>`;
     if (m.kind === 'sticker') {
       const builtin=dogStickerImage(m.sticker);
       if(builtin&&!m.mediaId)return `${qHtml}<div class="image-sticker"><img src="${esc(builtin)}" alt="${esc(m.caption||'表情包')}" loading="lazy"><span>${esc(m.caption||'表情包')}</span></div>`;
@@ -3260,7 +3263,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         <button type="button" class="minor-btn" data-action="discard-voice-recovery" data-id="${id}">移除恢复项</button>
       `:'浏览器尚未交付录音结尾，无法确认录音完整。'}</div>`).join('');
       return `<section class="chat-drawer" aria-label="发送语音">${bar}
-        <p class="drawer-note">点击录音，再点击结束并发送；也可以选择音频文件。请允许浏览器使用麦克风。</p>
+        <p class="drawer-note">模拟语音 · 输入你想说的话，可用括号描述语气或停顿。不调用麦克风。</p>
+        <textarea class="caption-field" id="simulated-voice-text" rows="3" maxlength="2000" placeholder="（嗓音沙哑）刚醒，怎么了？" aria-label="模拟语音内容"></textarea>
+        <button type="button" class="minor-btn" data-action="sendsimulatedvoice" ${voiceOperation?'disabled':''}>发送模拟语音</button>
+        <p class="drawer-note">旧版真实音频附件（保留原能力，不接入实时语音服务）。点击录音，再点击结束并发送；也可以选择音频文件。</p>
         <input class="caption-field" id="voice-caption" placeholder="可选：语音的文字内容（角色才能理解）" maxlength="800">
         <div class="voice-actions">
           <button data-action="recordtoggle" class="record-btn" ${waiting||finishing?'disabled':''}>${attachmentIcon('voice')} ${label}</button>
@@ -6588,6 +6594,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const item=stickerById(data,b.dataset.id||'');
       if(item&&r)void sendRichMessage({kind:'sticker',sticker:item.id,mediaId:item.mediaId,caption:item.caption});
       return;
+    }
+    if(act==='sendsimulatedvoice'){
+      if(!r||view!=='chat'||chatPanel!=='voice'||voiceOperation||!saveSession.current())return;
+      const input=$<HTMLTextAreaElement>('#simulated-voice-text');
+      const text=voiceProvider.format(input?.value||'');
+      if(!text)return notify('请输入有效模拟语音内容（最多 2000 字，不含消息分隔标记）');
+      sendRichMessage({kind:'chat',text},r);return;
     }
     if (act === 'recordtoggle') {
       if(voiceOperation?.phase==='recording')stopRecording();

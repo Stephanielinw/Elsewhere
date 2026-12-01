@@ -1,0 +1,3 @@
+# ALIGN-07B · Remote-only interaction
+
+Independent per-role switch, no user-entered reason. Start/end events are authored once by the model and persisted with the original message and reader translation. Retry is explicit after an attempted request. While remote-only, chat and phone remain usable, actual scene entry is blocked; play remains independent. The switch is rejected during an active scene or model interaction to preserve existing archives. Frozen roles retain the setting. Historical diary/life context uses its time boundary. Tests cover core transitions, reload, chat and model event start/end. Release requires passing the new frozen-dist suite. No ALIGN-08 or time bug changes.

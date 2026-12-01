@@ -1,6 +1,7 @@
 import type {ChatBatch,ChatMessage,ChatTimingState,RoleData} from './types';
 import {getActiveMessages,makeUid} from './revisions';
 import {roleFrozen} from './roleFreeze';
+import {remoteOnly} from './roleRemote';
 export type {ChatBatch} from './types';
 export const CHAT_QUIET_MS=60000;
 export const chatRevisionKey=(r:RoleData)=>JSON.stringify((r.messageRevisions||[]).filter(rev=>rev.scope==='chat').map(rev=>rev.id));
@@ -34,6 +35,7 @@ export function chatSceneEntry(state:ChatTimingState|undefined):ChatBatch['entry
   return entry==='scheduled'||entry==='immediate'?entry:undefined;
 }
 export function setChatScene(r:RoleData,at:number):boolean {
+  if(remoteOnly(r))return false;
   const state=chatTiming(r);
   if(!canChooseChatScene(state,at))return false;
   const round=state.round||={id:makeUid('chat-round')};
@@ -61,7 +63,8 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
   delete state.blocked;delete state.error;
   const sources=state.pending.map(id=>getActiveMessages(r.chats).find(m=>m.id===id&&m.speaker==='me')).filter((m):m is ChatMessage=>Boolean(m)).sort((a,b)=>a.at-b.at);
   if(!sources.length)return null;
-  const entry=immediate?'immediate':chatSceneEntry(state);
+  if(immediate&&remoteOnly(r))return null;
+  const entry=remoteOnly(r)?undefined:immediate?'immediate':chatSceneEntry(state);
   const batch:ChatBatch={id:makeUid('chat-batch'),roundId:state.round?.id||makeUid('chat-round'),...(entry?{entry}:{}),roleId:r.id,generation:++state.generation,sources:structuredClone(sources),quietUntil:state.quietUntil,replyDueAt:state.replyDueAt??state.quietUntil,revisionKey:chatRevisionKey(r),sceneId:null,playId:null};
   state.inFlight=batch;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.round;
   return batch;

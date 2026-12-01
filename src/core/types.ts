@@ -403,6 +403,7 @@ export interface CustomAvatarFrame {
 }
 
 export interface RoleData {
+  remote?: import('./roleRemote').RemoteState;
   freeze?: import('./roleFreeze').RoleFreezeState;
   lifePlans?:RoleLifePlan[];
   lifeTasks?:LifeTask[];

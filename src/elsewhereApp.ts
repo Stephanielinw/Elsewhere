@@ -3035,7 +3035,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const r=op.owner,c=op.card.callRecord!,valid=()=>callOwned(op)&&c.status===(opening?'dialing':'connected');
     try{
       const input=opening?'玩家正在拨打你的'+callLabel(c.kind)+'。请判断是否接听。':'在刚刚接通的电话中继续回应玩家最后一次实际发言。';
-      const messages=await compileRequest(r,'chat',options=>compileNativeConversation(op.world,r,'chat',input,{...options,nowTs:now(),openingTask:input}),valid);
+      const messages=await compileRequest(r,'chat',options=>compileNativeConversation(op.world,r,'chat',input,{...options,nowTs:now(),openingTask:input}),valid,{signal:op.controller.signal});
       if(!valid())return;
       const contract=callPrompt(c.kind,opening),system=messages.findIndex(m=>m.role==='system');
       const history=callTurns(r,c.id).slice(-24).map(m=>({role:m.speaker==='me'?'user':'assistant',content:m.text}));
@@ -3065,13 +3065,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }finally{
       op.busy=false;
       if(livePhone===op){
-        if(!callOwned(op)&&['dialing','connected'].includes(op.card.callRecord!.status)){closePhoneDialog(op);return;}
+        if(!callOwned(op)&&['dialing','connected'].includes(op.card.callRecord!.status)){endPhoneCall(op,'interrupted','连接或存档状态已变化');return;}
+        if(!['dialing','connected'].includes(op.card.callRecord!.status)&&activeChatRequests.get(r.id)===op.controller)activeChatRequests.delete(r.id);
         renderPhoneCall(op);
       }
     }
   }
   async function startPhoneCall(r:RoleData,kind:PhoneCallKind):Promise<void>{
-    if(livePhone||busy||diaryQueueBusy||lifeBusy||activeChatRequests.has(r.id)||r.chatTiming?.inFlight||r.chatTiming?.pending.length||r.pendingReplies?.length||r.scene||r.play||isRoleInActiveFocus(r))return notify('当前有未完成的互动，请完成后再拨打');
+    if(livePhone||r.chats.some(m=>m.callRecord&&['dialing','connected'].includes(m.callRecord.status))||busy||diaryQueueBusy||lifeBusy||activeChatRequests.has(r.id)||r.chatTiming?.inFlight||r.chatTiming?.pending.length||r.pendingReplies?.length||r.scene||r.play||isRoleInActiveFocus(r))return notify('当前有未完成的互动，请完成后再拨打');
     if(!token.trim()||!canUseRealModel(data.settings)||!checkWriteAccess())return notify('请先连接真实 API，再拨打模拟电话');
     const card=createCallCard(uid(),kind,now());r.chats.push(card);
     if(!save()){r.chats.pop();return;}

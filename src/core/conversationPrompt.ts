@@ -69,7 +69,10 @@ function bindPhoneClock(result:ConversationCompilation,context:ConversationConte
    if(lastAi)meta+='；上次角色发言 '+label(lastAi.at)+'（'+elapsed(lastAi.at,context.now)+' 分钟前）';
    meta+='。旧消息中的相对日期以各自发送时间解释；不能把旧活动、睡眠或告别当作此刻状态。只输出角色短信正文，不复述这些元数据。】\n';
   }
-  m.content=meta+m.content;
+  // Keep the authenticated current-input ID prefix at byte zero: the vision
+  // resolver attaches image bytes only to this exact, uniquely owned message.
+  const boundary=m.sourceId==='current-input'&&m.content.startsWith('[消息 ID='+source.id+';')?m.content.indexOf('\n'):-1;
+  m.content=boundary>=0?m.content.slice(0,boundary+1)+meta+m.content.slice(boundary+1):meta+m.content;
  });
 }
 

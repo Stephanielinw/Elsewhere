@@ -1,0 +1,3 @@
+# ALIGN-06 · Voice provider boundary
+
+Default simulated voice follows Parallel: [[VOICE: transcript]], no microphone, audio synthesis or audio API; original text remains the memory source and translation is display-only. Calls keep their existing simulated lifecycle, descriptions and pre-made images. Existing Elsewhere audio attachments and their recovery paths are retained, separate from simulated messages. The provider is a narrow text boundary for this baseline; real-time voice, audio model deployment, cloning and live generated video are not implemented or enabled. Future providers require an independently approved contract for audio transport, cancellation, consent and memory provenance.

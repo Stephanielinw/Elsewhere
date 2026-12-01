@@ -3,6 +3,8 @@ import photoUserAsset from './assets/chat-photo-user.webp';
 import photoAiAsset from './assets/chat-photo-ai.webp';
 import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
 import {voiceProvider} from './core/voiceProvider';
+import {roleFrozen,freezeRevision,freezeRequestCurrent,scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,claimFreezeFarewell,recordFreezeFarewell,freezePrompt,recordFreezeContext} from './core/roleFreeze';
+import {freezeDiaryDate} from './core/diary';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
@@ -1382,6 +1384,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function roleTime(at:number){return roleDate(at)+' '+worldHour(at,activeWorldZone());}
   function activity(r: RoleData, t: number) {
     const raw = routine(r, t),a=raw.label==='当前活动未确认'?{...raw,label:'还没有新的生活记录',where:'',doing:'等待生活更新'}:raw;
+    if(roleFrozen(r,t))return {...a,label:'角色休眠中',where:'',doing:'已暂停角色生活推进'};
     if(awaitingNainOpening(r))return {...a,label:'等待首条消息',where:r.place,doing:'尚未开始正式互动'};
     const f = activeFocus();
     if (
@@ -1739,7 +1742,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }finally{applyingSceneReplies.delete(ticket.requestId);}
   }
   function resumeLocalSceneReplies(r:RoleData):void {
-    if(!saveSession.current())return;
+    if(!saveSession.current()||roleFrozen(r))return;
     for(const item of [...r.chats,...(r.scene?.messages||[])])if(item.sceneReply)void applySavedSceneReply(r,item);
   }
   type RequestPromptOptions=NativePromptOptions&{preset:FruitPreset;presetId:string};
@@ -1763,20 +1766,21 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     });
   }
   async function compileRequest(r:RoleData,kind:'chat'|'scene'|'play'|'intermission',build:(options:RequestPromptOptions)=>ConversationCompilation,valid:()=>boolean,novel?:{signal:AbortSignal;stage?:(phase:NovelPhase)=>void}){
+    if(roleFrozen(r))throw Error('角色休眠中，请先解除冻结');
     let skipLegacyOnce=true;
     while(true){
       const mode=kind==='scene'?'meeting':kind==='play'?'theatre':kind;
       novel?.stage?.('preparing');
       const snapshot=novel?await readModelBeforeDeadline(signal=>loadRequestPreset(mode,r.id,signal),novel.signal,false,30_000):await loadRequestPreset(mode,r.id);
       novel?.stage?.('compiling');
-      if(!valid())throw new Error('请求来源已变化，未发送');
+      if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
       try{
         const compileStarted=performance.now();
         const compilation=build({profile:snapshot.profile,skipLegacyOnce:true,preset:snapshot.preset,presetId:snapshot.actualPresetId,elsewherePreset:snapshot.elsewherePreset});
         if(novel?.stage)syslog('novel-lifecycle','预设编译完成',{roleId:null,mode:kind,compileMs:Math.round(performance.now()-compileStarted),promptMessages:compilation.messages.length,estimatedInputTokens:estimateTextTokens(compilation.messages.map(m=>m.content).join('\n')),requestedCharacters:snapshot.profile.length.max,presetId:snapshot.actualPresetId});
         promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r,data.preset),skipLegacyOnce)}:{})});
         const messages=requestMessages(compilation);
-        if(!valid())throw new Error('请求来源已变化，未发送');
+        if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
         return messages;
       }catch(error){
         if(novel||!(error instanceof ConversationCompileError))throw error;
@@ -1791,7 +1795,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const stickerRule=stickerPrompt(data)+bilingualChatContract,system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const world=data,connection=apiConnectionVersion,credential=token;
-      const valid=()=>data===world&&world.roles.includes(r)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
+      const revision=freezeRevision(r);
+      const valid=()=>data===world&&world.roles.includes(r)&&freezeRequestCurrent(r,revision)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
       const wire=await resolvePhotoInputs(messages,r,photoSources,async id=>blobPhotoData(await mediaGet(id)),valid);
       if(!valid())throw Error('请求来源已改变，未发送');
       const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
@@ -1802,7 +1807,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const trace=promptTraces.get(r.id);if(trace?.mode==='chat')trace.sentAt=now();
       chatTyping.add(r.id);
       if(view==='chat'&&role()?.id===r.id)patchDynamicRegionsOnTick();
-      return extra?parseChatResponse(await readChatResponseBody(await pendingResponse),true):readChatResponse(await pendingResponse);
+      const reply=extra?parseChatResponse(await readChatResponseBody(await pendingResponse),true):await readChatResponse(await pendingResponse);
+      if(!valid())throw Error('请求来源已改变，回复未归档');return reply;
   }
 
   async function runChatBatch(r:RoleData,batch:ChatBatch):Promise<void> {
@@ -1815,7 +1821,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!data.roles.includes(r)||!chatBatchValid(r,batch))return;
       if(prepared)includeScenePromptTrace(r);
       const usedIds=new Set(compiled.value?.messages.flatMap(m=>m.sourceIds||[])||[]);
-      const personal=preparePersonalReply(r,prepared?.messages||messages,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
+      const freezeText=freezePrompt(r),freezeContext=freezeText?{revision:freezeRevision(r),scheduleId:r.freeze?.schedule?.id,reconnect:!!r.freeze?.reconnect&&!r.freeze.reconnect.explanation}:undefined;
+      const initial=prepared?.messages||messages;
+      const contextual=freezeText?[{role:'system',content:freezeText},...initial]:initial;
+      const personal=preparePersonalReply(r,contextual,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
       const timeline=prepareTimeline(data,r,now(),batch.id,'chat');
       const privateReply=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',undefined,timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal));
       const extracted=splitSceneReply(privateReply.text),text=extracted.text;
@@ -1828,7 +1837,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const timingBefore=structuredClone(r.chatTiming),outboxBefore=r.pendingReplies;
       if(!completeChatBatch(r,batch))return;
       const turnId=makeUid('turn'),base=now();
-      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&privateReply.payload?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
+      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&freezeContext?{freezeContext}:{}),...(i===bubbles.length-1&&privateReply.payload?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
       if(!save()){r.chatTiming=timingBefore;r.pendingReplies=outboxBefore;offerUnstoredReply(bilingualRecovery(bubbles));throw new Error('回复已返回，保存未确认；重新发送可能再次计费');}
       deliverPending(r);
     }catch(error){
@@ -1842,12 +1851,78 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
+
+  /** Save a detached candidate first. Stale operations keep the old object and cannot commit to the new role. */
+  function commitRoleFreeze(owner:RoleData,at:number,frozen:boolean,refresh=true):boolean{
+    if(!saveSession.current()||!data.roles.includes(owner))return false;
+    const next=structuredClone(owner),index=data.roles.indexOf(owner),oldFocus=data.focus;
+    if(frozen){
+      if(!enterFreeze(next,at))return false;
+      try{
+        if(next.scene){const cutoff=Math.max(at,next.scene.startedAt,...next.scene.messages.map(m=>m.at));archiveMeeting(next,cutoff,()=>true);}
+        if(next.play){const p=next.play;p.endedAt=Math.max(at,p.startedAt,...p.messages.map(m=>m.at),...(p.intermissionMessages||[]).map(m=>m.at));delete p.intermissionQueue;next.plays.push(p);next.play=null;}
+        for(const m of callCardsForFreeze(next))finishCallCard(m,'interrupted',Math.max(at,m.callRecord!.connectedAt??m.callRecord!.startedAt),'角色已休眠');
+        for(const p of next.lifePlans||[])for(const step of p.intents){if(step.status==='pending'||step.status==='running'){step.status=step.status==='pending'?'expired':'interrupted';step.reason='角色休眠，未确认完成';}}
+        for(const e of next.events){const rec=e.lifeRecord,t=rec?.timeline;if(!rec||!t)continue;if(t.state==='pending')t.state='expired';else if(t.state==='running'){if(at<=t.from)t.state='expired';else{t.state='interrupted';rec.until=Math.min(rec.until,at);}}}
+        for(const task of next.lifeTasks||[])if(task.status==='attempted'){task.status='cancelled';task.error='角色休眠，未归档';}
+        if(next.firstMessageState?.status==='generating')next.firstMessageState={status:'failed',error:'角色休眠，请解除冻结后手动重试',updatedAt:at};
+        for(const task of next.diaryTasks||[])if(task.status==='generating'){task.status='uncertain';task.lastError='角色休眠，旧请求可能已发送';task.updatedAt=at;}
+        next.lifeAt=at;
+        if(oldFocus?.active&&isRoleInActiveFocus(owner,oldFocus.active)){
+          const copy=structuredClone(oldFocus),f=copy.active!;
+          f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
+          f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);
+          if(f.ownerId===owner.id)f.ownerId=f.participantRoleIds[0]||null;
+          f.companion=f.participantRoleIds.length>0;data.focus=copy;
+        }
+      }catch(error){data.focus=oldFocus;notify(error instanceof Error?error.message:'冻结未保存');return false;}
+    }else if(!leaveFreeze(next,at))return false;
+    data.roles[index]=next;
+    if(!save()){data.roles[index]=owner;data.focus=oldFocus;return false;}
+    if(frozen){
+      activeChatRequests.get(owner.id)?.abort();activeChatRequests.delete(owner.id);chatTyping.delete(owner.id);
+      if(novelTasks.cancel(owner.id)&&data.selected===owner.id)busy=false;
+      if(owner.play)intermissionOperations.get(owner.play)?.abort();
+      if(livePhone?.owner===owner)closePhoneDialog(livePhone,false);
+      if(voiceOperation?.owner===owner)leaveVoicePanel();
+      if(data.selected===owner.id){setChatPanel('');quotingMessage=null;editingMessageId=null;if(['novel','intermission','drama'].includes(view))view='chat';}
+    }
+    if(refresh&&data.selected===owner.id)render(false);
+    return true;
+  }
+  const callCardsForFreeze=(r:RoleData)=>r.chats.filter(m=>m.callRecord&&['dialing','connected'].includes(m.callRecord.status));
+  function pumpFreezeDeadlines(refresh=true):void{
+    for(const r of [...data.roles]){const plan=r.freeze?.schedule;if(plan&&plan.at<=now())commitRoleFreeze(r,plan.at,true,refresh);}
+  }
+  async function pumpFreezeFarewell():Promise<void>{
+    if(document.hidden||modelPageHidden||busy||diaryQueueBusy||lifeBusy||proactiveBusy||activeChatRequests.size||!saveSession.current()||!token.trim()||!canUseRealModel(data.settings))return;
+    const r=data.roles.find(r=>!roleFrozen(r)&&!r.scene&&!r.play&&!isRoleInActiveFocus(r)&&!r.chatTiming?.pending.length&&!r.chatTiming?.inFlight&&!r.pendingReplies?.length&&r.freeze?.schedule?.farewell&&!r.freeze.schedule.farewellText&&!r.freeze.schedule.attemptedAt&&r.freeze.schedule.at-now()<=30*60000);
+    if(!r)return;
+    const before=structuredClone(r.freeze),ticket=claimFreezeFarewell(r,now());if(!ticket)return;
+    if(!save()){r.freeze=before;return;}
+    const controller=new AbortController();activeChatRequests.set(r.id,controller);
+    const valid=()=>data.roles.includes(r)&&freezeRequestCurrent(r,ticket.revision)&&r.freeze?.schedule?.id===ticket.id&&!controller.signal.aborted;
+    try{
+      const messages=await compileRequest(r,'chat',options=>compileNativeConversation(data,r,'chat','',{...options,nowTs:now(),openingTask:'角色即将暂时离开。根据关系自然发送一次离别手机消息，不虚构玩家发言或已经发生的事情。'+freezePrompt(r)}),valid);
+      if(!valid())return;
+      const reply=await readModelBeforeDeadline(signal=>requestPhoneReply(r,messages,signal,'chat',undefined,0,[],valid),controller.signal);
+      if(!valid())return;
+      const rows=splitPhoneBubbles(reply,r);if(!rows.length)return;
+      const chats=r.chats.length,events=r.events.length,prior=structuredClone(r.freeze),turnId=uid(),at=now();
+      const fields=rows.map(row=>bilingualFields(data,row));
+      if(!recordFreezeFarewell(r,ticket,fields.map(f=>f.text).join('\n'),at))return;
+      for(const field of fields){const id=uid();r.chats.push({id,speaker:'char',...field,at,status:'active',replyTurnId:turnId});eMemory(r,field.text,'char','chat',at,id);}
+      if(!save()){r.chats.length=chats;r.events.length=events;r.freeze=prior;}
+    }catch{/* Durable attempted marker prevents automatic rebilling. */}
+    finally{if(activeChatRequests.get(r.id)===controller){activeChatRequests.delete(r.id);chatTyping.delete(r.id);}if(role()===r&&view==='chat')patchDynamicRegionsOnTick();}
+  }
+
   function pumpChatSchedules():void {
     if(!saveSession.current())return;
     const backstage=role()?.play,queue=backstage?.intermissionQueue;
     if(view==='intermission'&&!document.hidden&&backstage?.paused&&Array.isArray(queue?.ids)&&queue.ids.length&&!queue.blocked&&queue.dueAt<=now())void requestIntermissionReply(false);
     for(const r of data.roles){
-      if(!r.chatTiming||livePhone?.owner===r)continue;
+      if(roleFrozen(r)||!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
@@ -1917,7 +1992,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let lifeBusy=false,lifeLastCheck=0,lifeController:AbortController|null=null,lifeJournalError='';
   let lifeClaims:LifeTask[]=[];
   const lifeEnabled=()=>data.settings.autonomousLife!==false;
-  const lifeVersion=(r:RoleData)=>JSON.stringify([r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes]);
+  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes]);
   function storedLifeVersion(id:string):string {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null') as AppData|null;
     const r=stored?.roles?.find(r=>r.id===id);if(!r)throw Error('生活来源已变化');return lifeVersion(r);
@@ -1932,7 +2007,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function pumpLifeExecution():void {
     if(document.hidden||modelPageHidden||!saveSession.current())return;
     for(const r of data.roles){
-      if(!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
+      if(roleFrozen(r)||!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
       const before={plans:structuredClone(r.lifePlans),events:structuredClone(r.events),tasks:structuredClone(r.lifeTasks)};
       const available=lifeEnabled()&&!isRoleInActiveFocus(r)&&!novelTasks.has(r.id)&&!(livePhone?.owner===r&&livePhone.card.callRecord?.status==='connected');
       const current=now(),timelineChanged=advanceTimeline(r,current,available,timelineFocusSpans(r,current));
@@ -1966,11 +2041,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const controller=new AbortController();lifeController=controller;
         try{
           task.transport='not-sent';
-          if(!data.roles.includes(r)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||!lifeEnabled()||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
+          if(!data.roles.includes(r)||roleFrozen(r)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||!lifeEnabled()||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
           const prepared=prepareLifeTask(r,data.user,task),settings={...data.settings},credential=token;version=lifeVersion(r);
           if(storedLifeVersion(r.id)!==version)throw Error('生活来源已变化');
           syslog('life','独立生活推进已开始',{roleId:r.id,taskId:task.id});
-          if(modelPageHidden||controller.signal.aborted)throw Error('请求未派发');
+          if(modelPageHidden||roleFrozen(r)||controller.signal.aborted)throw Error('请求未派发');
           task.transport='unknown';task.dispatchedAt=now();if(!save())throw Error('生活领取未确认');
           const received=await readModelBeforeDeadline(async signal=>{
             const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:LIFE_MAX_OUTPUT,stream:false})});
@@ -1978,7 +2053,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             return {raw:parseChatResponse(body),usage:body.usage};
           },controller.signal);
           maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
-          if(controller.signal.aborted||!maySave||!data.roles.includes(r)||lifeVersion(r)!==version||data.settings.autonomousLife===false||isRoleInActiveFocus(r))throw Error('生活来源或任务已变化');
+          if(controller.signal.aborted||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeVersion(r)!==version||data.settings.autonomousLife===false||isRoleInActiveFocus(r))throw Error('生活来源或任务已变化');
           task.transport='returned';if(received.usage)task.usage={...(Number.isSafeInteger(received.usage.prompt_tokens)&&received.usage.prompt_tokens!>=0?{input:received.usage.prompt_tokens}:{}),...(Number.isSafeInteger(received.usage.completion_tokens)&&received.usage.completion_tokens!>=0?{output:received.usage.completion_tokens}:{})};
           commitLifeTask(r,task,prepared,received.raw,now());
           if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活记录保存失败');
@@ -2005,7 +2080,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean{return acceptPhoneMessages(r,[item],updateComposer);}
   function acceptPhoneMessages(r:RoleData,items:ChatMessage[],updateComposer=true):boolean {
-    if(!items.length||!data.roles.includes(r)||!saveSession.current())return false;
+    if(!items.length||roleFrozen(r)||!data.roles.includes(r)||!saveSession.current())return false;
     const item=items[0];
     if(livePhone?.owner===r){notify('请先结束当前通话');return false;}
     const timing=r.chatTiming;
@@ -2044,7 +2119,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       focusLiveOperation?.session===f||!canUseRealModel(world.settings)||!saveSession.current())return;
     const roleItem=world.roles.find(r=>r.id===roleId);
     const moment=f.moments.find(m=>m.id===momentId&&m.roleId===roleId);
-    if(!roleItem||!moment||moment.aiAttempt||!f.participantRoleIds?.includes(roleId))return;
+    if(!roleItem||roleFrozen(roleItem)||!moment||moment.aiAttempt||!f.participantRoleIds?.includes(roleId))return;
 
     const settings=world.settings,credential=token,connection=apiConnectionVersion,epoch=modelPageEpoch;
     const elapsedMin=Math.max(1,Math.round(focusElapsed(f)/60000));
@@ -2058,7 +2133,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const operation={world,session:f};
     focusLiveOperation=operation;
     const current=()=>data===world&&activeFocus()===f&&f.status==='running'&&
-      focusLiveOperation===operation&&epoch===modelPageEpoch&&world.roles.includes(roleItem)&&
+      focusLiveOperation===operation&&epoch===modelPageEpoch&&!roleFrozen(roleItem)&&world.roles.includes(roleItem)&&
       f.participantRoleIds?.includes(roleId)&&f.moments.includes(moment)&&moment.aiAttempt===attempt&&basis()===source;
     try {
       if(!current()||connection!==apiConnectionVersion||settings!==world.settings||credential!==token||!saveSession.current())return;
@@ -2109,7 +2184,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     ensureFocusData();
     const rec = world.focus?.completed.find(item => item.id === sessionId);
     const membership = [...(rec?.participantRoleIds || [])];
-    const participants = new Map(world.roles.filter(r => membership.includes(r.id)).map(r => [r.id, r]));
+    const participants = new Map(world.roles.filter(r => membership.includes(r.id)&&!roleFrozen(r)).map(r => [r.id, r]));
     if (!rec || !participants.size) return;
     if (!canUseRealModel(world.settings)) {
       if (manualTrigger) notify('尚未连接可用 API，原专注小结已保留。');
@@ -2173,6 +2248,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const roleItem = participants.get(roleId)!;
         const current = currentRecord();
         if (!current) return;
+        if(roleFrozen(roleItem)||!world.roles.includes(roleItem)){failure='角色状态已变化，小结未发送';break;}
         if (!connectionCurrent()) {failure = '连接或存档已变化，已停止发送剩余小结。';break;}
 
         const prompt = buildFocusSummaryAiPrompt(roleItem, current);
@@ -2337,7 +2413,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       false
     );
     const invitedRoleIds = [...(data.focus!.draftInvitedRoleIds || [])].filter(
-      (id) => data.roles.some((r) => r.id === id)
+      (id) => data.roles.some((r) => r.id === id&&!roleFrozen(r))
     );
 
     const session = createActiveFocusSession({
@@ -2476,7 +2552,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function splitPhoneBubbles(text:string,r:RoleData){return parseBilingualChat(data,splitSceneReply(text).text,chunk=>splitChatBubbles(chunk,r));}
 
   function deliverPending(r?:RoleData):boolean {
-    if(!r?.pendingReplies?.length||!data.roles.includes(r)||livePhone?.owner===r)return false;
+    if(!r?.pendingReplies?.length||roleFrozen(r)||!data.roles.includes(r)||livePhone?.owner===r)return false;
+    const freezeBefore=structuredClone(r.freeze);
     const before=r.pendingReplies,chats=r.chats.length,events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
     const previousThoughts=new Map<ChatMessage,ChatMessage['privateThought']>();
     const remaining=[];let changed=false;
@@ -2492,6 +2569,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);
         if(r.firstMessageState?.status!=='ready')r.firstMessageState={status:'ready',updatedAt:at};
       }
+      if(job.freezeContext)recordFreezeContext(r,job.freezeContext,r.chats.filter(m=>m.replyTurnId===turnId&&m.speaker==='char').map(m=>m.text).join('\n'),now());
       if(contact)recordProactiveDelivery(r,contact);
       if(job.timelineReply){
         const {ticket,payload,publicText}=job.timelineReply,aux=timelinePayload(payload);
@@ -2506,13 +2584,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
     r.pendingReplies=remaining;
     if(changed){r.meetingPlan=meetingPlan(r,now());syncRoleMemory(r,now());}
-    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats.length=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;return false;}
+    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats.length=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;r.freeze=freezeBefore;return false;}
     if(changed)resumeLocalSceneReplies(r);
     return changed;
   }
 
   function simulate(r: RoleData): void {
-    const end = now();
+    const end = now();if(roleFrozen(r,end))return;
     if(awaitingNainOpening(r)){r.lifeAt=end;return;}
     if (!Number.isFinite(r.lifeAt)) r.lifeAt = end;
     if (end <= r.lifeAt) return;
@@ -3022,7 +3100,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
   }
   function callOwned(op:LivePhone):boolean{
-    return livePhone===op&&data===op.world&&data.roles.includes(op.owner)&&role()===op.owner&&view==='chat'&&!op.owner.scene&&!op.owner.play&&callCard(op.owner,op.card.id)===op.card&&activeChatRequests.get(op.owner.id)===op.controller&&!op.controller.signal.aborted&&op.connection===apiConnectionVersion&&saveSession.current()&&!modelPageHidden;
+    return livePhone===op&&!roleFrozen(op.owner)&&data===op.world&&data.roles.includes(op.owner)&&role()===op.owner&&view==='chat'&&!op.owner.scene&&!op.owner.play&&callCard(op.owner,op.card.id)===op.card&&activeChatRequests.get(op.owner.id)===op.controller&&!op.controller.signal.aborted&&op.connection===apiConnectionVersion&&saveSession.current()&&!modelPageHidden;
   }
   function renderPhoneCall(op:LivePhone):void{
     if(livePhone!==op)return;
@@ -3085,6 +3163,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
   async function startPhoneCall(r:RoleData,kind:PhoneCallKind):Promise<void>{
+    if(roleFrozen(r))return notify('角色休眠中，请先解除冻结');
     if(livePhone||r.chats.some(m=>m.callRecord&&['dialing','connected'].includes(m.callRecord.status))||busy||diaryQueueBusy||lifeBusy||activeChatRequests.has(r.id)||r.chatTiming?.inFlight||r.chatTiming?.pending.length||r.pendingReplies?.length||r.scene||r.play||isRoleInActiveFocus(r))return notify('当前有未完成的互动，请完成后再拨打');
     if(!token.trim()||!canUseRealModel(data.settings)||!checkWriteAccess())return notify('请先连接真实 API，再拨打模拟电话');
     const card=createCallCard(uid(),kind,now());r.chats.push(card);
@@ -3431,6 +3510,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenChat(): string {
     const r = role()!;
+    if(roleFrozen(r))return shell('<div class="chat-header"><button class="chat-back" data-action="view" data-view="home">‹ 桌面</button><div class="chat-contact"><b>'+esc(r.name)+'</b><small>角色休眠中</small></div></div><div class="chat-conversation" id="scroll-area" data-role-id="'+esc(r.id)+'">'+renderChatMessagesHtml(r)+'</div><section class="card"><p>休眠期间不接收消息或推进生活，历史保留。</p><button class="btn full" data-action="freeze-resume">解除冻结</button></section>',false);
     const offline=!!(chatSceneEntry(r.chatTiming)||r.chatTiming?.inFlight?.entry);
     const focused = isFocused(r);
     const pawStateClass = focused ? 'is-dark' : 'is-light';
@@ -4551,7 +4631,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   async function requestIntermissionReply(manual:boolean):Promise<void> {
     const world=data,r=role(),p=r?.play,epoch=modelPageEpoch;
-    if(!r||!p?.paused||p.endedAt||view!=='intermission'||busy||modelPageHidden||intermissionOperations.has(p))return;
+    if(!r||roleFrozen(r)||!p?.paused||p.endedAt||view!=='intermission'||busy||modelPageHidden||intermissionOperations.has(p))return;
     const messages=stageMessagesAt(p.intermissionMessages,now());
     const queue=p.intermissionQueue;
     const retry=manual&&!queue?.blocked&&backstageRetry(p,messages);
@@ -4684,6 +4764,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     notify('戏内回合已回退，幕间保留修订记录');
   }
 
+  function freezeSettings(r:RoleData):string{
+    const plan=r.freeze?.schedule;
+    return '<section class="card"><h3>角色冻结</h3><p class="sub">仅影响当前角色。历史保留；冻结时停止聊天和生活推进。</p>'+
+      (roleFrozen(r)?'<button class="btn full" data-action="freeze-resume">解除冻结</button>':
+       (plan?'<p>已预约 '+esc(new Date(plan.at).toLocaleString())+'</p><button class="btn small secondary" data-action="freeze-cancel">取消预约</button>':'')+
+       '<button class="btn small secondary" data-action="freeze-now">立即冻结</button><form id="role-freeze-form"><label>预约冻结时间<input type="datetime-local" name="start" required step="60"></label><label><input type="checkbox" name="farewell" checked>离开前允许主动告别</label><button class="btn small">保存预约</button></form>')+'</section>';
+  }
   function screenRoleInfo(): string {
     const r = role()!;
     return shell(
@@ -4716,7 +4803,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         r.userAlias || ''
       )}" placeholder="该角色怎么称呼我"></div><div class="fieldrow"><label>只对这个角色生效的个人设定</label><textarea class="field" name="notes">${esc(
         r.notes || ''
-      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form>${nainPreflightCard(r)}${Object.values(phoneSettingsCards()).join('')}</div>`
+      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form>${freezeSettings(r)}${nainPreflightCard(r)}${Object.values(phoneSettingsCards()).join('')}</div>`
     );
   }
 
@@ -5177,6 +5264,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let leavingPresets=false;
   window.addEventListener('beforeunload',(event)=>{captureDrafts();if(fruitManager.hasUnsaved()){event.preventDefault();event.returnValue='';}});
   function go(v: string,kind?:NovelKind,persist=true,settlingScene=false): void {
+    const owner=role();if(owner&&roleFrozen(owner)&&['novel','intermission','drama'].includes(v)){notify('角色休眠中，请先解除冻结');return;}
     const previousStage=(view==='novel'||view==='intermission')?(novelViewKind==='play'?role()?.play:role()?.scene):undefined;
     if(kind)novelViewKind=kind;
     if(v==='intermission')novelViewKind='play';
@@ -5245,6 +5333,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function generateNovelReply(r:RoleData,kind:NovelKind,input:string,regenerateId?:string,opening?:{scene:SceneData;batch?:ChatBatch}):Promise<void> {
+    if(roleFrozen(r))throw Error('角色休眠中，请先解除冻结');
     const world=data,connection=apiConnectionVersion,credential=token,batch=opening?.batch,scene=opening?.scene;
     const before=batch?sceneStateKey(r):null;
     const draft=batch?{...r,scene:scene!,events:r.events.slice()}:r;
@@ -5266,7 +5355,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       syslog('novel-lifecycle','小说阶段更新',{roleId:null,ownerIndex:world.roles.indexOf(r),mode:kind,phase,elapsedMs:progress.elapsedMs,state:progress.state,...(progress.httpStatus?{httpStatus:progress.httpStatus}:{}),...(progress.finishReason?{finishReason:progress.finishReason}:{})});
       if(view==='novel'&&role()===r&&(r.scene===task.stage||r.play===task.stage))refreshNovelControls();
     };
-    const valid=()=>epoch===modelPageEpoch&&!modelPageHidden&&data===world&&world.roles.includes(r)&&userRevision===JSON.stringify([world.user,world.sharedTasks])
+    const valid=()=>!roleFrozen(r)&&epoch===modelPageEpoch&&!modelPageHidden&&data===world&&world.roles.includes(r)&&userRevision===JSON.stringify([world.user,world.sharedTasks])
       && (attached?novelTasks.valid(task,r,data.selected):view==='chat'&&!document.hidden&&chatBatchValid(r,batch!)&&sceneStateKey(r)===before&&novelTasks.valid(task,draft,data.selected))
       && (!opening||epoch===modelPageEpoch&&!modelPageHidden&&(dispatched||(saveSession.current()&&connection===apiConnectionVersion&&credential===token&&!!credential.trim()&&canUseRealModel(world.settings))))
       && (!scene||openingSourcesValid(attached?r:draft,scene));
@@ -5405,6 +5494,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function generateRoleFirstMessage(r: RoleData): Promise<void> {
+    if(roleFrozen(r))return notify('角色休眠中，请先解除冻结');
     if (!token.trim()||r.chatTiming?.pending.length||r.chatTiming?.inFlight){notify('请先连接 API，或等待当前聊天批次完成。');return;}
     if (busy||activeChatRequests.has(r.id)||getActiveMessages(r.chats).some(m=>m.speaker==='char')) return;
     if (!canUseRealModel(data.settings)) {
@@ -5480,7 +5570,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const onlyLocal=action==='view'||action==='save'||action==='inspect';
     const world=data,epoch=modelPageEpoch;
     const owned=()=>data===world&&world.roles.includes(r)&&world.roles.filter(item=>item.id===r.id).length===1;
-    const valid=()=>owned()&&!modelPageHidden&&saveSession.current()&&!hasCharacterDiaryForDate(r,dateKey);
+    const revision=freezeRevision(r);
+    const valid=()=>owned()&&freezeRequestCurrent(r,revision)&&!modelPageHidden&&saveSession.current()&&!hasCharacterDiaryForDate(r,dateKey);
+    if(roleFrozen(r)||freezeDiaryDate(r,dateKey,activeWorldZone()))return false;
     if(!owned()||(!saveSession.current()&&action!=='view')){if(manualTrigger)notify('请求尚未发送。'+saveError());return false;}
     const zone=activeWorldZone(),today=roleDate(now()),isToday=dateKey===today;
     let bounds:ReturnType<typeof getLocalDayBounds>;
@@ -5783,8 +5875,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           ...(role() ? [role()!] : []),
           ...data.roles.filter((x) => x.id !== role()?.id),
         ];
-        const candidates=orderedRoles.flatMap(r=>(r.diaryTasks||[])
-          .filter(t=>(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
+        const candidates=orderedRoles.filter(r=>!roleFrozen(r)).flatMap(r=>(r.diaryTasks||[])
+          .filter(t=>!freezeDiaryDate(r,t.dateKey,activeWorldZone())&&(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
           .map(task=>({r,task})));
         // Check unresolved writes before dispatching a different date or role.
         const next=candidates.find(({task})=>task.status!=='pending')||candidates[0];
@@ -5943,7 +6035,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   let photoPreparing=false;
-  function photoOwnerValid(world:AppData,r:RoleData):boolean{return data===world&&data.roles.includes(r)&&role()===r&&view==='chat'&&!livePhone&&!document.hidden&&saveSession.current();}
+  function photoOwnerValid(world:AppData,r:RoleData):boolean{return !roleFrozen(r)&&data===world&&data.roles.includes(r)&&role()===r&&view==='chat'&&!livePhone&&!document.hidden&&saveSession.current();}
   function photoDialog(title:string):HTMLDialogElement{
     const dialog=document.createElement('dialog');dialog.className='phone-call-dialog photo-dialog';dialog.setAttribute('aria-label',title);
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);return dialog;
@@ -6041,7 +6133,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function voiceOwnerCurrent(op:VoiceOperation):boolean {
-    return data===op.world&&data.roles.includes(op.owner);
+    return !roleFrozen(op.owner)&&data===op.world&&data.roles.includes(op.owner);
   }
 
   function releaseVoiceStream(op:VoiceOperation):void {
@@ -6246,6 +6338,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function regeneratePhoneReply(r:RoleData,id:string):Promise<void> {
+    if(roleFrozen(r))return notify('角色休眠中，请先解除冻结');
     if(activeChatRequests.has(r.id)||r.chatTiming?.inFlight||r.chatTiming?.pending.length){notify('请等待当前消息批次回复完成后再重抽。');return;}
     if(!token.trim()||!canUseRealModel(data.settings)){notify('请先连接 API，原回复已保留。');return;}
     const regenerated:{plan:ReturnType<typeof buildPhoneRegeneration>}={plan:null};
@@ -6369,7 +6462,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     activeChatRequests.set(r.id,operation);
     curtainOperations.add(p);
     const visible=()=>data===world&&role()===r&&(view==='chat'||view==='playdetail'&&detailId===p.id);
-    const current=()=>data===world&&epoch===modelPageEpoch&&world.roles.includes(r)&&r.plays.filter(play=>play.id===p.id).length===1&&
+    const current=()=>!roleFrozen(r)&&data===world&&epoch===modelPageEpoch&&world.roles.includes(r)&&r.plays.filter(play=>play.id===p.id).length===1&&
       r.plays.includes(p)&&p.endedAt===endedAt&&p.curtainReply===receipt&&activeChatRequests.get(r.id)===operation&&!operation.signal.aborted;
     if(visible())render(false);
     const at=now(),attempt={id:uid(),at,status:'unknown' as const};
@@ -6524,6 +6617,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if (!b) return;
     const act = b.dataset.action;
     let r = role();
+    if(r&&act==='freeze-now'){if(window.confirm('立即冻结当前角色？已保存历史保留，待处理互动停止。'))commitRoleFreeze(r,now(),true);return;}
+    if(r&&act==='freeze-resume'){if(roleFrozen(r)&&r.freeze?.frozenAt===undefined&&!commitRoleFreeze(r,r.freeze!.schedule!.at,true))return;const current=role();if(current)commitRoleFreeze(current,now(),false);return;}
+    if(r&&act==='freeze-cancel'){const before=structuredClone(r.freeze);if(cancelFreezeSchedule(r,now())){if(!save())r.freeze=before;else render(false);}return;}
+    if(r&&roleFrozen(r)&&['virtualphoto','startphonecall','focuschat','chatpanel','meet','offline-round','recordtoggle','sendsimulatedvoice','sendsharedsticker'].includes(act||'')){notify('角色休眠中，请先解除冻结');return;}
     if(act==='virtualphoto'){if(r)openVirtualPhoto(r);return;}
     if(act==='viewphoto'){if(r)void openChatPhoto(r,b.dataset.id||'');return;}
     if(act==='startphonecall'){if(r)void startPhoneCall(r,b.dataset.panel==='videocall'?'video':'voice');return;}
@@ -7401,6 +7498,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     e.preventDefault();
     const f = e.target as HTMLFormElement;
     const fd = new FormData(f);
+    if(f.id==='role-freeze-form'){
+      const r=role();if(!r||!checkWriteAccess())return;
+      const before=structuredClone(r.freeze),at=Date.parse(String(fd.get('start')||''));
+      if(!scheduleFreeze(r,uid(),at,fd.get('farewell')==='on',now()))return notify('请选择未来的整分钟时间');
+      if(!save())r.freeze=before;else render(false);return;
+    }
+    const owner=role();if(owner&&roleFrozen(owner)&&['message-form','novel-form','intermission-form'].includes(f.id))return notify('角色休眠中，请先解除冻结');
 
     if (f.id === 'inline-edit-form') {
       const r = role();
@@ -7975,6 +8079,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   });
 
   if(saveSession.hasWriter()){
+    pumpFreezeDeadlines(false);
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
       recoverChatTiming(roleItem);
@@ -8018,15 +8123,17 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   });
   window.addEventListener(SAVE_ACCESS_EVENT,refreshSaveAccess);
-  queueMicrotask(()=>{if(saveSession.current()){pumpChatSchedules();pumpProactive();pumpLifeExecution();pumpRoleLife();}});
+  queueMicrotask(()=>{if(saveSession.current()){pumpFreezeDeadlines();pumpChatSchedules();void pumpFreezeFarewell();pumpProactive();pumpLifeExecution();pumpRoleLife();}});
 
   if (typeof setInterval === 'function') {
     setInterval(() => {
       if(!saveSession.current())return;
+      pumpFreezeDeadlines();
       refreshSystemLogs();
       if(livePhone){const c=livePhone.card.callRecord!,clock=livePhone.dialog.querySelector<HTMLElement>('[data-call-clock]');if(clock&&c.connectedAt!==undefined)clock.textContent=callClock((c.endedAt??now())-c.connectedAt);if(!callOwned(livePhone)&&['dialing','connected'].includes(c.status))endPhoneCall(livePhone,'interrupted','连接或存档状态已变化');}
       if(view==='home')homeTasks.refresh();
       pumpChatSchedules();
+      void pumpFreezeFarewell();
       pumpProactive();
       pumpLifeExecution();
       pumpRoleLife();

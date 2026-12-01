@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRole,defaults} from './defaults';
 import {validateStoredWorld} from './storageSession';
-import {scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,applyFreezeDeadline,roleFrozen,freezeRevision,freezeRequestCurrent,claimFreezeFarewell,recordFreezeFarewell,reconnectInstruction,recordReconnect} from './roleFreeze';
+import {scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,applyFreezeDeadline,roleFrozen,freezeRevision,freezeRequestCurrent,claimFreezeFarewell,recordFreezeFarewell,reconnectInstruction,recordReconnect,freezeOverlaps,freezeResumeFloor,freezePrompt,recordFreezeContext} from './roleFreeze';
 import {enqueueChat,claimChatBatch,chatBatchValid,prepareChatDue} from './chatScheduler';
 import {claimProactive} from './proactiveChat';
 const start=Date.parse('2026-12-01T16:00:00Z'),minute=60000;
@@ -44,4 +44,16 @@ test('legacy saves accepted and malformed freeze metadata rejected',()=>{
  validateStoredWorld(JSON.parse(JSON.stringify(data)));
  const broken=JSON.parse(JSON.stringify(data));broken.roles[0].freeze.schedule.at=-1;
  assert.throws(()=>validateStoredWorld(broken));
+});
+
+test('frozen intervals persist across repeated freezes; no overlap with later living window',()=>{
+ const r=role();enterFreeze(r,start);leaveFreeze(r,start+minute);enterFreeze(r,start+2*minute);leaveFreeze(r,start+3*minute);
+ assert.equal(freezeOverlaps(r,start,start+minute),true);assert.equal(freezeOverlaps(r,start+minute,start+2*minute),false);
+ assert.equal(freezeResumeFloor(r),start+3*minute);assert.equal(r.freeze?.intervals?.length,2);
+});
+test('normal chat farewell and reconnect recorded only for current schedule generation',()=>{
+ const r=role();scheduleFreeze(r,'one',start+minute,false,start);const revision=freezeRevision(r);
+ assert.match(freezePrompt(r),/暂时离开/);cancelFreezeSchedule(r,start);scheduleFreeze(r,'two',start+2*minute,true,start);
+ recordFreezeContext(r,{revision,scheduleId:'one'},'stale',start);assert.equal(r.freeze?.schedule?.farewellText,undefined);
+ recordFreezeContext(r,{revision:freezeRevision(r),scheduleId:'two'},'bye',start);assert.equal(r.freeze?.schedule?.farewellText,'bye');
 });

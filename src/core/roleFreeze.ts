@@ -3,7 +3,7 @@ import type {RoleData} from './types';
 /** ALIGN-07 foundation. One state per role, never a shared global pause. */
 export interface FreezeSchedule {id:string;at:number;farewell:boolean;attemptedAt?:number;farewellText?:string}
 export interface FreezeReconnect {from:number;to:number;farewellText:string;explanation?:string}
-export interface RoleFreezeState {revision:number;frozenAt?:number;schedule?:FreezeSchedule;departure?:string;reconnect?:FreezeReconnect}
+export interface RoleFreezeState {revision:number;frozenAt?:number;schedule?:FreezeSchedule;departure?:string;reconnect?:FreezeReconnect;intervals?:{from:number;to:number}[]}
 const stamp=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const bounded=(v:unknown,n:number):v is string=>typeof v==='string'&&v.length<=n;
@@ -15,6 +15,7 @@ export function validateRoleFreeze(v:unknown):void{
   const s=v.schedule;
   if(!object(s)||!bounded(s.id,200)||!s.id||!stamp(s.at)||s.at%60000!==0||typeof s.farewell!=='boolean'||s.attemptedAt!==undefined&&(!stamp(s.attemptedAt)||s.attemptedAt>=s.at)||s.farewellText!==undefined&&!bounded(s.farewellText,1000))throw Error('预约冻结记录无效');
  }
+ if(v.intervals!==undefined&&(!Array.isArray(v.intervals)||v.intervals.some(x=>!object(x)||!stamp(x.from)||!stamp(x.to)||x.to<x.from)))throw Error('角色休眠区间无效');
  if(v.reconnect!==undefined){
   const r=v.reconnect;
   if(!object(r)||!stamp(r.from)||!stamp(r.to)||r.to<r.from||!bounded(r.farewellText,1000)||r.explanation!==undefined&&!bounded(r.explanation,1000))throw Error('角色回归记录无效');
@@ -37,7 +38,7 @@ export function cancelFreezeSchedule(r:RoleData,now:number):boolean{
 export function enterFreeze(r:RoleData,at:number):boolean{
  if(!stamp(at)||r.freeze?.frozenAt!==undefined)return false;
  const departure=r.freeze?.schedule?.farewellText||'';
- r.freeze={revision:freezeRevision(r)+1,frozenAt:at,departure,...(r.freeze?.reconnect?{reconnect:r.freeze.reconnect}:{})};
+ r.freeze={revision:freezeRevision(r)+1,frozenAt:at,departure,intervals:r.freeze?.intervals||[],...(r.freeze?.reconnect?{reconnect:r.freeze.reconnect}:{})};
  if(r.chatTiming)r.chatTiming={version:1,focused:false,generation:r.chatTiming.generation+1,pending:[],quietUntil:0};
  r.pendingReplies=[];
  for(const t of r.proactive?.attempts||[])if(t.status==='attempted'||t.status==='queued'){t.status='cancelled';t.error='角色已休眠';}
@@ -51,7 +52,7 @@ export function leaveFreeze(r:RoleData,at:number):boolean{
  const f=r.freeze;
  if(!f||f.frozenAt===undefined||!stamp(at)||at<f.frozenAt)return false;
  const prior=f.reconnect&&!f.reconnect.explanation?f.reconnect:undefined;
- r.freeze={revision:f.revision+1,reconnect:{from:prior?.from??f.frozenAt,to:at,farewellText:f.departure||prior?.farewellText||''}};
+ r.freeze={revision:f.revision+1,intervals:[...(f.intervals||[]),{from:f.frozenAt,to:at}],reconnect:{from:prior?.from??f.frozenAt,to:at,farewellText:f.departure||prior?.farewellText||''}};
  r.lifeAt=Math.max(r.lifeAt||0,at);
  return true;
 }
@@ -75,4 +76,22 @@ export function recordReconnect(r:RoleData,revision:number,text:string,now:numbe
  const c=r.freeze?.reconnect;
  if(!c||c.explanation||!freezeRequestCurrent(r,revision,now)||!text.trim())return false;
  c.explanation=text.trim().slice(0,1000);return true;
+}
+
+/** A frozen window is not evidence of character activity. Skip overlapping diary dates conservatively. */
+export function freezeOverlaps(r:RoleData,from:number,to:number):boolean{
+ const f=r.freeze;if(!f)return false;
+ const active=f.frozenAt??f.schedule?.at;
+ return (f.intervals||[]).some(s=>s.from<to&&s.to>from)||active!==undefined&&active<to;
+}
+export const freezeResumeFloor=(r:RoleData)=>Math.max(0,...(r.freeze?.intervals||[]).map(s=>s.to),r.freeze?.reconnect?.to||0);
+export function freezePrompt(r:RoleData):string{
+ const schedule=r.freeze?.schedule,departure=schedule&&!schedule.farewellText?'角色将在 '+new Date(schedule.at).toISOString()+' 暂时离开。自然告知对方这次暂别，不把它归因于关系破裂，不编造实际经历。':'';
+ return [departure,reconnectInstruction(r)].filter(Boolean).join('\n');
+}
+export function recordFreezeContext(r:RoleData,ticket:{revision:number;scheduleId?:string;reconnect?:boolean},text:string,at:number):void{
+ if(!freezeRequestCurrent(r,ticket.revision,at)||!text.trim())return;
+ const schedule=r.freeze?.schedule;
+ if(schedule&&schedule.id===ticket.scheduleId&&!schedule.farewellText)schedule.farewellText=text.trim().slice(0,1000);
+ if(ticket.reconnect)recordReconnect(r,ticket.revision,text,at);
 }

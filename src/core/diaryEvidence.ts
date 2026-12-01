@@ -78,7 +78,7 @@ export function diarySourceReader(r: RoleData, cutoff: number, now = cutoff, use
         const m = validMessage(id);
         if (!m || m.sourceMessageId && !validMessage(m.sourceMessageId)) return;
         revision = m.revisionCount || 0;
-        value = [m.speaker, m.text, m.at, m.editedAt, revision, m.kind, m.sourceMessageId, locations.get(id)];
+        value = [m.speaker, m.text, m.at, m.editedAt, revision, m.kind, m.sourceMessageId, locations.get(id),...(m.callTurn?[m.callTurn]:[])];
         break;
       }
       case 'quote': {

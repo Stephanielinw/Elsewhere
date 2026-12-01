@@ -4,7 +4,7 @@ import {meetingPlan} from './encounter';
 
 export type MeetingTimelineItem={kind:'message';id:string;at:number;message:ChatMessage}|{kind:'meeting';id:string;at:number;scene:SceneData};
 export function meetingTimeline(r:RoleData):MeetingTimelineItem[]{
- const items:MeetingTimelineItem[]=getActiveMessages(r.chats).map(message=>({kind:'message',id:message.id,at:message.at,message}));
+ const items:MeetingTimelineItem[]=getActiveMessages(r.chats).filter(message=>!message.callTurn).map(message=>({kind:'message',id:message.id,at:message.at,message}));
  const ids=new Set<string>();
  for(const scene of r.meetings||[]){
   if(ids.has(scene.id)||!Number.isFinite(scene.endedAt)||scene.endedAt! < scene.startedAt)continue;

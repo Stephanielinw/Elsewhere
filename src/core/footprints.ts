@@ -1,3 +1,4 @@
+import {callLabel} from './phoneCall';
 import {worldDate,worldHour} from './worldClock';
 import {messageSourceIndex} from './messageProvenance';
 import {uiIcon} from '../uiIcons';
@@ -369,6 +370,8 @@ export function buildGroundedDailyFootprints(role:RoleData,dateKey:string,nowTs=
  // One hidden source index retains full quotation provenance; ordinary chat is not a life footprint.
  const chat=getActiveMessages(facts.chatMessages).filter(m=>m.at<=cutoff&&m.speaker!=='note');
  if(chat.length)items.push({id:'fp_chat_'+dateKey,dateKey,timestamp:chat.at(-1)!.at,timeLabel:formatNaturalTimeLabel(chat.at(-1)!.at),icon:'chat',category:'interaction',title:'手机交谈来源',summary:'',sourceEventIds:[],sourceMessageIds:chat.map(m=>m.id),rawTranscript:transcript(chat),origin:'grounded'});
+ const calls=new Map<string,ChatMessage[]>();for(const m of chat)if(m.callTurn)calls.set(m.callTurn.id,[...(calls.get(m.callTurn.id)||[]),m]);
+ for(const [id,rows] of calls){const last=rows.at(-1)!;items.push({id:'fp_call_'+id,dateKey,timestamp:last.at,timeLabel:formatNaturalTimeLabel(last.at),icon:'chat',category:'interaction',title:'与你'+callLabel(last.callTurn!.kind),summary:'已接通的通话记录',sourceEventIds:[],sourceMessageIds:rows.map(m=>m.id),rawTranscript:transcript(rows),origin:'grounded'});}
  for(const f of compactRoleMemory(role,cutoff).facts.filter(f=>f.mutual&&f.at>=facts.startMs)){
   const sources=chat.filter(m=>m.id===f.source.id||m.id===f.contextSource?.id);
   items.push({id:'fp_relation_'+f.id,dateKey,timestamp:f.at,timeLabel:formatNaturalTimeLabel(f.at),icon:'heart',category:'interaction',title:'关系有了明确变化',summary:`与${userLabel}明确确认了「${f.value}」的关系。`,sourceMessageIds:sources.map(m=>m.id),sourceEventIds:[],rawTranscript:transcript(sources),origin:'grounded'});

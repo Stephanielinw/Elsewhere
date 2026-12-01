@@ -19,7 +19,13 @@ export interface MessageQuote {
   at: number;
 }
 
+export type PhoneCallKind='voice'|'video';
+export interface PhoneCallRecord {id:string;kind:PhoneCallKind;status:'dialing'|'connected'|'ended'|'declined'|'cancelled'|'error'|'interrupted';startedAt:number;connectedAt?:number;endedAt?:number;reason?:string}
+export interface PhoneCallTurn {id:string;kind:PhoneCallKind;original:string;zh:string;description:string}
+
 export interface ChatMessage {
+  callRecord?:PhoneCallRecord;
+  callTurn?:PhoneCallTurn;
   privateThought?:ThoughtRecord;
   sceneReply?:SceneReplyTicket;
   id: string;

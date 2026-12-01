@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRole,defaults} from './defaults';
+import {createCallCard,makeCallTurn,callTurns,callSpans,finishCallCard,recoverCalls,parseCallReply,validateCallMessages,callPrompt} from './phoneCall';
+import {meetingTimeline} from './meetingHistory';
+import {roleEpisodes} from './roleExperience';
+import {collectDailyDiaryFacts} from './diary';
+import {buildGroundedDailyFootprints} from './footprints';
+import {monitorItemsForDisplay} from './monitorPresentation';
+import {worldDate} from './worldClock';
+test('call archive uses real source messages and only connected time, retains role isolation and recovery',()=>{
+ const r=createRole('A','','','',''),other=createRole('B','','','',''),world=defaults(),at=Date.parse('2026-11-30T12:00:00Z');
+ r.chats=[];other.chats=[];const card=createCallCard('c1','video',at);r.chats.push(card);
+ assert.deepEqual(callSpans(r,at+1000),[]);assert.equal(meetingTimeline(r).length,1);
+ card.callRecord!.status='connected';card.callRecord!.connectedAt=at+1000;
+ r.chats.push(makeCallTurn('m1',card.callRecord!,'char',at+1000,'Hello','你好','他轻轻笑了。'),makeCallTurn('m2',card.callRecord!,'me',at+2000,'Hi','','举起咖啡杯。'));
+ assert.equal(meetingTimeline(r).length,1);assert.equal(callTurns(r,'c1').length,2);
+ assert.equal(roleEpisodes(r,at+3000)[0].containerId,'call:c1');assert.equal(callTurns(other,'c1').length,0);
+ assert.deepEqual(callSpans(r,at+3000),[[at+1000,at+3000]]);
+ assert(recoverCalls(r));assert.equal(card.callRecord!.status,'interrupted');assert.equal(card.callRecord!.endedAt,at+2000);
+ validateCallMessages(JSON.parse(JSON.stringify(r.chats)));
+ const date=worldDate(at,'UTC'),facts=collectDailyDiaryFacts(r,date,true,at+4000,'UTC');assert.equal(facts.chatMessages.length,2);
+ const footprints=buildGroundedDailyFootprints(r,date,at+4000,'UTC');assert(footprints.items.some(x=>x.id==='fp_call_c1'));
+ assert(monitorItemsForDisplay(r,world.user,footprints.items,at+4000,'UTC').some(x=>x.id==='fp_call_c1'&&x.sourceMessageCount===2));
+ const declined=createCallCard('c2','voice',at+5000);r.chats.push(declined);finishCallCard(declined,'declined',at+6000);validateCallMessages(r.chats);
+ assert.equal(callSpans(r,at+7000).length,1);
+});
+test('call protocol separates original, translation and Chinese narration, rejects fake declined speech',()=>{
+ const out=parseCallReply(JSON.stringify({action:'accept',original:'(softly) Hello.',zh:'（轻声）你好。',description:'电话里传来轻微的风声。'}),'voice',true);
+ assert.equal(out.original,'Hello.');assert.equal(out.zh,'你好。');assert(out.description.includes('轻声'));
+ assert.throws(()=>parseCallReply(JSON.stringify({action:'decline',original:'Hello',zh:'你好',description:''}),'voice',true));
+ assert.throws(()=>parseCallReply(JSON.stringify({action:'speak',original:'Hello',zh:'你好',description:''}),'video',false));
+ assert.equal(parseCallReply(JSON.stringify({action:'hangup',original:'',zh:'',description:''}),'voice',false).action,'hangup');
+ assert(callPrompt('video',true).includes('不能读取真实摄像头'));
+});

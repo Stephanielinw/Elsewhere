@@ -1,3 +1,5 @@
+import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
+import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
 import {backupImpact,downloadBackup,prepareBackup,readBackupFile} from './core/backup';
 import {avatarView,renderWithAvatars} from './avatarView';
@@ -243,6 +245,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   const activeChatRequests = new Map<string,AbortController>();
   const chatTyping = new Set<string>();
   let chatPanel = '';
+  type LivePhone={world:AppData;owner:RoleData;card:ChatMessage;controller:AbortController;connection:number;dialog:HTMLDialogElement;busy:boolean;error:string;retry:boolean;draft:string;visual:string};
+  let livePhone:LivePhone|null=null;
   type DraftMode = 'chat' | NovelKind | 'intermission';
   type DraftBinding = {
     world:AppData; owner:RoleData; mode:DraftMode; stage:SceneData|PlayData|null;
@@ -1834,7 +1838,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const backstage=role()?.play,queue=backstage?.intermissionQueue;
     if(view==='intermission'&&!document.hidden&&backstage?.paused&&Array.isArray(queue?.ids)&&queue.ids.length&&!queue.blocked&&queue.dueAt<=now())void requestIntermissionReply(false);
     for(const r of data.roles){
-      if(!r.chatTiming)continue;
+      if(!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
@@ -1921,7 +1925,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     for(const r of data.roles){
       if(!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
       const before={plans:structuredClone(r.lifePlans),events:structuredClone(r.events),tasks:structuredClone(r.lifeTasks)};
-      const available=lifeEnabled()&&!isRoleInActiveFocus(r)&&!novelTasks.has(r.id);
+      const available=lifeEnabled()&&!isRoleInActiveFocus(r)&&!novelTasks.has(r.id)&&!(livePhone?.owner===r&&livePhone.card.callRecord?.status==='connected');
       const current=now(),timelineChanged=advanceTimeline(r,current,available,timelineFocusSpans(r,current));
       const legacyChanged=advanceLifePlans(r,current,available&&!activeChatRequests.has(r.id)&&!timelineState(r,current),sources=>lifeSourcesValid(r,sources,current));
       if(!timelineChanged&&!legacyChanged)continue;
@@ -1991,6 +1995,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean {
+    if(livePhone?.owner===r){notify('请先结束当前通话');return false;}
     const timing=r.chatTiming;
     if(timing?.inFlight?.entry||timing?.pending.length&&chatSceneEntry(timing)&&item.at>=timing.quietUntil){
       notify('本轮线下聚合已结束，未发送的内容仍保留。');return false;
@@ -2458,7 +2463,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function splitPhoneBubbles(text:string,r:RoleData):string[]{return splitStickerBubbles(data,text,chunk=>splitChatBubbles(chunk,r));}
 
   function deliverPending(r?:RoleData):boolean {
-    if(!r?.pendingReplies?.length||!data.roles.includes(r))return false;
+    if(!r?.pendingReplies?.length||!data.roles.includes(r)||livePhone?.owner===r)return false;
     const before=r.pendingReplies,chats=r.chats.length,events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
     const previousThoughts=new Map<ChatMessage,ChatMessage['privateThought']>();
     const remaining=[];let changed=false;
@@ -2964,6 +2969,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function attachmentIcon(kind: string): string {
     const paths: Record<string, string> = {
+      voicecall:'<path d="M7 3H4a1 1 0 0 0-1 1c0 9 8 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2c-3-1-6-4-7-7l2-2z"/>',
+      videocall:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
       voice:
         '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-4 0h8"/>',
       photo:
@@ -2987,6 +2994,106 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return `<${target?'button type="button" data-action="jumpchatquote" data-id="'+esc(target)+'" data-quote-message="'+esc(m.id)+'" data-quote-role="'+esc(r.id)+'" data-quote-world="'+esc(data.draftWorldId||'')+'"':'div'} class="bubble-quote"><b>引用 ${esc(who)}</b>${esc(
       m.quote.text
     )}</${target?'button':'div'}>`;
+  }
+
+  function callClock(ms:number):string{const sec=Math.max(0,Math.floor(ms/1000));return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
+  function phoneTranscript(r:RoleData,id:string):string{
+    const rows=callTurns(r,id);
+    return rows.length?rows.map(m=>{const t=m.callTurn!;return '<article class="phone-call-turn '+(m.speaker==='me'?'mine':'theirs')+'"><small>'+esc(m.speaker==='me'?'我':r.name)+' · '+esc(hm(m.at))+'</small>'+(t.description?'<div class="phone-call-description">'+esc(t.description)+'</div>':'')+(t.original?'<div class="phone-call-original">'+esc(t.original)+'</div>':'')+(t.zh?'<div class="phone-call-translation">'+esc(t.zh)+'</div>':'')+'</article>';}).join(''):'<p class="phone-call-empty">尚无实际通话内容</p>';
+  }
+  function openPhoneCallRecord(r:RoleData,id:string):void{
+    const card=callCard(r,id);if(!card?.callRecord)return;
+    const c=card.callRecord,dialog=document.createElement('dialog');dialog.className='phone-call-dialog phone-call-archive';
+    dialog.setAttribute('aria-label','通话记录');dialog.innerHTML='<header><small>CALL RECORD</small><h2>'+esc(callLabel(c.kind))+'</h2><p>'+esc(r.name)+' · '+callStatusLabel(c.status)+(c.connectedAt!==undefined?' · '+callClock((c.endedAt??now())-c.connectedAt):'')+'</p></header><div class="phone-call-transcript">'+phoneTranscript(r,id)+'</div><footer><button type="button" class="btn secondary" data-call-close>关闭</button></footer>';
+    dialog.addEventListener('click',e=>{if((e.target as Element).closest('[data-call-close]'))dialog.close();});
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});document.body.append(dialog);dialog.showModal();
+  }
+  function callOwned(op:LivePhone):boolean{
+    return livePhone===op&&data===op.world&&data.roles.includes(op.owner)&&role()===op.owner&&view==='chat'&&!op.owner.scene&&!op.owner.play&&callCard(op.owner,op.card.id)===op.card&&activeChatRequests.get(op.owner.id)===op.controller&&!op.controller.signal.aborted&&op.connection===apiConnectionVersion&&saveSession.current()&&!modelPageHidden;
+  }
+  function renderPhoneCall(op:LivePhone):void{
+    if(livePhone!==op)return;
+    const c=op.card.callRecord!,video=c.kind==='video',connected=c.status==='connected',ended=!['dialing','connected'].includes(c.status),r=op.owner;
+    op.dialog.innerHTML='<header><small>'+ (video?'VIDEO CALL':'VOICE CALL')+' · 模拟通话</small><h2>'+esc(r.name)+'</h2><p>'+callStatusLabel(c.status)+' <span data-call-clock>'+ (c.connectedAt!==undefined?callClock((c.endedAt??now())-c.connectedAt):'')+'</span></p></header>'+(video?'<div class="phone-video-stage"><div class="phone-video-symbol">'+attachmentIcon('videocall')+'</div><small>模拟视频画面 · 镜头描述见下方</small></div>':'')+'<div class="phone-call-transcript">'+phoneTranscript(r,c.id)+'</div>'+(op.error?'<p class="phone-call-error" role="alert">'+esc(op.error)+'</p>':'')+(op.busy?'<p class="phone-call-wait" role="status">'+(connected?'等待对方回应…':'正在连接…')+'</p>':'')+(connected&&!ended?'<div class="phone-call-compose">'+(video?'<label>镜头内画面（可选）<textarea data-call-visual maxlength="2000" placeholder="只描述镜头内明确可见的内容">'+esc(op.visual)+'</textarea></label>':'')+'<label>你说的话<textarea data-call-draft maxlength="4000" placeholder="输入想说的话">'+esc(op.draft)+'</textarea></label></div>':'')+'<footer>'+(ended?'<button type="button" class="btn secondary" data-call-action="close">关闭</button>':'<button type="button" class="phone-hangup" data-call-action="hangup">挂断</button>'+(connected?'<button type="button" class="btn primary" data-call-action="speak" '+(op.busy||op.retry?'disabled':'')+'>说话</button>':'')+(op.retry&&!op.busy?'<button type="button" class="btn secondary" data-call-action="retry">重试回应</button>':''))+'</footer>';
+    const log=op.dialog.querySelector<HTMLElement>('.phone-call-transcript');if(log)log.scrollTop=log.scrollHeight;
+  }
+  function closePhoneDialog(op:LivePhone,refresh=true):void{
+    op.controller.abort();if(activeChatRequests.get(op.owner.id)===op.controller)activeChatRequests.delete(op.owner.id);
+    if(livePhone===op)livePhone=null;op.dialog.remove();if(refresh&&data===op.world&&role()===op.owner&&view==='chat')render(false);
+  }
+  function endPhoneCall(op:LivePhone,status:'ended'|'cancelled'|'interrupted'='ended',reason='你已挂断',refresh=true):void{
+    if(livePhone!==op)return;
+    const c=op.card.callRecord!,prior={...c},oldText=op.card.text;
+    if(data===op.world&&data.roles.includes(op.owner)&&callCard(op.owner,c.id)===op.card&&saveSession.current()){
+      if(finishCallCard(op.card,c.status==='dialing'&&status==='ended'?'cancelled':status,now(),reason)&&!save(op.world)){Object.assign(c,prior);delete c.endedAt;if(prior.reason===undefined)delete c.reason;op.card.text=oldText;notify('通话结束记录未确认保存，请重新读取存档');}
+    }
+    closePhoneDialog(op,refresh);
+  }
+  async function generatePhoneCall(op:LivePhone,opening:boolean):Promise<void>{
+    if(!callOwned(op)||op.busy)return;
+    op.busy=true;op.error='';renderPhoneCall(op);
+    const r=op.owner,c=op.card.callRecord!,valid=()=>callOwned(op)&&c.status===(opening?'dialing':'connected');
+    try{
+      const input=opening?'玩家正在拨打你的'+callLabel(c.kind)+'。请判断是否接听。':'在刚刚接通的电话中继续回应玩家最后一次实际发言。';
+      const messages=await compileRequest(r,'chat',options=>compileNativeConversation(op.world,r,'chat',input,{...options,nowTs:now(),openingTask:input}),valid);
+      if(!valid())return;
+      const contract=callPrompt(c.kind,opening),system=messages.findIndex(m=>m.role==='system');
+      const history=callTurns(r,c.id).slice(-24).map(m=>({role:m.speaker==='me'?'user':'assistant',content:m.text}));
+      const wire=[...(system<0?[{role:'system',content:contract},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+contract}:m)),{role:'system',content:'下列为本通电话已保存的真实发言（若和此前历史重叠，只是同一条消息）。'},...history,{role:'user',content:input}];
+      const settings={...op.world.settings};
+      const raw=await readModelBeforeDeadline(async signal=>{
+        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...completionLimit(settings,'chat')})});
+        return parseChatResponse(await readChatResponseBody(response));
+      },op.controller.signal);
+      if(!valid())return;
+      const reply=parseCallReply(raw,c.kind,opening),prior={...c},oldText=op.card.text,chatLen=r.chats.length,eventLen=r.events.length,firstBefore=r.firstMessageState;
+      const at=Math.max(now(),c.startedAt,callTurns(r,c.id).at(-1)?.at??0);
+      if(opening&&reply.action==='decline')finishCallCard(op.card,'declined',at,'对方未接听');
+      else{
+        if(opening){c.status='connected';c.connectedAt=at;}
+        if(reply.original||reply.description){const item=makeCallTurn(uid(),c,'char',at,reply.original,reply.zh,reply.description);r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);r.firstMessageState={status:'ready',updatedAt:at};}
+        if(reply.action==='hangup')finishCallCard(op.card,'ended',at,'对方已挂断');else op.card.text=callCardText(c);
+      }
+      if(!save(op.world)){r.chats.length=chatLen;r.events.length=eventLen;r.firstMessageState=firstBefore;op.card.callRecord=prior;op.card.text=oldText;offerUnstoredReply([reply.description,reply.original,reply.zh].filter(Boolean).join('\n'));throw Error('通话回复保存未确认，原记录保留；重试可能再次计费');}
+      op.retry=false;
+      if(c.status==='connected')pumpLifeExecution();
+    }catch(error){
+      if(!valid())return;
+      op.error=error instanceof Error?error.message:'通话请求失败';
+      if(opening){const old={...c},oldText=op.card.text;finishCallCard(op.card,'error',now(),'连接未成功');if(!save(op.world)){op.card.callRecord=old;op.card.text=oldText;}}
+      else op.retry=true;
+    }finally{
+      op.busy=false;
+      if(livePhone===op){
+        if(!callOwned(op)&&['dialing','connected'].includes(op.card.callRecord!.status)){closePhoneDialog(op);return;}
+        renderPhoneCall(op);
+      }
+    }
+  }
+  async function startPhoneCall(r:RoleData,kind:PhoneCallKind):Promise<void>{
+    if(livePhone||busy||diaryQueueBusy||lifeBusy||activeChatRequests.has(r.id)||r.chatTiming?.inFlight||r.chatTiming?.pending.length||r.pendingReplies?.length||r.scene||r.play||isRoleInActiveFocus(r))return notify('当前有未完成的互动，请完成后再拨打');
+    if(!token.trim()||!canUseRealModel(data.settings)||!checkWriteAccess())return notify('请先连接真实 API，再拨打模拟电话');
+    const card=createCallCard(uid(),kind,now());r.chats.push(card);
+    if(!save()){r.chats.pop();return;}
+    setChatPanel('');render(false);
+    const dialog=document.createElement('dialog');dialog.className='phone-call-dialog';dialog.setAttribute('aria-label',callLabel(kind));
+    const op:LivePhone={world:data,owner:r,card,controller:new AbortController(),connection:apiConnectionVersion,dialog,busy:false,error:'',retry:false,draft:'',visual:''};
+    livePhone=op;activeChatRequests.set(r.id,op.controller);
+    dialog.addEventListener('input',e=>{const el=e.target as HTMLTextAreaElement;if(el.hasAttribute('data-call-draft'))op.draft=el.value;if(el.hasAttribute('data-call-visual'))op.visual=el.value;});
+    dialog.addEventListener('cancel',e=>{e.preventDefault();endPhoneCall(op);});
+    dialog.addEventListener('click',e=>{
+      const button=(e.target as Element).closest<HTMLButtonElement>('[data-call-action]');if(!button||button.disabled||livePhone!==op)return;
+      const action=button.dataset.callAction;if(action==='close'){closePhoneDialog(op);return;}if(action==='hangup'){endPhoneCall(op);return;}
+      if(action==='retry'){if(op.retry&&!op.busy&&callOwned(op))void generatePhoneCall(op,false);return;}
+      if(action!=='speak'||!callOwned(op)||op.busy||op.retry||card.callRecord?.status!=='connected')return;
+      const original=op.draft.trim(),description=kind==='video'?op.visual.trim():'';
+      if((!original&&!description)||original.length>4000||description.length>2000)return notify('请填写有效发言或镜头内画面');
+      const item=makeCallTurn(uid(),card.callRecord,'me',Math.max(now(),card.callRecord.connectedAt??0,callTurns(r,card.id).at(-1)?.at??0),original,'',description),events=r.events.length;
+      r.chats.push(item);eMemory(r,item.text,'me','chat',item.at,item.id);
+      if(!save(op.world)){r.chats.pop();r.events.length=events;return;}
+      op.draft='';op.visual='';void generatePhoneCall(op,false);
+    });
+    document.body.append(dialog);renderPhoneCall(op);dialog.showModal();void generatePhoneCall(op,true);
   }
 
   function bubbleContent(m: ChatMessage, r: RoleData): string {
@@ -3103,13 +3210,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if (chatPanel === 'more') {
       return `<section class="chat-drawer" aria-label="聊天工具菜单">${bar}<div class="chat-tool-grid">${[
         ['voice', '语音'],
+        ['voicecall', '语音通话'],
+        ['videocall', '视频通话'],
         ['photo', '照片'],
         ['sticker', '表情包'],
         ['packet', '红包'],
       ]
         .map(
           ([id, label]) =>
-            `<button data-action="chatpanel" data-panel="${id}">${attachmentIcon(
+            `<button data-action="${id==='voicecall'||id==='videocall'?'startphonecall':'chatpanel'}" data-panel="${id}">${attachmentIcon(
               id
             )}<span>${label}</span></button>`
         )
@@ -3244,6 +3353,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const daymark=dayChanged?`<div class="daymark" data-chat-key="day:${esc(item.kind+':'+item.id)}">${dateStr(item.at)}</div>`:'';
         if(item.kind==='meeting')return daymark+meetingCardHtml(item.scene,r);
         if(!m)return '';
+        if(m.callRecord){const call=m.callRecord;return daymark+`<div class="phone-call-card-row" data-chat-key="message:${esc(m.id)}" data-msg-id="${esc(m.id)}"><button type="button" class="phone-call-card" data-action="openphonecallrecord" data-id="${esc(call.id)}">${attachmentIcon(call.kind==='video'?'videocall':'voicecall')}<span><b>${callLabel(call.kind)}</b><small>${callStatusLabel(call.status)}${call.connectedAt!==undefined?' · '+callClock((call.endedAt??now())-call.connectedAt):''}</small></span></button><small>${hm(m.at)}</small></div>`;}
         const isEditingThis =
           editingMessageId === m.id && editingMessageScope === 'chat';
         const canEditText = !m.kind || m.kind === 'chat';
@@ -4963,6 +5073,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     ) {
       view = 'landing';
     }
+    if(livePhone&&(view!=='chat'||role()!==livePhone.owner||data!==livePhone.world))endPhoneCall(livePhone,'interrupted','当前手机已变化',false);
     if(voiceOperation&&(view!=='chat'||role()!==voiceOperation.owner||!voiceOwnerCurrent(voiceOperation)))leaveVoicePanel();
     const chatAnchor=chatHistory.begin();
     const markup =
@@ -6330,6 +6441,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if (!b) return;
     const act = b.dataset.action;
     let r = role();
+    if(act==='startphonecall'){if(r)void startPhoneCall(r,b.dataset.panel==='videocall'?'video':'voice');return;}
+    if(act==='openphonecallrecord'){if(r)openPhoneCallRecord(r,b.dataset.id||'');return;}
     if(act==='closebubbleactions'){closeBubbleActionSheet();return;}
     if(act==='openbubbleactions'){if(r&&b.dataset.id)openBubbleActionSheet(r,b.dataset.id);return;}
     if(b.closest('#chat-bubble-action-sheet'))closeBubbleActionSheet();
@@ -7777,6 +7890,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   if(saveSession.hasWriter()){
     for (const roleItem of data.roles) {
+      recoverCalls(roleItem);
       recoverChatTiming(roleItem);
       recoverProactive(roleItem);
       syncRoleDiaryTasks(roleItem, data.settings, now(), { resetGenerating: true,zone:activeWorldZone() });
@@ -7790,6 +7904,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   window.addEventListener('storage',event=>{if(event.key===STORAGE_KEY||event.key===null)refreshSaveAccess();});
   window.addEventListener('pagehide',event=>{
     modelPageHidden=true;
+    if(livePhone)endPhoneCall(livePhone,'interrupted','页面离开',false);
     modelPageEpoch++;
     // A dispatched diary can still store its existing F05 receipt on BFCache return.
     for(const [request,keepOnBFCache] of activeModelReads){
@@ -7807,6 +7922,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(view==='chat'&&chatPanel==='voice')render(false);
   });
   document.addEventListener('visibilitychange',()=>{
+    if(document.hidden&&livePhone)endPhoneCall(livePhone,'interrupted','页面进入后台',false);
     if(document.hidden&&(voiceOperation?.phase==='waiting'||voiceOperation?.phase==='recording'))leaveVoicePanel();
     else if(!document.hidden&&!voicePageHidden&&view==='chat'&&chatPanel==='voice')render(false);
     if(document.hidden)captureDrafts();
@@ -7822,6 +7938,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     setInterval(() => {
       if(!saveSession.current())return;
       refreshSystemLogs();
+      if(livePhone){const c=livePhone.card.callRecord!,clock=livePhone.dialog.querySelector<HTMLElement>('[data-call-clock]');if(clock&&c.connectedAt!==undefined)clock.textContent=callClock((c.endedAt??now())-c.connectedAt);if(!callOwned(livePhone)&&['dialing','connected'].includes(c.status))endPhoneCall(livePhone,'interrupted','连接或存档状态已变化');}
       if(view==='home')homeTasks.refresh();
       pumpChatSchedules();
       pumpProactive();

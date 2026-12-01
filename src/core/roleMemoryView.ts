@@ -1,3 +1,4 @@
+import {callLabel,currentCall} from './phoneCall';
 import {timelineState} from './worldTimeline';
 import type {RoleData} from './types';
 import {compactRoleMemory,relationshipContext} from './memory';
@@ -7,6 +8,7 @@ import {meetingPlan} from './encounter';
 import {sceneMessagesAt,scenePlaceAt,stageMessagesAt} from './messageProvenance';
 import {lifeActivity,lifePlanShape,lifeOverruledByMeeting} from './lifeExecution';
 export function roleCurrentState(r:RoleData,at:number,life=collectRoleLife(r,at)){
+ const call=currentCall(r);if(call?.status==='connected'&&call.connectedAt!==undefined&&call.connectedAt<=at)return {kind:'life' as const,label:'正在'+callLabel(call.kind),where:'通话地点未确认',sourceId:call.id,at:call.connectedAt};
  const observed=observedRoleState(r,at),plans=(Array.isArray(r.lifePlans)?r.lifePlans:[]).filter(p=>lifePlanShape(r,p)&&p.acceptedAt<=at&&p.expiresAt>at&&lifeSourcesValid(r,p.sources,at)),running=plans.flatMap(p=>p.intents.filter(s=>s.status==='running'&&s.startedAt!<=at&&s.until!>at&&!lifeOverruledByMeeting(r,p.acceptedAt,s.startedAt!,s.until!,at))).at(0);
  if(observed.kind!=='unknown')return observed;
  const current=timelineState(r,at);if(current)return current;

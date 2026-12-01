@@ -1,3 +1,4 @@
+import {callSpans,currentCall} from './phoneCall';
 import type {EventRecord,FootprintArtifact,RoleData,SceneData,PlayData} from './types';
 import type {PersonalSource} from './roleLife';
 import {scenePlaceAt} from './messageProvenance';
@@ -16,7 +17,7 @@ export const LIFE_ACTIONS:LifeAction[]=['rest','walk','read','organize','practic
  * This doesn't edit existing history and still permits new plans after the Scene. */
 export function lifeOverruledByMeeting(r:RoleData,generatedAt:number,from:number,to:number,at:number):boolean {
  if(![generatedAt,from,to,at].every(Number.isFinite)||to<=from)return true;
- return (r.meetings||[]).some(scene=>scene.endedAt!==undefined&&scene.endedAt<=at&&
+ return callSpans(r,at).some(([start,end])=>from<end&&start<to)||(r.meetings||[]).some(scene=>scene.endedAt!==undefined&&scene.endedAt<=at&&
   scene.startedAt<to&&(from<scene.endedAt||generatedAt<=scene.endedAt));
 }
 
@@ -30,7 +31,7 @@ export function stageIntervals(stage:SceneData|PlayData,at:number):{from:number;
  for(const w of windows){if(!Number.isFinite(w.from)||w.from<previous||w.to!==undefined&&(!Number.isFinite(w.to)||w.to<w.from||stage.endedAt!==undefined&&w.to>stage.endedAt))return [{from:stage.startedAt,to:end}];previous=w.to??at;}
  return windows.map(w=>({from:w.from,to:w.to??at}));
 }
-export function lifeStageOccupied(r:RoleData):boolean{return !![r.scene,r.play].find(s=>s&&!s.endedAt&&(!Array.isArray(s.attendance)||!s.attendance.length||s.attendance.at(-1)?.to===undefined));}
+export function lifeStageOccupied(r:RoleData):boolean{return !!currentCall(r)?.connectedAt||!![r.scene,r.play].find(s=>s&&!s.endedAt&&(!Array.isArray(s.attendance)||!s.attendance.length||s.attendance.at(-1)?.to===undefined));}
 export function updateStageAttendance(stage:SceneData|PlayData,active:boolean,at:number):boolean{
  if(stage.endedAt||at<stage.startedAt)return false;
  if(stage.attendance!==undefined&&!Array.isArray(stage.attendance))return false;
@@ -72,7 +73,7 @@ export function lifeExecutionEvidence(r:RoleData,e:EventRecord,at:number):RoleLi
  if(lifeOverruledByMeeting(r,plan!.acceptedAt,e.at,record.until,at)||step.where&&lifeOrigin(r,e.at)?.where!==step.where)return;
  return plan;
 }
-function overlaps(r:RoleData,from:number,to:number){return [...(r.meetings||[]),...(r.plays||[]),...(r.scene?[r.scene]:[]),...(r.play?[r.play]:[])].some(s=>stageIntervals(s,to).some(w=>from<w.to&&to>w.from));}
+function overlaps(r:RoleData,from:number,to:number){return callSpans(r,to).some(([start,end])=>from<end&&start<to)||[...(r.meetings||[]),...(r.plays||[]),...(r.scene?[r.scene]:[]),...(r.play?[r.play]:[])].some(s=>stageIntervals(s,to).some(w=>from<w.to&&to>w.from));}
 /** Only a persisted start may finish. Missed windows are expired, not invented as past activity. */
 export function advanceLifePlans(r:RoleData,at:number,allowed:boolean,sourcesValid:(sources:PersonalSource[])=>boolean):boolean{
  let changed=false;

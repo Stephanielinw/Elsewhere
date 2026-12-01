@@ -265,7 +265,7 @@ export function collectDailyDiaryFacts(
 
   const cutoff=Math.min(endMs,through);
   const onDay=(m:ChatMessage)=>m.at>=startMs;
-  const chatMessages=phoneMessagesAt(role,cutoff).filter(onDay);
+  const chatMessages=phoneMessagesAt(role,cutoff).filter(m=>onDay(m)&&!m.callRecord);
   const phoneIds=new Set(chatMessages.map(m=>m.id));
 
   const sceneBlocks: DailyDiaryFacts['sceneBlocks'] = [];
@@ -466,7 +466,7 @@ export function buildCharacterDiaryPrompt(
   for(const ref of [...routineSummary.refs,...otherKnownEvents.refs])record(ref);
   const separated=(parts:Fragment[],separator:string,fallback:string)=>parts.length?parts.flatMap((part,i)=>i?[fragment(separator),part]:[part]):[fragment(fallback)];
   const blocks=(items:Fragment[][],fallback:string)=>items.length?items.flatMap((parts,i)=>i?[fragment('\n---\n'),...parts]:parts):[fragment(fallback)];
-  const contact=[fragment(`=== 与他人的当日联系（有选择地参考，不逐条总结） ===\n手机聊天 ${legacy?facts.chatMessages.length:renderedChat.length} 条，下列为最近最多12条短摘录（说话者的主张不自动成为事实）：\n`),
+  const contact=[fragment(`=== 与他人的当日联系（有选择地参考，不逐条总结） ===\n手机聊天及已接通的通话发言 ${legacy?facts.chatMessages.length:renderedChat.length} 条，下列为最近最多12条短摘录（说话者的主张不自动成为事实）：\n`),
     ...separated(chatTranscript,'\n','（当日无手机聊天记录）'),fragment('\n面对面相处（保留现实来源，与小说推测区分）：\n'),
     ...blocks(sceneTranscript,'（当日无面对面见面记录）'),fragment('\n共同专注：'),...separated(focusTranscript,'\n','无'),
     fragment('\n虚构戏剧与戏外交流（不能作为现实人生）：\n'),...blocks(playTranscript,'无'),fragment('\n对方明确分享的日记：'),...separated(sharedDiaryTranscript,'\n','无；未分享的私人日记不知情'),fragment('\n')];

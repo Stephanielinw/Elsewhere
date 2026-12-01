@@ -1,3 +1,4 @@
+import {callSpans} from './phoneCall';
 import {appointmentOverlaps} from './encounter';
 import type {ApiSettings,AppData,ChatMessage,EventRecord,RoleData} from './types';
 import {validWorldZone,worldDate,worldDay} from './worldClock';
@@ -39,8 +40,8 @@ const overlaps=(from:number,to:number,spans:Span[])=>spans.some(([a,b])=>from<b&
 const isRealStage=(stage:{startedAt:number;endedAt?:number})=>Number.isFinite(stage.startedAt);
 
 function occupancy(r:RoleData,at:number):Span[] {
- return [...(r.meetings||[]),...(r.plays||[]),...(r.scene?[r.scene]:[]),...(r.play?[r.play]:[])]
-  .filter(isRealStage).flatMap(stage=>stageIntervals(stage,at).map(w=>[w.from,w.to]));
+ return [...callSpans(r,at),...[...(r.meetings||[]),...(r.plays||[]),...(r.scene?[r.scene]:[]),...(r.play?[r.play]:[])]
+  .filter(isRealStage).flatMap(stage=>stageIntervals(stage,at).map(w=>[w.from,w.to] as Span))];
 }
 
 function legacyRunningSpans(r:RoleData,at:number):Span[] {

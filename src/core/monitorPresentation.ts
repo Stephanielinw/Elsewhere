@@ -1,3 +1,4 @@
+import {callLabel} from './phoneCall';
 import type {DailyFootprintItem,RoleData,UserProfileData} from './types';
 import {collectDailyDiaryFacts,getLocalDayBounds} from './diary';
 import {collectRoleLife} from './roleLife';
@@ -17,6 +18,11 @@ export function monitorItemsForDisplay(role:RoleData,user:UserProfileData,items:
   if(item.category==='life'){
    const event=life.find(e=>item.sourceEventIds.length===1&&e.id===item.sourceEventIds[0]);if(!event)return [];
    return [{...item,title:event.title,summary:event.detail,where:event.where,confirmed:true,sourceMessageCount:item.sourceMessageIds.length,sourceEventCount:1,innerThought:undefined,artifact:artifactForLifeEvent(role,event,cutoff)}];
+  }
+  if(item.category==='interaction'&&item.id.startsWith('fp_call_')){
+   const rows=facts.chatMessages.filter(m=>m.callTurn&&item.id==='fp_call_'+m.callTurn.id&&m.speaker!=='note');if(!rows.length)return [];
+   const last=rows.at(-1)!;summary=rows.slice(-2).map(m=>`${m.speaker==='char'?role.name:username}：${episodeExcerpt(m.text,'',100)}`).join('\n');
+   return [{...item,title:'与你'+callLabel(last.callTurn!.kind),summary,where:undefined,confirmed:true,sourceMessageCount:rows.length,sourceEventCount:0,sourceMessageIds:rows.map(m=>m.id),sourceEventIds:[],rawTranscript:rows.map(m=>({speaker:m.speaker,speakerLabel:m.speaker==='me'?username:role.name,text:m.text,at:m.at})),innerThought:undefined,artifact:undefined}];
   }
   if(item.category==='interaction'){
    const fact=compactRoleMemory(role,cutoff).facts.find(f=>f.mutual&&item.id==='fp_relation_'+f.id);if(!fact)return [];

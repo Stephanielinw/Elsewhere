@@ -15,7 +15,7 @@ export function roleEpisodes(r:RoleData,at:number):RoleEpisode[]{
   if(!messages.length)return;
   episodes.push({id:id(kind,key),roleId:r.id,domain,kind,containerId:key,at:messages[0].at,...(until!==undefined&&until<=at?{until}:{}),sources:messages.map(ref),links:[...new Set(messages.flatMap(m=>m.replyTo?[m.replyTo]:[]))]});
  };
- const groups=new Map<string,ChatMessage[]>();for(const m of phoneMessagesAt(r,at)){if(m.speaker==='note')continue;const key=m.replyTurnId||m.replyTo||m.id;groups.set(key,[...(groups.get(key)||[]),m]);}
+ const groups=new Map<string,ChatMessage[]>();for(const m of phoneMessagesAt(r,at)){if(m.speaker==='note')continue;const key=m.callTurn?'call:'+m.callTurn.id:m.replyTurnId||m.replyTo||m.id;groups.set(key,[...(groups.get(key)||[]),m]);}
  for(const [key,messages]of groups)add('phone','real',key,messages);
  const scenes=[...(r.meetings||[]),...(r.scene?[r.scene]:[])],plays=[...(r.plays||[]),...(r.play?[r.play]:[])];
  for(const scene of scenes){if(scenes.filter(s=>s.id===scene.id).length!==1||!Number.isFinite(scene.startedAt)||scene.startedAt>at||scene.endedAt!==undefined&&(!Number.isFinite(scene.endedAt)||scene.endedAt<scene.startedAt||scene.endedAt>at))continue;add('meeting','real',scene.id,sceneMessagesAt(r,scene.messages,at).filter(m=>m.at>=scene.startedAt&&(scene.endedAt===undefined||m.at<=scene.endedAt)&&m.speaker!=='note'&&m.kind!=='play'&&m.novelOutput?.mode!=='theatre'),scene.endedAt);}
@@ -122,7 +122,7 @@ export function experienceContext(r:RoleData,query:string,at:number,rejected:Rea
  for(const [index,{e,messages:ms}]of selected.entries()){
   const remaining=selected.length-index-1;
   const limit=1000-used-remaining*185;
-  const heading=`[${e.kind==='phone'?'手机原话 · Turn=':e.kind==='meeting'?'见面原文 · Scene=':e.kind==='backstage'?'戏外幕间 · Play=':'演员演过的虚构内容 · Play='}${e.containerId}${playTitles.has(e.containerId)&&(e.kind==='play'||e.kind==='backstage')?'《'+playTitles.get(e.containerId)!.slice(0,80)+'》':''} · ${new Date(e.at).toISOString()}${e.until!==undefined?' 至 '+new Date(e.until).toISOString():''}]\n`;
+  const heading=`[${e.kind==='phone'?(e.containerId.startsWith('call:')?'通话原话 · Call=':'手机原话 · Turn='):e.kind==='meeting'?'见面原文 · Scene=':e.kind==='backstage'?'戏外幕间 · Play=':'演员演过的虚构内容 · Play='}${e.containerId}${playTitles.has(e.containerId)&&(e.kind==='play'||e.kind==='backstage')?'《'+playTitles.get(e.containerId)!.slice(0,80)+'》':''} · ${new Date(e.at).toISOString()}${e.until!==undefined?' 至 '+new Date(e.until).toISOString():''}]\n`;
   const available=ms.filter(m=>!shown.has(m.sourceMessageId||m.id));
   const middle=recentMeeting?.e.containerId===e.containerId&&available.length>5
    ?[available[Math.floor(available.length/2)],available[0],available[Math.floor(available.length/4)]]

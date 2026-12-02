@@ -61,3 +61,10 @@ test('one publicly delivered bubble consumes its topic even if a new user input 
  r.chats.push({id:'interrupt',speaker:'me',text:'等一下',at:at+100});finishProactive(r,t,'cancelled');
  assert.equal(claimProactive([r],r,at+86400001,true),null);
 });
+
+test('ALIGN-11: off and world night block outreach before consuming a receipt',()=>{
+ const r=fixture();assert.equal(claimProactive([r],r,at,true,'off','UTC'),null);
+ assert.equal(claimProactive([r],r,at,true,'daily','Asia/Tokyo'),null);
+ assert.equal(r.proactive,undefined);
+ assert.ok(claimProactive([r],r,at,true,'daily','UTC'));
+});

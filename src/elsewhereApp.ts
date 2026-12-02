@@ -4,7 +4,7 @@ import photoAiAsset from './assets/chat-photo-ai.webp';
 import {bilingualChatContract,parseBilingualChat,bilingualFields,bilingualRecovery} from './core/bilingualChat';
 import {voiceProvider} from './core/voiceProvider';
 import {roleFrozen,freezeRevision,freezeRequestCurrent,scheduleFreeze,cancelFreezeSchedule,enterFreeze,leaveFreeze,claimFreezeFarewell,recordFreezeFarewell,freezePrompt,recordFreezeContext} from './core/roleFreeze';
-import {freezeDiaryDate} from './core/diary';
+import {freezeDiaryDate,diaryDateEligible} from './core/diary';
 import {remoteOnly,remoteContext,switchRemote,claimRemoteEvent,recordRemoteEvent,retryRemoteEvent,remoteEventInstruction,parseRemoteEvent} from './core/roleRemote';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
@@ -31,7 +31,7 @@ import {uiIcon,plainUiLabel,normalizeIconTheme,setUiIconTheme,installDoodleIcons
 import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
-import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
+import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
 import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponse,readChatResponseBody} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
@@ -47,6 +47,8 @@ import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePa
 import {advanceLifePlans,lifeStageOccupied,updateStageAttendance} from './core/lifeExecution';
 import {lifeSourcesValid} from './core/roleLife';
 import {syncRoleMemory} from './core/memory';
+import {paceDelay,outreachAllowed,proactiveMode,currentPaceActivity} from './core/chatPace';
+import {studyAvailable,studyChannel,studyActiveIds,studyPresence,studyAccept,studyPause,studyResume,studySpans,studyParticipantMs} from './core/studyRoom';
 import {claimProactive,proactiveTaskValid,finishProactive,recordProactiveDelivery,recoverProactive,proactiveInstruction,parseProactiveReply,type ProactiveTask} from './core/proactiveChat';
 import {createChatVoiceDialog} from './chatVoiceView';
 import {createHomeTasks} from './homeTasksView';
@@ -192,7 +194,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const previous=data.settings,previousKey=localStorage.getItem(DEVICE_API_KEY);
     try {
       saveDeviceApiKey(localStorage,settings.endpoint,key);
-      data.settings={...settings,autonomousLife:previous.autonomousLife,lifeDailyLimit:previous.lifeDailyLimit};
+      data.settings={...settings,autonomousLife:previous.autonomousLife,lifeDailyLimit:previous.lifeDailyLimit,proactiveMode:previous.proactiveMode};
       if(!save())throw new Error('设置保存失败，原配置已保留。');
     } catch {
       data.settings=previous;
@@ -359,6 +361,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let focusHistoryDateKey = toLocalDateKey(now());
   let focusSettlementModalSessionId: string | null = null;
   let focusSummaryOperation: {world:AppData} | null = null;
+  let studyJoinBusy=false;
   let focusLiveOperation: {world:AppData;session:ActiveFocusSession} | null = null;
 
   function buildStagedFrameFromOwner(owner?: AvatarFrameFields | null): StagedFrameState {
@@ -1374,6 +1377,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function isRoleInActiveFocus(r: RoleData, f = activeFocus()): boolean {
     if (!f) return false;
+    if(f.studyRoom)return studyActiveIds(f).includes(r.id);
     if (Array.isArray(f.participantRoleIds)) {
       return f.participantRoleIds.includes(r.id);
     }
@@ -1607,8 +1611,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function chatDelay(r:RoleData,quietAt:number):number {
     const availability=chatAvailability(r,quietAt);
     if(availability.dueAt)return Math.max(1000,availability.dueAt-quietAt);
-    const characterOffset=Array.from(r.name+r.traits).reduce((sum,char)=>sum+char.charCodeAt(0),0)%30001;
-    return 30000+characterOffset;
+    return Math.max(0,paceDelay(r,quietAt,now()).dueAt-quietAt);
   }
 
   const novelTasks=createNovelTasks();
@@ -1873,10 +1876,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         next.lifeAt=at;
         if(oldFocus?.active&&isRoleInActiveFocus(owner,oldFocus.active)){
           const copy=structuredClone(oldFocus),f=copy.active!;
-          f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
-          f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);
-          if(f.ownerId===owner.id)f.ownerId=f.participantRoleIds[0]||null;
-          f.companion=f.participantRoleIds.length>0;data.focus=copy;
+          if(f.studyRoom){studyPresence(f,owner.id,'left',at,'角色已进入休眠，本次陪伴在此结束。');}
+          else {f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
+          f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);}
+          const remaining=f.studyRoom?studyActiveIds(f):(f.participantRoleIds||[]);
+          if(f.ownerId===owner.id)f.ownerId=remaining[0]||null;
+          f.companion=remaining.length>0;data.focus=copy;
         }
       }catch(error){data.focus=oldFocus;notify(error instanceof Error?error.message:'冻结未保存');return false;}
     }else if(!leaveFreeze(next,at))return false;
@@ -1971,8 +1976,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(roleFrozen(r)||!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
+      refreshChatPace(r,at,(anchor,when)=>paceDelay(r,anchor,when));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
-      const batch=activeChatRequests.has(r.id)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
+      const batch=activeChatRequests.has(r.id)||isRoleInActiveFocus(r)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
         ?null:claimChatBatch(r,at,Boolean(token.trim())&&canUseRealModel(data.settings));
       if(JSON.stringify(r.chatTiming)!==JSON.stringify(before)){
         if(!save()){
@@ -1991,7 +1997,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let proactiveBusy=false;
   async function runProactive(r:RoleData,task:ProactiveTask):Promise<void> {
     const controller=new AbortController();activeChatRequests.set(r.id,controller);
-    const valid=()=>data.roles.includes(r)&&proactiveTaskValid(r,task);
+    const valid=()=>data.roles.includes(r)&&proactiveMode(data.settings.proactiveMode)!=='off'&&outreachAllowed(r,now(),activeWorldZone())&&!isRoleInActiveFocus(r)&&livePhone?.owner!==r&&proactiveTaskValid(r,task);
     try{
       const messages=await compileRequest(r,'chat',options=>compileNativeConversation(data,r,'chat','',{...options,nowTs:now(),openingTask:proactiveInstruction(task)}),valid);
       if(!valid())return;
@@ -2026,8 +2032,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function pumpProactive():void {
     if(document.hidden||proactiveBusy||busy||diaryQueueBusy||lifeBusy||activeChatRequests.size||!token.trim()||!canUseRealModel(data.settings))return;
     for(const r of data.roles){
-      if(isRoleInActiveFocus(r))continue;
-      const previous=r.proactive?structuredClone(r.proactive):undefined,task=claimProactive(data.roles,r,now(),true);
+      if(isRoleInActiveFocus(r)||livePhone?.owner===r)continue;
+      const previous=r.proactive?structuredClone(r.proactive):undefined,task=claimProactive(data.roles,r,now(),true,proactiveMode(data.settings.proactiveMode),activeWorldZone());
       if(!task)continue;
       if(!save()){r.proactive=previous;return;}
       proactiveBusy=true;void runProactive(r,task);return;
@@ -2045,9 +2051,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   function timelineFocusSpans(r:RoleData,at:number):[number,number][] {
     const completed=(data.focus?.completed||[]).filter(f=>f.participantRoleIds?.includes(r.id)||f.companion&&f.ownerId===r.id);
-    const spans=completed.map((f):[number,number]=>[f.startedAt,f.finishedAt]);
+    const spans=completed.flatMap(f=>studySpans(f,r.id,f.finishedAt));
     const current=activeFocus();
-    if(current&&isRoleInActiveFocus(r,current))spans.push([current.startedAt,at+1]);
+    if(current)spans.push(...studySpans(current,r.id,at+1));
     return spans;
   }
   function pumpLifeExecution():void {
@@ -2140,6 +2146,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const chatsBefore=r.chats.length,eventsBefore=r.events.length,planBefore=r.meetingPlan,memoryBefore=r.memory;
     for(const item of items){r.chats.push(item);eMemory(r,item.text,'me','chat',item.at,item.id);enqueueChat(r,item.id,item.at);}
     const last=items.at(-1)!;syncRoleMemory(r,last.at);r.meetingPlan=meetingPlan(r,last.at);
+    // Save the initial normal-mode deadline in the same transaction as the user input.
+    // A close immediately after sending must not lose the scheduled waiting time.
+    refreshChatPace(r,now(),(anchor,when)=>paceDelay(r,anchor,when));
     if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.chatTiming=timingBefore;r.meetingPlan=planBefore;r.memory=memoryBefore;return false;}
     if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
     if(updateComposer&&role()===r)quotingMessage=null;
@@ -2173,7 +2182,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const settings=world.settings,credential=token,connection=apiConnectionVersion,epoch=modelPageEpoch;
     const elapsedMin=Math.max(1,Math.round(focusElapsed(f)/60000));
     const promptText=buildFocusLiveLogAiPrompt(roleItem,f,elapsedMin);
-    const basis=()=>JSON.stringify([f.runSince,f.tasks,roleItem.name,roleItem.job,roleItem.place,roleItem.traits,moment.title,moment.detail]);
+    const basis=()=>JSON.stringify([f.runSince,f.tasks,roleItem.name,roleItem.job,roleItem.place,roleItem.traits,roleItem.scene?.id,roleItem.remote?.revision,moment.title,moment.detail,f.participants?.map(p=>[p.roleId,p.presence,p.channel,p.joinedAt,p.leftAt])]);
     const source=basis();
     const attempt={id:uid(),status:'unknown' as const};
     moment.aiAttempt=attempt;
@@ -2183,7 +2192,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     focusLiveOperation=operation;
     const current=()=>data===world&&activeFocus()===f&&f.status==='running'&&
       focusLiveOperation===operation&&epoch===modelPageEpoch&&!roleFrozen(roleItem)&&world.roles.includes(roleItem)&&
-      f.participantRoleIds?.includes(roleId)&&f.moments.includes(moment)&&moment.aiAttempt===attempt&&basis()===source;
+      isRoleInActiveFocus(roleItem,f)&&f.moments.includes(moment)&&moment.aiAttempt===attempt&&basis()===source&&(!f.studyRoom||focusRemaining(f)>0&&!document.hidden);
     try {
       if(!current()||connection!==apiConnectionVersion||settings!==world.settings||credential!==token||!saveSession.current())return;
       const json=await readModelBeforeDeadline(async signal=>{
@@ -2202,7 +2211,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const previous={...moment};
       const newer=f.moments.slice(f.moments.indexOf(moment)+1).some(m=>m.roleId===roleId);
       const participant=newer?undefined:f.participants?.find(p=>p.roleId===roleId);
-      const previousParticipant=participant&&{...participant};
+      const previousParticipant=participant&&structuredClone(participant);
+      const countBefore=f.moments.length;
       if(parsed.detail){
         if(parsed.title)moment.title=String(parsed.title).slice(0,48);
         moment.detail=String(parsed.detail).slice(0,220);
@@ -2213,9 +2223,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         participant.statusText=String(parsed.statusText).slice(0,60);
         if(parsed.innerThought)participant.currentThought=String(parsed.innerThought).slice(0,120);
       }
+      if(f.studyRoom&&participant){
+        if(typeof parsed.ownTask==='string'&&parsed.ownTask.trim())participant.ownTask=parsed.ownTask.trim().slice(0,100);
+        const next=parsed.presence==='leave'?'left':parsed.presence==='away'?'away':parsed.presence==='return'?'present':null;
+        if(next&&typeof parsed.notice==='string'&&parsed.notice.trim())studyPresence(f,roleId,next,Date.now(),parsed.notice);
+      }
       moment.aiAttempt={...attempt,status:'archived'};
       if(!save()){
         restoreFields(moment,previous);
+        f.moments.length=countBefore;
         if(participant&&previousParticipant)restoreFields(participant,previousParticipant);
         return;
       }
@@ -2277,7 +2293,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       remainingRoleIds:pending?[pending,...remaining.filter(id=>id!==pending)]:remaining,
       ...(pending?{pendingRoleId:pending,pendingAttemptId:previousRun?.pendingAttemptId}:{}),
     };
-    const original = {summaryRun:previousRun, summaryStatus:rec.summaryStatus, summaryError:rec.summaryError};
+    const original = {summaryRun:previousRun, summaryStatus:rec.summaryStatus, summaryError:rec.summaryError,studySummaryPending:rec.studySummaryPending};
+    delete rec.studySummaryPending;
     rec.summaryRun = progress;
     rec.summaryStatus = 'generating';
     delete rec.summaryError;
@@ -2390,9 +2407,60 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
+  async function pumpStudyJoin():Promise<void>{
+    const world=data,f=activeFocus(),room=f?.studyRoom,t=Date.now();
+    if(!f||!room||f.status!=='running'||view!=='focus'||document.hidden||modelPageHidden||room.pending||studyJoinBusy||focusLiveOperation||focusSummaryOperation||busy||lifeBusy||diaryQueueBusy||proactiveBusy||activeChatRequests.size||!saveSession.current()||t<room.nextJoinAt||focusRemaining(f)<120000||!canUseRealModel(world.settings))return;
+    const r=world.roles.find(r=>!room.joinChecked.includes(r.id)&&!f.participantRoleIds?.includes(r.id)&&studyAvailable(r,t)&&!livePhone&&r.chats.some(m=>m.speaker==='me'&&m.at<=t));
+    if(!r)return;
+    const oldChecked=room.joinChecked,oldDue=room.nextJoinAt;
+    room.joinChecked=[...oldChecked,r.id];room.nextJoinAt=t+5*60000;
+    if(!save()){room.joinChecked=oldChecked;room.nextJoinAt=oldDue;return;}
+    studyJoinBusy=true;
+    const epoch=modelPageEpoch,connection=apiConnectionVersion,settings=world.settings,credential=token,rev=freezeRevision(r);
+    const basis=JSON.stringify([r.name,r.job,r.traits,r.relationship,r.scene?.id,r.remote?.revision]);
+    const valid=()=>data===world&&activeFocus()===f&&f.studyRoom===room&&f.status==='running'&&!room.pending&&!document.hidden&&!modelPageHidden&&epoch===modelPageEpoch&&connection===apiConnectionVersion&&world.roles.includes(r)&&freezeRequestCurrent(r,rev)&&studyAvailable(r,Date.now())&&saveSession.current()&&basis===JSON.stringify([r.name,r.job,r.traits,r.relationship,r.scene?.id,r.remote?.revision]);
+    try{
+      if(!valid())return;
+      const prompt='你是'+r.name+'，职业/身份：'+r.job+'，性格：'+r.traits+'，与用户关系：'+r.relationship+'。用户正在自习，是否愿意按自己的作息申请一起做各自的工作？当前活动类别：'+currentPaceActivity(r,t).kind+'。你尚未加入，不知道其他参与者或现场情况。不必申请，可以拒绝。只输出 JSON：{"join":true或false,"reason":"对用户说的简短申请"}';
+      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:JSON.stringify({model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')})});if(!res.ok)throw Error('自习室申请未完成');return res.json();});
+      const raw=String(json.choices?.[0]?.message?.content||'').match(/\{[\s\S]*\}/);if(!raw||!valid())return;
+      const parsed=JSON.parse(raw[0]);if(parsed.join!==true||typeof parsed.reason!=='string'||!parsed.reason.trim())return;
+      room.pending={roleId:r.id,reason:parsed.reason.trim().slice(0,180),at:Date.now()};
+      if(!save()){delete room.pending;return;}if(view==='focus')render(false);
+    }catch{/* Persisted attempt is not retried automatically. */}finally{studyJoinBusy=false;}
+  }
+
+  function checkStudyDeparture(at=Date.now()):boolean{
+    const f=activeFocus();if(!f?.studyRoom||f.status!=='running'||!saveSession.current())return false;
+    if(computeFocusRemainingMs(f,at)<=0){return completeFocusIfDue();}
+    const before=structuredClone(f);if(!studyPause(f,at))return false;
+    if(f.studyRoom.departures>=4){
+      const oldFocus=structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
+      const rec=settleActiveFocusSession(data,'failed',at);
+      if(!save()){data.focus=oldFocus;data.focus!.active=before;data.roles.forEach((r,i)=>r.events=events[i]);return false;}
+      if(rec){focusSettlementModalSessionId=rec.id;focusHistoryDateKey=rec.dateKey||toLocalDateKey(at);}
+      return true;
+    }
+    if(!save()){restoreFields(f,before);return false;}
+    return true;
+  }
+
+  function syncStudyPresence():boolean{
+    const f=activeFocus(),t=Date.now();if(!f?.studyRoom||f.status!=='running'||document.hidden||!saveSession.current())return false;
+    const before=structuredClone(f);let changed=false;
+    for(const p of f.participants||[]){if(!p.accepted||p.presence==='left')continue;
+      const r=data.roles.find(r=>r.id===p.roleId);
+      if(!r||roleFrozen(r,t)||p.channel==='in_person'&&(r.scene?.id!==p.sceneId||studyChannel(r)!=='in_person')||r&&['sleep','occupied'].includes(currentPaceActivity(r,t).kind)){
+        changed=studyPresence(f,p.roleId,'left',t,r&&!roleFrozen(r,t)?'我得先离开一下，今天就陪你到这里。你继续。':'陪伴已中断：角色当前不可用。')||changed;
+      }
+    }
+    if(changed&&!save()){restoreFields(f,before);return false;}
+    return changed;
+  }
+
   function syncFocusMoments(): boolean {
     const f = activeFocus();
-    if (!f || f.status !== 'running') return false;
+    if (!f || f.status !== 'running'||f.studyRoom&&(document.hidden||modelPageHidden||view!=='focus'||focusRemaining(f)<=0)) return false;
     const previous=f.moments,previousCount=previous?.length||0,previousDue=f.nextLiveLogDueAt;
     const participants=f.participants?.map(p=>({...p}));
     const added = syncActiveFocusLiveLogs(f, data.roles, now());
@@ -2418,6 +2486,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || f.status !== 'running' || focusRemaining(f) > 0) return false;
     syncFocusMoments();
+    const before=data.focus&&structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
     const settled = settleActiveFocusSession(data, 'completed', now());
     if (!settled) return false;
     focusSettlementModalSessionId = settled.id;
@@ -2429,6 +2498,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       )}）`
     );
     const saved=save();
+    if(!saved){data.focus=before;data.roles.forEach((r,i)=>r.events=events[i]);focusSettlementModalSessionId=null;return false;}
     if (
       saved && canUseRealModel(data.settings) &&
       (settled.participantRoleIds || []).length > 0
@@ -2470,9 +2540,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       tasks: finalTasks,
       invitedRoleIds,
       roles: data.roles,
-      nowTs: now(),
+      nowTs: now(),strictStudyRoom:true,
     });
-
+    const before=structuredClone(data.focus);
     data.focus!.active = session;
     data.focus!.draftTasks = [];
     focusTaskInputDraft = '';
@@ -2490,13 +2560,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         finalTasks
       )} · 陪伴：${participantNames || '独自专注'}`
     );
-    save();
+    if(!save()){data.focus=before;notify('自习室未保存，未开始计时。');return;}
     render(false);
   }
 
   function pauseFocus(): void {
     const f = activeFocus();
     if (!f || f.status !== 'running' || !checkWriteAccess()) return;
+    if(f.studyRoom){checkStudyDeparture();render(false);return;}
     syncFocusMoments();
     completeFocusIfDue();
     if (!activeFocus()) return;
@@ -2511,6 +2582,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || f.status !== 'paused' || !checkWriteAccess()) return;
     const nowTs = Date.now();
+    if(f.studyRoom){if(document.hidden)return;const before=structuredClone(f);if(studyResume(f,nowTs)){if(!save())restoreFields(f,before);render(false);}return;}
     f.runSince = nowTs;
     f.status = 'running';
     // Shift nextLiveLogDueAt forward if it was in the past during pause
@@ -2525,6 +2597,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || !checkWriteAccess()) return;
     if (f.status === 'running') syncFocusMoments();
+    const before=structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
     const settled = settleActiveFocusSession(data, 'ended_early', now());
     if (settled) {
       focusSettlementModalSessionId = settled.id;
@@ -2536,7 +2609,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         )}`
       );
     }
-    if(save()&&settled?.participantRoleIds?.length&&canUseRealModel(data.settings)){
+    if(!save()){data.focus=before;data.roles.forEach((r,i)=>r.events=events[i]);focusSettlementModalSessionId=null;return;}
+    if(settled?.participantRoleIds?.length&&canUseRealModel(data.settings)){
       void requestAiFocusSummariesForSession(settled.id,false);
     }
     render(false);
@@ -2608,7 +2682,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const remaining=[];let changed=false;
     for(const job of before){
       const contact=job.proactiveId?r.proactive?.attempts.find(t=>t.id===job.proactiveId):undefined;
-      if(job.proactiveId&&(!contact||!proactiveTaskValid(r,contact))){if(contact)finishProactive(r,contact,'cancelled');changed=true;continue;}
+      if(job.proactiveId&&(!contact||proactiveMode(data.settings.proactiveMode)==='off'||!outreachAllowed(r,now(),activeWorldZone())||isRoleInActiveFocus(r)||!proactiveTaskValid(r,contact))){if(contact)finishProactive(r,contact,'cancelled');changed=true;continue;}
       if(job.sources&&((r.scene||r.play)||!job.sources.every(source=>sourceStillValid(r,source)))){changed=true;continue;}
       if(job.dueAt>now()){remaining.push(job);continue;}
       const turnId=job.replyTurnId||job.id;
@@ -2666,7 +2740,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   const dock = (): string =>
     `<nav class="dock" aria-label="常用应用">${[
       ['chat', '聊天'],
-      ['focus', '专注'],
+      ['focus', '自习室'],
       ['drama', '戏剧'],
       ['terminal', '终端'],
     ]
@@ -3369,7 +3443,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               id
             )}<span>${label}</span></button>`
         )
-        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起专注</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
+        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起自习</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
     }
     if (chatPanel === 'sticker') {
       const packs=stickerPacks(data),active=packs.find(p=>p.id===selectedStickerPack)||packs[0],creating=selectedStickerPack==='create';
@@ -3600,7 +3674,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenDiary(): string {
     const r = role()!;
-    syncRoleDiaryTasks(r, data.settings, now(),{zone:activeWorldZone()});
     const entries = [...r.diaries]
       .filter((x) => x.speaker === diaryTab && !(x.speaker === 'char' && x.source === 'life'))
       .sort((a, b) => {
@@ -3637,8 +3710,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           : `<div class="hint">每天世界时间 00:00，系统会基于前一天真实发生的聊天、见面、共同专注与角色生活，由 AI 以 ${esc(
               r.name
             )} 的第一人称归档一篇私人日记。你读过日记，不等于角色知道你读过。</div>`
-      }${diaryTab==='char'&&!hasCharacterDiaryForDate(r,roleDate(now()))&&!pendingTasks.some(t=>t.dateKey===roleDate(now()))?
-        `<button type="button" class="btn small secondary" data-action="retrydiary" data-date="${esc(roleDate(now()))}" ${diaryQueueBusy?'disabled':''}>生成今日日记 · 截至此刻</button>`:''}${
+      }${diaryTab==='char'?`<div class="section">日记生成策略</div><div class="tabs">${(['active','daily','off'] as const).map(mode=>`<button type="button" data-action="diarymode" data-mode="${mode}" class="${(r.diaryMode||'active')===mode?'active':''}">${mode==='active'?'互动日记':mode==='daily'?'独立生活日记':'停止生成'}</button>`).join('')}</div><div class="hint">零点自动结算；关闭应用后下次打开自动检查。仅为已结束且有资格的日期生成；翻阅日记不会请求模型。</div>`:''}${
         diaryTab === 'char' && pendingTasks.length
           ? `<div class="section">待补写与生成状态 · ${pendingTasks.length} 篇</div>
              <div class="diary-task-list" data-testid="diary-task-list">
@@ -3919,7 +3991,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
     if (!rec) return '';
 
-    const isCompleted = rec.completionStatus !== 'ended_early';
+    const isCompleted = rec.completionStatus !== 'ended_early'&&rec.completionStatus!=='failed';
     const taskLabel = formatFocusTaskSummary(rec.tasks);
     const plannedMin = rec.plannedMinutes || rec.minutes || FOCUS_DEFAULT_MINUTES;
     const actualDurationText = formatDurationMinutesAndSeconds(
@@ -3943,7 +4015,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           <div class="frame-modal-title-wrap">
             <span class="frame-modal-kicker">FOCUS REPORT · 专注结算与归档</span>
             <h3 class="frame-modal-title">${
-              isCompleted ? '本轮专注已完成' : '本轮专注已提前结束'
+              isCompleted ? '本轮自习已完成' : rec.completionStatus==='failed'?'本轮自习失败 · 离开四次':'本轮专注已提前结束'
             }</h3>
           </div>
           <button type="button" class="frame-modal-close" data-action="closesettlementmodal" data-testid="close-settlement-modal-btn" aria-label="关闭专注报告">×</button>
@@ -4143,7 +4215,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
 
     const activeParticipants = (f?.participants || []).filter(
-      (p) => p.accepted
+      (p) => p.accepted&&p.presence!=='left'
     );
     const declinedParticipants = (f?.participants || []).filter(
       (p) => !p.accepted
@@ -4151,12 +4223,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
     return shell(
       `${header(
-        '专注',
+        '自习室',
         'home'
       )}<div class="viewport" data-testid="focus-screen">
-        <div class="label">FOCUS · 陪伴专注计时</div>
+        <div class="label">STUDY ROOM · 共同自习</div>
         <div class="h2">给自己留一段安静的时间。</div>
-        <p class="sub">设置本次计划时长、当前专注事项与陪伴角色；计时按真实时间戳推进，结束后自动结算归档。</p>
+        <p class="sub">各自工作，彼此陪伴。切出页面暂停计时，前三次可继续，第四次本轮失败。</p>
 
         ${
           f
@@ -4179,6 +4251,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
                   </div>
                 </div>
 
+                ${f.studyRoom?`<div class="tiny muted" data-testid="study-departures">离开次数 ${f.studyRoom.departures}/3</div>`:''}
+                ${f.studyRoom?.pending?`<div class="frame-modal-backdrop" role="dialog" aria-modal="true" aria-label="自习室加入申请"><div class="frame-modal-sheet"><h3>${esc(data.roles.find(r=>r.id===f.studyRoom?.pending?.roleId)?.name||'角色')} 想要进入自习室</h3><p>${esc(f.studyRoom.pending.reason)}</p><div class="row"><button class="btn ghost" data-action="studyjoin" data-accept="no">拒绝</button><button class="btn" data-action="studyjoin" data-accept="yes">接受</button></div></div></div>`:''}
                 <div class="focus-active-task-banner" data-testid="focus-active-tasks">
                   <span class="focus-task-kicker">我正在专注</span>
                   <div class="focus-task-pills">
@@ -4224,9 +4298,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
                                     <div class="row between">
                                       <b>${esc(p.roleName)}</b>
                                       <span class="tiny muted">${esc(
-                                        pRole?.place || ''
+                                        p.channel?(p.channel==='in_person'?'线下同桌':'视频通话'):(pRole?.place || '')
                                       )}</span>
                                     </div>
+                                    ${p.ownTask?`<div class="tiny muted">自己的任务：${esc(p.ownTask)}</div>`:''}
                                     <div class="focus-participant-status">${esc(
                                       f.status === 'paused'
                                         ? '计时已暂停，正在桌边稍作休息'
@@ -4424,7 +4499,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               dayRecords.length > 0
                 ? dayRecords
                     .map((rec) => {
-                      const isDone = rec.completionStatus !== 'ended_early';
+                      const isDone = rec.completionStatus !== 'ended_early'&&rec.completionStatus!=='failed';
                       const tLabel = formatFocusTaskSummary(rec.tasks);
                       const durLabel = formatDurationMinutesAndSeconds(
                         typeof rec.actualElapsedMs === 'number'
@@ -4912,7 +4987,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenTerminal(): string {
     const cards = phoneSettingsCards();
-    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
+    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
   }
   function screenPresets(): string {
     return shell(`${header('预设','home')}<div class="viewport"><div id="fruit-preset-root"></div></div>`);
@@ -5332,6 +5407,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       leavingPresets=true;void fruitManager.beforeLeave().then(ok=>{if(ok){view='home';go(v);}}).finally(()=>{leavingPresets=false;});return;
     }
     if(!settlingScene&&saveSession.hasWriter())completeFocusIfDue();
+    if(activeFocus()?.studyRoom&&v!=='focus'){
+      checkStudyDeparture();view='focus';render(false);notify('自习室已暂停，请继续或结束本轮。');return;
+    }
     if (activeFocus()?.phase === 'work' && v !== 'focus' && v !== 'novel') {
       setChatPanel('');
       view = 'focus';
@@ -5632,17 +5710,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const zone=activeWorldZone(),today=roleDate(now()),isToday=dateKey===today;
     let bounds:ReturnType<typeof getLocalDayBounds>;
     try{bounds=getLocalDayBounds(dateKey,zone);}catch{return false;}
-    if(worldDate(bounds.startMs,zone)!==dateKey||dateKey>today||isToday&&!manualTrigger&&!onlyLocal)return false;
+    if(worldDate(bounds.startMs,zone)!==dateKey||dateKey>today||(!onlyLocal&&(isToday||!diaryDateEligible(r,dateKey,now(),zone))))return false;
     if(hasCharacterDiaryForDate(r,dateKey)){if(manualTrigger)notify('这一天已有归档日记，原文保留。');return true;}
     syncRoleDiaryTasks(r,world.settings,now(),{zone});
     let task=r.diaryTasks?.find(item=>item.dateKey===dateKey&&item.roleId===r.id);
-    if(!task&&isToday&&action==='recover'){
-      if(!token.trim()||!canUseRealModel(world.settings)){notify('请先在终端配置 API。');return false;}
-      const created=now();
-      task={id:uid(),roleId:r.id,dateKey,status:'pending',attempts:0,createdAt:created,updatedAt:created,cutoffAt:created};
-      (r.diaryTasks??=[]).push(task);
-      if(!save()){r.diaryTasks.pop();return false;}
-    }
     if(!task)return false;
     const through=task.cutoffAt??Infinity;
     const status=(state:DiaryTaskStatus,message?:string)=>{
@@ -5931,7 +6002,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           ...data.roles.filter((x) => x.id !== role()?.id),
         ];
         const candidates=orderedRoles.filter(r=>!roleFrozen(r)).flatMap(r=>(r.diaryTasks||[])
-          .filter(t=>!freezeDiaryDate(r,t.dateKey,activeWorldZone())&&(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
+          .filter(t=>diaryDateEligible(r,t.dateKey,now(),activeWorldZone())&&(t.status==='pending'||t.status==='ready'||t.status==='claimed'&&!t.lastError)&&!hasCharacterDiaryForDate(r,t.dateKey))
           .map(task=>({r,task})));
         // Check unresolved writes before dispatching a different date or role.
         const next=candidates.find(({task})=>task.status!=='pending')||candidates[0];
@@ -6964,9 +7035,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       return;
     }
+    if(act==='studyjoin'){
+      const f=activeFocus(),id=f?.studyRoom?.pending?.roleId,r=data.roles.find(r=>r.id===id);
+      if(!f?.studyRoom||!checkWriteAccess())return;
+      const before=structuredClone(f);if(r)studyAccept(f,r,Date.now(),b.dataset.accept==='yes');else delete f.studyRoom.pending;
+      if(!save())restoreFields(f,before);render(false);return;
+    }
     if (act === 'focusrefreshlog') {
       const f = activeFocus();
       if (!f || f.status !== 'running') return;
+      if(f.studyRoom&&Date.now()<(f.nextLiveLogDueAt||0)){notify('实况按自习节奏自动更新。');return;}
       f.nextLiveLogDueAt = now() - 1;
       syncFocusMoments();
       render(false);
@@ -6991,7 +7069,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
     if (act === 'closesettlementmodal') {
+      const rec=data.focus?.completed.find(r=>r.id===focusSettlementModalSessionId);
       focusSettlementModalSessionId = null;
+      const r=role();
+      if(rec?.departures!==undefined&&r&&rec.participantRoleIds?.includes(r.id)){go(r.scene&&!r.scene.endedAt?'novel':'chat',r.scene&&!r.scene.endedAt?'scene':undefined);return;}
       render(false);
       return;
     }
@@ -7035,6 +7116,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       notify(`已将这篇日记分享给 ${r.name}`);
       return;
+    }
+    if(act==='diarymode'){
+      const mode=b.dataset.mode;
+      if(!r||diaryQueueBusy||(mode!=='active'&&mode!=='daily'&&mode!=='off'))return;
+      const before={diaryMode:r.diaryMode,diaryModeSince:r.diaryModeSince};
+      r.diaryMode=mode;r.diaryModeSince=roleDate(now());
+      if(!save()){r.diaryMode=before.diaryMode;r.diaryModeSince=before.diaryModeSince;notify('日记设置未保存。');return;}
+      render(false);return;
     }
     if (act === 'retrydiary'||act==='regeneratediary'||act==='viewdiaryresult') {
       const dateKey = b.dataset.date || '';
@@ -7279,6 +7368,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       footprintCalMonth = d.getMonth() + 1;
       render(false);
       return;
+    }
+    if(act==='proactive-mode'){
+      const mode=b.dataset.mode;if(mode!=='off'&&mode!=='daily'&&mode!=='active')return;
+      const previous=data.settings.proactiveMode;data.settings.proactiveMode=mode;
+      if(!save()){data.settings.proactiveMode=previous;return;}
+      if(mode==='off')for(const r of data.roles)if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
+      render(false);return;
     }
     if(act==='lifedailylimit'){const limit=Number(b.dataset.limit);if(![1,2,4,8,16].includes(limit))return;const previous=data.settings.lifeDailyLimit;data.settings.lifeDailyLimit=limit;if(!save()){data.settings.lifeDailyLimit=previous;return;}render(false);return;}
     if(act==='runautonomouslife'){const r=role();if(r)pumpRoleLife(r.id);return;}
@@ -7676,7 +7772,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           '',
           String(fd.get('job') || ''),
           String(fd.get('traits') || ''),
-          String(fd.get('place') || '')
+          String(fd.get('place') || ''), now()
         );
         r.relationship = '';
         initNewRoleFirstMessageState(r, data.settings, now());
@@ -8139,6 +8235,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   });
 
   if(saveSession.hasWriter()){
+    const interrupted=activeFocus();
+    if(interrupted?.studyRoom&&interrupted.status==='running')checkStudyDeparture(Math.min(Date.now(),interrupted.studyRoom.checkpointAt));
+    if((activeFocus()?.studyRoom||focusSettlementModalSessionId)&&data.selected)view='focus';
     pumpFreezeDeadlines(false);
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
@@ -8154,6 +8253,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   window.addEventListener('storage',event=>{if(event.key===STORAGE_KEY||event.key===null)refreshSaveAccess();});
   window.addEventListener('pagehide',event=>{
+    checkStudyDeparture();
     modelPageHidden=true;
     if(livePhone)endPhoneCall(livePhone,'interrupted','页面离开',false);
     modelPageEpoch++;
@@ -8173,13 +8273,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(view==='chat'&&chatPanel==='voice')render(false);
   });
   document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)checkStudyDeparture();
     if(document.hidden&&livePhone)endPhoneCall(livePhone,'interrupted','页面进入后台',false);
     if(document.hidden&&(voiceOperation?.phase==='waiting'||voiceOperation?.phase==='recording'))leaveVoicePanel();
     else if(!document.hidden&&!voicePageHidden&&view==='chat'&&chatPanel==='voice')render(false);
     if(document.hidden)captureDrafts();
     if(!document.hidden){
       for(const request of activeModelReads.keys())request.check();
-      refreshSaveAccess();if(view==='home')homeTasks.refresh();
+      refreshSaveAccess();if(view==='home')homeTasks.refresh();if(activeFocus()?.studyRoom||focusSettlementModalSessionId)render(false);
     }
   });
   window.addEventListener(SAVE_ACCESS_EVENT,refreshSaveAccess);
@@ -8199,7 +8300,19 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       pumpLifeExecution();
       pumpRoleLife();
       let chatDelivered=false;for(const item of data.roles){if(deliverPending(item)&&item.id===data.selected)chatDelivered=true;}
-      let update = syncFocusMoments() || chatDelivered;
+      const sf=activeFocus();
+      let studyChanged=false;
+      if(sf?.studyRoom&&sf.status==='running'){
+        if(document.hidden||view!=='focus')studyChanged=checkStudyDeparture();
+        else if(Date.now()-sf.studyRoom.checkpointAt>=15000){const old=sf.studyRoom.checkpointAt;sf.studyRoom.checkpointAt=Date.now();if(!save())sf.studyRoom.checkpointAt=old;}
+      }
+      studyChanged=syncStudyPresence()||studyChanged;
+      void pumpStudyJoin();
+      if(!document.hidden&&!modelPageHidden&&!focusSummaryOperation&&!activeFocus()&&canUseRealModel(data.settings)){
+        const pending=data.focus?.completed.find(r=>r.studySummaryPending&&r.participantRoleIds?.some(id=>data.roles.some(x=>x.id===id&&!roleFrozen(x))));
+        if(pending)void requestAiFocusSummariesForSession(pending.id,false);
+      }
+      let update = syncFocusMoments() || chatDelivered||studyChanged;
       update = completeFocusIfDue() || update;
 
       // Midnight (00:00) local calendar date rollover detection

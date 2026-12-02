@@ -253,6 +253,7 @@ export interface ChatTimingState {
   round?: {id:string;entry?:'scheduled'|'immediate';locked?:boolean;phoneAttempted?:boolean};
   quietUntil: number;
   replyDueAt?: number;
+  paceActivityKey?: string;
   inFlight?: ChatBatch;
   blocked?: 'api' | 'failed';
   error?: string;
@@ -454,6 +455,9 @@ export interface RoleData {
   meetingPlan?: MeetingPlan | null;
   messageRevisions?: MessageRevisionRecord[];
   firstMessageState?: FirstMessageState;
+  diaryCreatedAt?: number;
+  diaryMode?: 'active' | 'daily' | 'off';
+  diaryModeSince?: string;
   diaryTasks?: DiaryGenerationTask[];
   lastDiaryCheckDay?: string;
   footprintsByDate?: Record<string, DailyFootprintsArchive>;
@@ -488,6 +492,9 @@ export interface FocusMoment {
   innerThought?: string;
   isAiGenerated?: boolean;
   aiAttempt?: {id:string;status:'unknown'|'archived'};
+  channel?: 'in_person'|'video';
+  presenceEvent?: 'join'|'away'|'return'|'leave';
+  observedCompany?: boolean;
 }
 
 export interface FocusParticipantState {
@@ -497,6 +504,14 @@ export interface FocusParticipantState {
   reason: string;
   statusText: string;
   currentThought?: string;
+  presence?: 'present'|'away'|'left';
+  channel?: 'in_person'|'video';
+  sceneId?: string;
+  ownTask?: string;
+  joinedAt?: number;
+  leftAt?: number;
+  spans?: [number,number][];
+  attendingSince?: number;
 }
 
 export interface FocusRoleSummary {
@@ -526,6 +541,7 @@ export interface ActiveFocusSession {
   participants?: FocusParticipantState[];
   nextLiveLogDueAt?: number;
   liveLogBusy?: boolean;
+  studyRoom?: { departures:number; checkpointAt:number; joinChecked:string[]; nextJoinAt:number; pending?:{roleId:string;reason:string;at:number}; };
 }
 
 export interface CompletedFocusSession {
@@ -541,7 +557,9 @@ export interface CompletedFocusSession {
   plannedMinutes?: number;
   actualElapsedMs?: number;
   actualMinutes?: number;
-  completionStatus?: 'completed' | 'ended_early';
+  completionStatus?: 'completed' | 'ended_early' | 'failed';
+  departures?: number;
+  studySummaryPending?: boolean;
   tasks?: string[];
   invitedRoleIds?: string[];
   participantRoleIds?: string[];
@@ -590,6 +608,7 @@ export interface SystemLogRecord {
 }
 
 export interface ApiSettings {
+  proactiveMode?: 'off'|'daily'|'active';
   autonomousLife?:boolean;
   lifeDailyLimit?:number;
   mode: 'demo' | 'api';

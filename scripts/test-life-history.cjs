@@ -70,6 +70,7 @@ async function main(){
       const data=defaults(),r=createRole('合成旧名','','医生','谨慎','旧港口'),eventAt=diary?at-24*hour:at;
       const today=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(at);
       Object.assign(r,{id:'life-history-actor',profile:'整理医生手册。与朋友伊洛熟识。',relationship:'老朋友',notes:'合成笔记',chats:[],events:[],diaries:[],lifeAt:at,lastDiaryCheckDay:today,firstMessageState:{status:'ready',updatedAt:eventAt-4*hour}});
+      r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};
       r.proactive={attempts:[{id:'synthetic-prior',roleId:r.id,topicId:'none',topic:'',topicVersion:'',chatVersion:'',at,status:'skipped'}],sentTopics:[]};
       if(basis){
         r.chats=[{id:'basis-message',speaker:'char',text:'合成材料已经备好。',at:eventAt-3*hour,status:'active'}];
@@ -80,6 +81,8 @@ async function main(){
         const task=claimLifeTask([r],r,eventAt,true),prep=prepareLifeTask(r,data.user,task);
         [event]=commitLifeTask(r,task,prep,JSON.stringify({requestId:task.id,roleId:r.id,events:[{at:eventAt-20*60000,action:basis?'read':'walk',durationMinutes:5,...(basis?{focus:{sourceId:'event:basis-event',quote:'合成材料'}}:{location:{sourceId:'profile:'+r.id,quote:'旧港口'}})}]}),eventAt);
       }
+      r.diaryCreatedAt=eventAt-5*hour;
+      if(diary)r.diaryMode='daily';
       if(diary)r.diaryTasks=[{id:'manual-history-diary',roleId:r.id,dateKey:toLocalDateKey(eventAt),status:'failed',attempts:0,createdAt:at,updatedAt:at}];
       const other=createRole('合成隔离角色','','作家','安静','另一地点');
       Object.assign(other,{id:'other-history-actor',chats:[],events:[],diaries:[],lifeAt:at,lastDiaryCheckDay:today,firstMessageState:{status:'ready',updatedAt:at}});

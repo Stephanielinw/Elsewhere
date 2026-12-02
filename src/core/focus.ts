@@ -9,6 +9,7 @@ import {
   RoleData,
 } from './types';
 import { toLocalDateKey as getLocalDayKey } from './diary';
+import {studyInit,studyActiveIds,studyParticipantMs,studyClose,studyCompany,studyPromptContext,studyAvailable} from './studyRoom';
 
 export const FOCUS_MIN_MINUTES = 5;
 export const FOCUS_MAX_MINUTES = 120;
@@ -215,7 +216,7 @@ export function buildInitialFocusLiveLogs(
     const likeItem = '热饮';
     const isLaconic = /简短|少言|克制|冷淡|内敛/.test(String(role.traits || ''));
 
-    const detail = isLaconic
+    const detail = session.studyRoom ? (pState?.channel==='in_person'?'线下同桌开始自习。':'模拟视频已接通，各自在自己的地点自习。')+' '+(pState?.ownTask||'处理自己的任务')+'。' : isLaconic
       ? `${role.name}在${place}把手机调成静音扣在桌角，摊开${job}的资料，只低声留了一句：“开始吧，你先弄你的「${taskLabel}」。”`
       : `${role.name}在${place}旁放好一杯${likeItem}，顺手把通知切到免打扰：“计时开始了，你专心弄「${taskLabel}」，我也把今天${job}剩下的部分清掉。”`;
 
@@ -233,7 +234,7 @@ export function buildInitialFocusLiveLogs(
       detail,
       roleId: role.id,
       roleName: role.name,
-      innerThought,
+      ...(session.studyRoom ? (pState?.channel ? { channel: pState.channel } : {}) : { innerThought }),
       isAiGenerated: false,
     });
   });
@@ -250,7 +251,7 @@ export function generateGroundedLiveLogMoment(
   const safeAt = Math.min(nowTs, Date.now());
   const taskLabel = formatFocusTaskSummary(session.tasks);
   const elapsedMin = Math.max(1, Math.round(computeFocusElapsedMs(session, safeAt) / 60000));
-  const participantIds = session.participantRoleIds || [];
+  const participantIds = session.studyRoom?studyActiveIds(session):session.participantRoleIds || [];
 
   if (participantIds.length === 0) {
     const soloTemplates = [
@@ -283,6 +284,9 @@ export function generateGroundedLiveLogMoment(
   const roleId = participantIds[(stepNumber - 1) % participantIds.length];
   const role = roles.find((r) => r.id === roleId);
   if (!role) return null;
+  if(session.studyRoom){const p=session.participants?.find(p=>p.roleId===roleId);if(!p)return null;
+    return {id:'study_'+session.id+'_'+session.moments.length,source:'focus-live-log',index:session.moments.length,at:safeAt,icon:'·',title:role.name+' · '+(p.presence==='away'?'暂时离席':'自习中'),detail:p.presence==='away'?'仍处于离席状态。':(p.channel==='video'?'视频连线仍在。':'仍在现场同桌。')+' '+(p.ownTask||'处理自己的待办')+'。',roleId,roleName:role.name,channel:p.channel,observedCompany:studyCompany(session,roleId),isAiGenerated:false};
+  }
 
   const job = role.job || '手头的事';
   const place = role.place || '书桌边';
@@ -416,6 +420,7 @@ export function createActiveFocusSession(options: {
   nowTs?: number;
   forceDecisionByRoleId?: Record<string, 'accept' | 'decline'>;
   rng?: () => number;
+  strictStudyRoom?: boolean;
 }): ActiveFocusSession {
   const nowTs = Math.min(options.nowTs ?? Date.now(), Date.now());
   const minutes = clampFocusMinutes(options.minutes, false);
@@ -431,7 +436,7 @@ export function createActiveFocusSession(options: {
     const role = options.roles.find((r) => r.id === roleId);
     if (!role) continue;
     const forced = options.forceDecisionByRoleId?.[roleId];
-    const decision = evaluateRoleFocusInvitation(role, tasks, nowTs, forced);
+    const decision = evaluateRoleFocusInvitation(role, tasks, nowTs, forced||(options.strictStudyRoom&&!studyAvailable(role,nowTs)?'decline':undefined));
     participants.push({
       roleId: role.id,
       roleName: role.name,
@@ -464,6 +469,7 @@ export function createActiveFocusSession(options: {
     liveLogBusy: false,
   };
 
+  if(options.strictStudyRoom)studyInit(session,options.roles,nowTs);
   session.moments = buildInitialFocusLiveLogs(session, options.roles, nowTs);
   session.nextLiveLogDueAt =
     nowTs + computeNextLiveLogDelayMs(durationMs, session.moments.length, options.rng || Math.random);
@@ -477,8 +483,10 @@ export function buildGroundedRoleFocusSummary(
   nowTs = Date.now()
 ): FocusRoleSummary {
   const taskLabel = formatFocusTaskSummary(record.tasks);
-  const actualDurationText = formatDurationMinutesAndSeconds(record.actualElapsedMs || record.minutes * 60000);
-  const isCompleted = record.completionStatus !== 'ended_early';
+  const participant=record.participants?.find(p=>p.roleId===role.id);
+  const actualDurationText = formatDurationMinutesAndSeconds(studyParticipantMs(participant,record.finishedAt,record.actualElapsedMs ?? record.minutes * 60000));
+  if(participant?.joinedAt!==undefined)return {roleId:role.id,roleName:role.name,at:nowTs,source:'grounded',text:'本轮'+(participant.channel==='video'?'视频':'线下')+'共同自习 '+actualDurationText+'。'+(participant.leftAt?'我提前告别离开。':record.completionStatus==='failed'?'离开次数达到上限，本轮自习未完成。':'我的自习时段结束了。')+' 各自的任务进度以实际记录为准。'};
+  const isCompleted = record.completionStatus !== 'ended_early'&&record.completionStatus!=='failed';
   const isLaconic = /简短|少言|克制|冷淡|内敛/.test(String(role.traits || ''));
   const job = role.job || '手头的工作';
 
@@ -508,10 +516,11 @@ export function buildGroundedRoleFocusSummary(
 
 export function buildFocusSummaryAiPrompt(role: RoleData, record: CompletedFocusSession): string {
   const taskLabel = formatFocusTaskSummary(record.tasks);
-  const actualDurationText = formatDurationMinutesAndSeconds(record.actualElapsedMs || 0);
-  const statusLabel = record.completionStatus === 'ended_early' ? '提前结束' : '完整完成';
+  const participant=record.participants?.find(p=>p.roleId===role.id);
+  const actualDurationText = formatDurationMinutesAndSeconds(studyParticipantMs(participant,record.finishedAt,record.actualElapsedMs || 0));
+  const statusLabel = participant?.leftAt?'你已提前退出，之后的情况未知':record.completionStatus==='failed'?'专注失败':record.completionStatus === 'ended_early' ? '提前结束' : '完整完成';
   const roleMoments = (record.moments || [])
-    .filter((m) => !m.roleId || m.roleId === role.id)
+    .filter((m) => participant?.joinedAt!==undefined?m.roleId===role.id&&m.at>=participant.joinedAt&&m.at<=(participant.leftAt??record.finishedAt):!m.roleId||m.roleId===role.id)
     .map((m) => `- ${m.title}: ${m.detail}`)
     .join('\n');
 
@@ -520,13 +529,14 @@ export function buildFocusSummaryAiPrompt(role: RoleData, record: CompletedFocus
     `刚才你受邀陪伴用户进行了一轮专注计时：`,
     `- 用户专注任务：${taskLabel}`,
     `- 计划时长：${record.plannedMinutes || record.minutes} 分钟`,
-    `- 实际有效专注时长：${actualDurationText}`,
+    `- 你实际参与的有效时长：${actualDurationText}`,
+    participant?.channel?`- 陪伴方式：${participant.channel==='video'?'模拟视频':'线下同桌'}；自己的任务：${participant.ownTask||'自己的待办'}。只能评价你参与时亲自感知的事，不能评价加入前或退出后。`:'' ,
     `- 完成状态：${statusLabel}`,
     roleMoments ? `- 专注期间的真实 Live Log 记录：\n${roleMoments}` : '',
     `请以「${role.name}」本人的口吻，写一段简短的专注结算小结（60-110字左右，纯正文，不要加引号或标题前缀）。`,
     `严格要求：`,
     `1. 必须符合你的性格与说话习惯，允许自然、克制、毒舌或平淡，不要写成千篇一律的温柔夸奖机器。`,
-    `2. 严禁虚构用户已经做完某事，只根据“用户为「${taskLabel}」投入了 ${actualDurationText}（${statusLabel}）”这一真实事实说话。`,
+    `2. 严禁虚构用户已完成任务。你实际参与了 ${actualDurationText}，用户在你参与期间的目标是「${taskLabel}」。只根据你自己的可见记录说话，不能把参与时长当成用户总时长。`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -539,6 +549,7 @@ export function buildFocusLiveLogAiPrompt(
 ): string {
   const taskLabel = formatFocusTaskSummary(session.tasks);
   const prevLogs = (session.moments || [])
+    .filter(m=>!session.studyRoom||m.roleId===role.id)
     .slice(-3)
     .map((m) => `- ${m.title}: ${m.detail}`)
     .join('\n');
@@ -547,9 +558,11 @@ export function buildFocusLiveLogAiPrompt(
     `你是「${role.name}」（职业：${role.job || '未知'}；所在地：${role.place || '未知'}；性格：${String(role.traits || '自然')}）。`,
     `你正在和用户一起进行专注计时（计划 ${session.minutes} 分钟，目前已专注 ${elapsedMin} 分钟）。`,
     `用户正在专注的任务是：「${taskLabel}」。`,
+    session.studyRoom?studyPromptContext(session,role.id):'',
     prevLogs ? `最近的 Live Log：\n${prevLogs}` : '',
     `请生成一条此刻的真实陪伴动态，返回严格的 JSON 格式：`,
     `{"title":"简短标题，如：${role.name} · 翻阅资料","detail":"50-90字的动态或简短话语（不一定非要说话，可以是在忙自己的事、偶尔看一眼进度或自然叮嘱）","innerThought":"20-45字的角色此刻简短内心想法","statusText":"15-30字的角色当前状态"}`,
+    session.studyRoom?'可以另返回 presence: stay/away/return/leave；需要离席或退出必须同时返回 notice（直接对用户说一声，非空）；暂离可在后续动态返回。不要强行离开或回归。可选 ownTask 仅限你自己真实正在做的事。':'',
     `严禁虚构用户已经完成任务，严禁写成统一的学习监督员口吻。`,
   ]
     .filter(Boolean)
@@ -563,7 +576,7 @@ export function buildFocusLiveLogAiPrompt(
  */
 export function settleActiveFocusSession(
   data: AppData,
-  completionStatus: 'completed' | 'ended_early',
+  completionStatus: 'completed' | 'ended_early' | 'failed',
   nowTs = Date.now()
 ): CompletedFocusSession | null {
   if (!data.focus) return null;
@@ -590,10 +603,11 @@ export function settleActiveFocusSession(
 
   // Ensure a completed session has at least 2 Live Log entries so the timeline shows start + progression/completion
   const participantIds = active.participantRoleIds || [];
+  if(active.studyRoom)studyClose(active,safeNow);
   if (completionStatus === 'completed') {
     const minExpected = Math.max(2, participantIds.length + 1);
     let safetyStep = 1;
-    while (active.moments.length < minExpected && safetyStep <= 3) {
+    while (!active.studyRoom&&active.moments.length < minExpected && safetyStep <= 3) {
       const m = generateGroundedLiveLogMoment(active, data.roles || [], safeNow, safetyStep);
       if (m) active.moments.push(m);
       safetyStep += 1;
@@ -619,7 +633,7 @@ export function settleActiveFocusSession(
       index: active.moments.length,
       at: safeNow,
       icon: '⏹️',
-      title: `提前结束专注 · 已专注 ${formatDurationMinutesAndSeconds(actualElapsedMs)}`,
+      title: (completionStatus==='failed'?'第四次离开，自习失败':'提前结束专注')+' · 已专注 '+formatDurationMinutesAndSeconds(actualElapsedMs),
       detail: `在计划 ${active.minutes} 分钟中途结束了本轮「${formatFocusTaskSummary(active.tasks)}」计时。`,
       roleId: null,
       roleName: '系统计时',
@@ -641,6 +655,8 @@ export function settleActiveFocusSession(
     actualElapsedMs,
     actualMinutes,
     completionStatus,
+    departures:active.studyRoom?.departures,
+    studySummaryPending:active.studyRoom&&completionStatus==='failed'?true:undefined,
     tasks: [...(active.tasks || ['自由专注'])],
     invitedRoleIds: [...(active.invitedRoleIds || [])],
     participantRoleIds: [...participantIds],
@@ -667,15 +683,19 @@ export function settleActiveFocusSession(
     const role = (data.roles || []).find((r) => r.id === roleId);
     if (!role) continue;
     if (!Array.isArray(role.events)) role.events = [];
+    const p=record.participants?.find(p=>p.roleId===roleId);
+    const ownDuration=formatDurationMinutesAndSeconds(studyParticipantMs(p,safeNow,actualElapsedMs));
+    const ownMoments=record.moments.filter(m=>m.roleId===roleId&&m.at<=(p?.leftAt??safeNow));
+    const company=ownMoments.some(m=>m.observedCompany)?'；曾有其他未确认身份的参与者可见':'';
     role.events.unshift({
       id: `ev_focus_${record.id}_${role.id}`,
-      at: safeNow,
+      at: p?.leftAt??safeNow,
       kind: 'focus',
-      where: role.place || '桌边',
+      where: p?.channel==='in_person'?'共同自习现场':role.place || '桌边',
       source: 'focus-settlement',
       status: 'active',
       title: `共同专注 · ${taskLabel}`,
-      detail: `${role.name}陪伴${data.user?.name || '你'}一起${statusLabel} ${durationLabel} 的专注计时（任务：${taskLabel}）。`,
+      detail: active.studyRoom?`${role.name}通过${p?.channel==='video'?'视频':'线下'}陪伴${data.user?.name||'你'}自习 ${ownDuration}（用户任务：${taskLabel}；自己的任务：${p?.ownTask||'自己的待办'}${p?.leftAt?'；提前告别离开':''}${company}）。`:`${role.name}陪伴${data.user?.name || '你'}一起${statusLabel} ${durationLabel} 的专注计时（任务：${taskLabel}）。`,
       knownBy: ['user', role.id],
     });
   }

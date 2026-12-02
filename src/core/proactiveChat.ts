@@ -2,6 +2,7 @@ import type {RoleData} from './types';
 import {roleFrozen} from './roleFreeze';
 import {collectRoleLife,splitPersonalReply} from './roleLife';
 import {getActiveMessages,makeUid} from './revisions';
+import {outreachAllowed,type PaceMode} from './chatPace';
 const day=86400000;
 export interface ProactiveTask {
  id:string;roleId:string;topicId:string;topic:string;topicVersion:string;chatVersion:string;at:number;
@@ -16,12 +17,14 @@ function topics(r:RoleData,at:number) {
  ...events.filter(e=>at-e.at<=7*day).reverse().map(e=>({id:'event:'+e.id,text:(historicalProfileEventIds.has(e.id)?'旧档案历史（'+new Date(e.at).toISOString()+'），当前身份、地点和关系以当前档案为准：':'')+e.title+'：'+e.detail,version:JSON.stringify(historicalProfileEventIds.has(e.id)?[e,currentProfile]:e)}))];
 }
 /** An unsent topic makes outreach possible, not mandatory: the same generation can decline. */
-export function claimProactive(roles:RoleData[],r:RoleData,at:number,ready:boolean):ProactiveTask|null {
+export function claimProactive(roles:RoleData[],r:RoleData,at:number,ready:boolean,mode:PaceMode='daily',zone?:string):ProactiveTask|null {
+ if(mode==='off'||zone&&!outreachAllowed(r,at,zone))return null;
  if(!ready||roleFrozen(r,at)||!roles.includes(r)||r.scene||r.play||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||!getActiveMessages(r.chats).some(m=>m.speaker==='char'))return null;
  const lastContact=Math.max(0,...getActiveMessages(r.chats).map(m=>m.at));
- if(at-lastContact<6*3600000)return null;
+ if(at-lastContact<(mode==='active'?3:6)*3600000)return null;
  const attempts=r.proactive?.attempts||[];
- if(attempts.some(t=>at-t.at<day)||roles.flatMap(r=>r.proactive?.attempts||[]).filter(t=>at-t.at<day).length>=2)return null;
+ const recent=attempts.filter(t=>at-t.at<day);
+ if(recent.length>=(mode==='active'?2:1)||recent.some(t=>at-t.at<3*3600000)||roles.flatMap(r=>r.proactive?.attempts||[]).filter(t=>at-t.at<day).length>=(mode==='active'?4:2))return null;
  const topic=topics(r,at).find(t=>!r.proactive?.sentTopics.includes(t.id));if(!topic)return null;
  const task:ProactiveTask={id:makeUid('contact'),roleId:r.id,topicId:topic.id,topic:topic.text.slice(0,600),topicVersion:topic.version,chatVersion:chatVersion(r),at,status:'attempted'};
  r.proactive={attempts:[...attempts.filter(t=>at-t.at<=14*day),task],sentTopics:r.proactive?.sentTopics||[]};return task;

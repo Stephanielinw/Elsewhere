@@ -31,7 +31,7 @@ import {uiIcon,plainUiLabel,normalizeIconTheme,setUiIconTheme,installDoodleIcons
 import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
-import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
+import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
 import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponse,readChatResponseBody} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
@@ -47,6 +47,7 @@ import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePa
 import {advanceLifePlans,lifeStageOccupied,updateStageAttendance} from './core/lifeExecution';
 import {lifeSourcesValid} from './core/roleLife';
 import {syncRoleMemory} from './core/memory';
+import {paceDelay,outreachAllowed,proactiveMode} from './core/chatPace';
 import {claimProactive,proactiveTaskValid,finishProactive,recordProactiveDelivery,recoverProactive,proactiveInstruction,parseProactiveReply,type ProactiveTask} from './core/proactiveChat';
 import {createChatVoiceDialog} from './chatVoiceView';
 import {createHomeTasks} from './homeTasksView';
@@ -192,7 +193,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const previous=data.settings,previousKey=localStorage.getItem(DEVICE_API_KEY);
     try {
       saveDeviceApiKey(localStorage,settings.endpoint,key);
-      data.settings={...settings,autonomousLife:previous.autonomousLife,lifeDailyLimit:previous.lifeDailyLimit};
+      data.settings={...settings,autonomousLife:previous.autonomousLife,lifeDailyLimit:previous.lifeDailyLimit,proactiveMode:previous.proactiveMode};
       if(!save())throw new Error('设置保存失败，原配置已保留。');
     } catch {
       data.settings=previous;
@@ -1607,8 +1608,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function chatDelay(r:RoleData,quietAt:number):number {
     const availability=chatAvailability(r,quietAt);
     if(availability.dueAt)return Math.max(1000,availability.dueAt-quietAt);
-    const characterOffset=Array.from(r.name+r.traits).reduce((sum,char)=>sum+char.charCodeAt(0),0)%30001;
-    return 30000+characterOffset;
+    return Math.max(0,paceDelay(r,quietAt,now()).dueAt-quietAt);
   }
 
   const novelTasks=createNovelTasks();
@@ -1971,8 +1971,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(roleFrozen(r)||!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
+      refreshChatPace(r,at,(anchor,when)=>paceDelay(r,anchor,when));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
-      const batch=activeChatRequests.has(r.id)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
+      const batch=activeChatRequests.has(r.id)||isRoleInActiveFocus(r)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
         ?null:claimChatBatch(r,at,Boolean(token.trim())&&canUseRealModel(data.settings));
       if(JSON.stringify(r.chatTiming)!==JSON.stringify(before)){
         if(!save()){
@@ -1991,7 +1992,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let proactiveBusy=false;
   async function runProactive(r:RoleData,task:ProactiveTask):Promise<void> {
     const controller=new AbortController();activeChatRequests.set(r.id,controller);
-    const valid=()=>data.roles.includes(r)&&proactiveTaskValid(r,task);
+    const valid=()=>data.roles.includes(r)&&proactiveMode(data.settings.proactiveMode)!=='off'&&outreachAllowed(r,now(),activeWorldZone())&&!isRoleInActiveFocus(r)&&livePhone?.owner!==r&&proactiveTaskValid(r,task);
     try{
       const messages=await compileRequest(r,'chat',options=>compileNativeConversation(data,r,'chat','',{...options,nowTs:now(),openingTask:proactiveInstruction(task)}),valid);
       if(!valid())return;
@@ -2026,8 +2027,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function pumpProactive():void {
     if(document.hidden||proactiveBusy||busy||diaryQueueBusy||lifeBusy||activeChatRequests.size||!token.trim()||!canUseRealModel(data.settings))return;
     for(const r of data.roles){
-      if(isRoleInActiveFocus(r))continue;
-      const previous=r.proactive?structuredClone(r.proactive):undefined,task=claimProactive(data.roles,r,now(),true);
+      if(isRoleInActiveFocus(r)||livePhone?.owner===r)continue;
+      const previous=r.proactive?structuredClone(r.proactive):undefined,task=claimProactive(data.roles,r,now(),true,proactiveMode(data.settings.proactiveMode),activeWorldZone());
       if(!task)continue;
       if(!save()){r.proactive=previous;return;}
       proactiveBusy=true;void runProactive(r,task);return;
@@ -2608,7 +2609,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const remaining=[];let changed=false;
     for(const job of before){
       const contact=job.proactiveId?r.proactive?.attempts.find(t=>t.id===job.proactiveId):undefined;
-      if(job.proactiveId&&(!contact||!proactiveTaskValid(r,contact))){if(contact)finishProactive(r,contact,'cancelled');changed=true;continue;}
+      if(job.proactiveId&&(!contact||proactiveMode(data.settings.proactiveMode)==='off'||!outreachAllowed(r,now(),activeWorldZone())||isRoleInActiveFocus(r)||!proactiveTaskValid(r,contact))){if(contact)finishProactive(r,contact,'cancelled');changed=true;continue;}
       if(job.sources&&((r.scene||r.play)||!job.sources.every(source=>sourceStillValid(r,source)))){changed=true;continue;}
       if(job.dueAt>now()){remaining.push(job);continue;}
       const turnId=job.replyTurnId||job.id;
@@ -4910,7 +4911,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenTerminal(): string {
     const cards = phoneSettingsCards();
-    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
+    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
   }
   function screenPresets(): string {
     return shell(`${header('预设','home')}<div class="viewport"><div id="fruit-preset-root"></div></div>`);
@@ -7278,6 +7279,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       footprintCalMonth = d.getMonth() + 1;
       render(false);
       return;
+    }
+    if(act==='proactive-mode'){
+      const mode=b.dataset.mode;if(mode!=='off'&&mode!=='daily'&&mode!=='active')return;
+      const previous=data.settings.proactiveMode;data.settings.proactiveMode=mode;
+      if(!save()){data.settings.proactiveMode=previous;return;}
+      if(mode==='off')for(const r of data.roles)if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
+      render(false);return;
     }
     if(act==='lifedailylimit'){const limit=Number(b.dataset.limit);if(![1,2,4,8,16].includes(limit))return;const previous=data.settings.lifeDailyLimit;data.settings.lifeDailyLimit=limit;if(!save()){data.settings.lifeDailyLimit=previous;return;}render(false);return;}
     if(act==='runautonomouslife'){const r=role();if(r)pumpRoleLife(r.id);return;}

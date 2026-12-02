@@ -32,7 +32,7 @@ export function paceDelay(r:RoleData,anchor:number,at:number,activity=currentPac
  if(urgent)mins=range(seed,1,3);
  else if(activity.kind==='work')mins=range(seed,20,90);
  else if(activity.kind==='errand')mins=range(seed,5,30);
- else if(lastUser&&lastReply&&lastUser.at>=lastReply.at&&lastUser.at-lastReply.at<=3*minute)mins=range(seed,1,3);
+ else if(lastUser&&lastReply&&(lastReply.replyTo||lastReply.replySourceIds?.length)&&lastUser.at>=lastReply.at&&lastUser.at-lastReply.at<=3*minute)mins=range(seed,1,3);
  else if(activity.kind==='idle')mins=range(seed,1,20);
  else mins=range(seed,5,35);
  // anchor is the end of the one-minute collection window.

@@ -57,13 +57,17 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
 // Re-evaluate a waiting normal round only when its trusted activity changes.
 export function refreshChatPace(r:RoleData,at:number,plan:(anchor:number,at:number)=>{key:string;dueAt:number}):boolean {
  const s=chatTiming(r);
- if(!s.pending.length||s.focused||chatSceneEntry(s)||at<s.quietUntil||s.blocked||s.inFlight)return false;
+ if(!s.pending.length||s.focused||chatSceneEntry(s)||s.blocked||s.inFlight)return false;
  const next=plan(s.quietUntil,at);
  if(s.paceActivityKey===next.key)return false;
  // Initial legacy schedules are recalculated once. Later changes use the actual transition time.
  const was=s.paceActivityKey;
  const target=was===undefined?next:plan(Math.max(s.quietUntil,at),at);
- s.paceActivityKey=target.key;s.replyDueAt=Math.max(s.quietUntil,target.dueAt);
+ const oldDue=s.replyDueAt;
+ // A finished activity must not push an already due reply into a new idle wait.
+ const released=was?.startsWith('sleep:')||was?.startsWith('occupied:')||was?.startsWith('work:');
+ const available=target.key==='unknown'||target.key.startsWith('idle:');
+ s.paceActivityKey=target.key;s.replyDueAt=Math.max(s.quietUntil,released&&available&&oldDue!==undefined?Math.min(oldDue,target.dueAt):target.dueAt);
  return true;
 }
 export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=false):ChatBatch|null {

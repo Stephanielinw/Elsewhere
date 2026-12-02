@@ -103,7 +103,11 @@ async function main(){
         f.moments.push({id:'old-moment-without-attempt',roleId:ids[0],source:'focus-live-log',index:f.moments.length,at:at-5000,icon:'·',title:'旧实况',detail:'旧实况必须保留'});
         world.focus.active=f;
       }
-      if(options.kind==='diary')roles[0].diaryTasks=[{id:'fixture-diary',roleId:ids[0],dateKey:'2026-11-05',status:'pending',attempts:0,createdAt:at,updatedAt:at}];
+      if(options.kind==='diary'){
+        roles[0].diaryCreatedAt=new Date('2026-11-05T00:00:00').getTime();
+        roles[0].chats.push({id:'timeout-diary-user',speaker:'me',text:'合成有效互动',at:new Date('2026-11-05T12:00:00').getTime()});
+        roles[0].diaryTasks=[{id:'fixture-diary',roleId:ids[0],dateKey:'2026-11-05',status:'pending',attempts:0,createdAt:at,updatedAt:at}];
+      }
       await p.goto(url);
       await p.evaluate(({key,world,endpoint})=>{
         localStorage.setItem(key,JSON.stringify(world));

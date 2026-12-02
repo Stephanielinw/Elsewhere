@@ -47,7 +47,8 @@ import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePa
 import {advanceLifePlans,lifeStageOccupied,updateStageAttendance} from './core/lifeExecution';
 import {lifeSourcesValid} from './core/roleLife';
 import {syncRoleMemory} from './core/memory';
-import {paceDelay,outreachAllowed,proactiveMode} from './core/chatPace';
+import {paceDelay,outreachAllowed,proactiveMode,currentPaceActivity} from './core/chatPace';
+import {studyAvailable,studyChannel,studyActiveIds,studyPresence,studyAccept,studyPause,studyResume,studySpans,studyParticipantMs} from './core/studyRoom';
 import {claimProactive,proactiveTaskValid,finishProactive,recordProactiveDelivery,recoverProactive,proactiveInstruction,parseProactiveReply,type ProactiveTask} from './core/proactiveChat';
 import {createChatVoiceDialog} from './chatVoiceView';
 import {createHomeTasks} from './homeTasksView';
@@ -360,6 +361,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let focusHistoryDateKey = toLocalDateKey(now());
   let focusSettlementModalSessionId: string | null = null;
   let focusSummaryOperation: {world:AppData} | null = null;
+  let studyJoinBusy=false;
   let focusLiveOperation: {world:AppData;session:ActiveFocusSession} | null = null;
 
   function buildStagedFrameFromOwner(owner?: AvatarFrameFields | null): StagedFrameState {
@@ -1375,6 +1377,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function isRoleInActiveFocus(r: RoleData, f = activeFocus()): boolean {
     if (!f) return false;
+    if(f.studyRoom)return studyActiveIds(f).includes(r.id);
     if (Array.isArray(f.participantRoleIds)) {
       return f.participantRoleIds.includes(r.id);
     }
@@ -1873,8 +1876,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         next.lifeAt=at;
         if(oldFocus?.active&&isRoleInActiveFocus(owner,oldFocus.active)){
           const copy=structuredClone(oldFocus),f=copy.active!;
-          f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
-          f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);
+          if(f.studyRoom){studyPresence(f,owner.id,'left',at,'角色已进入休眠，本次陪伴在此结束。');}
+          else {f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
+          f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);}
           if(f.ownerId===owner.id)f.ownerId=f.participantRoleIds[0]||null;
           f.companion=f.participantRoleIds.length>0;data.focus=copy;
         }
@@ -2046,9 +2050,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   function timelineFocusSpans(r:RoleData,at:number):[number,number][] {
     const completed=(data.focus?.completed||[]).filter(f=>f.participantRoleIds?.includes(r.id)||f.companion&&f.ownerId===r.id);
-    const spans=completed.map((f):[number,number]=>[f.startedAt,f.finishedAt]);
+    const spans=completed.flatMap(f=>studySpans(f,r.id,f.finishedAt));
     const current=activeFocus();
-    if(current&&isRoleInActiveFocus(r,current))spans.push([current.startedAt,at+1]);
+    if(current)spans.push(...studySpans(current,r.id,at+1));
     return spans;
   }
   function pumpLifeExecution():void {
@@ -2177,7 +2181,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const settings=world.settings,credential=token,connection=apiConnectionVersion,epoch=modelPageEpoch;
     const elapsedMin=Math.max(1,Math.round(focusElapsed(f)/60000));
     const promptText=buildFocusLiveLogAiPrompt(roleItem,f,elapsedMin);
-    const basis=()=>JSON.stringify([f.runSince,f.tasks,roleItem.name,roleItem.job,roleItem.place,roleItem.traits,moment.title,moment.detail]);
+    const basis=()=>JSON.stringify([f.runSince,f.tasks,roleItem.name,roleItem.job,roleItem.place,roleItem.traits,roleItem.scene?.id,roleItem.remote?.revision,moment.title,moment.detail,f.participants?.map(p=>[p.roleId,p.presence,p.channel,p.joinedAt,p.leftAt])]);
     const source=basis();
     const attempt={id:uid(),status:'unknown' as const};
     moment.aiAttempt=attempt;
@@ -2187,7 +2191,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     focusLiveOperation=operation;
     const current=()=>data===world&&activeFocus()===f&&f.status==='running'&&
       focusLiveOperation===operation&&epoch===modelPageEpoch&&!roleFrozen(roleItem)&&world.roles.includes(roleItem)&&
-      f.participantRoleIds?.includes(roleId)&&f.moments.includes(moment)&&moment.aiAttempt===attempt&&basis()===source;
+      isRoleInActiveFocus(roleItem,f)&&f.moments.includes(moment)&&moment.aiAttempt===attempt&&basis()===source&&(!f.studyRoom||focusRemaining(f)>0&&!document.hidden);
     try {
       if(!current()||connection!==apiConnectionVersion||settings!==world.settings||credential!==token||!saveSession.current())return;
       const json=await readModelBeforeDeadline(async signal=>{
@@ -2206,7 +2210,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const previous={...moment};
       const newer=f.moments.slice(f.moments.indexOf(moment)+1).some(m=>m.roleId===roleId);
       const participant=newer?undefined:f.participants?.find(p=>p.roleId===roleId);
-      const previousParticipant=participant&&{...participant};
+      const previousParticipant=participant&&structuredClone(participant);
+      const countBefore=f.moments.length;
       if(parsed.detail){
         if(parsed.title)moment.title=String(parsed.title).slice(0,48);
         moment.detail=String(parsed.detail).slice(0,220);
@@ -2217,9 +2222,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         participant.statusText=String(parsed.statusText).slice(0,60);
         if(parsed.innerThought)participant.currentThought=String(parsed.innerThought).slice(0,120);
       }
+      if(f.studyRoom&&participant){
+        if(typeof parsed.ownTask==='string'&&parsed.ownTask.trim())participant.ownTask=parsed.ownTask.trim().slice(0,100);
+        const next=parsed.presence==='leave'?'left':parsed.presence==='away'?'away':parsed.presence==='return'?'present':null;
+        if(next&&typeof parsed.notice==='string'&&parsed.notice.trim())studyPresence(f,roleId,next,Date.now(),parsed.notice);
+      }
       moment.aiAttempt={...attempt,status:'archived'};
       if(!save()){
         restoreFields(moment,previous);
+        f.moments.length=countBefore;
         if(participant&&previousParticipant)restoreFields(participant,previousParticipant);
         return;
       }
@@ -2394,9 +2405,60 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
+  async function pumpStudyJoin():Promise<void>{
+    const world=data,f=activeFocus(),room=f?.studyRoom,t=Date.now();
+    if(!f||!room||f.status!=='running'||view!=='focus'||document.hidden||modelPageHidden||room.pending||studyJoinBusy||focusLiveOperation||focusSummaryOperation||busy||lifeBusy||diaryQueueBusy||proactiveBusy||activeChatRequests.size||!saveSession.current()||t<room.nextJoinAt||focusRemaining(f)<120000||!canUseRealModel(world.settings))return;
+    const r=world.roles.find(r=>!room.joinChecked.includes(r.id)&&!f.participantRoleIds?.includes(r.id)&&studyAvailable(r,t)&&!livePhone&&r.chats.some(m=>m.speaker==='me'&&m.at<=t));
+    if(!r)return;
+    const oldChecked=room.joinChecked,oldDue=room.nextJoinAt;
+    room.joinChecked=[...oldChecked,r.id];room.nextJoinAt=t+5*60000;
+    if(!save()){room.joinChecked=oldChecked;room.nextJoinAt=oldDue;return;}
+    studyJoinBusy=true;
+    const epoch=modelPageEpoch,connection=apiConnectionVersion,settings=world.settings,credential=token,rev=freezeRevision(r);
+    const basis=JSON.stringify([r.name,r.job,r.traits,r.relationship,r.scene?.id,r.remote?.revision]);
+    const valid=()=>data===world&&activeFocus()===f&&f.studyRoom===room&&f.status==='running'&&!room.pending&&!document.hidden&&!modelPageHidden&&epoch===modelPageEpoch&&connection===apiConnectionVersion&&world.roles.includes(r)&&freezeRequestCurrent(r,rev)&&studyAvailable(r,Date.now())&&saveSession.current()&&basis===JSON.stringify([r.name,r.job,r.traits,r.relationship,r.scene?.id,r.remote?.revision]);
+    try{
+      if(!valid())return;
+      const prompt='你是'+r.name+'，职业/身份：'+r.job+'，性格：'+r.traits+'，与用户关系：'+r.relationship+'。用户正在自习，是否愿意按自己的作息申请一起做各自的工作？当前活动类别：'+currentPaceActivity(r,t).kind+'。你尚未加入，不知道其他参与者或现场情况。不必申请，可以拒绝。只输出 JSON：{"join":true或false,"reason":"对用户说的简短申请"}';
+      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:JSON.stringify({model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')})});if(!res.ok)throw Error('自习室申请未完成');return res.json();});
+      const raw=String(json.choices?.[0]?.message?.content||'').match(/\{[\s\S]*\}/);if(!raw||!valid())return;
+      const parsed=JSON.parse(raw[0]);if(parsed.join!==true||typeof parsed.reason!=='string'||!parsed.reason.trim())return;
+      room.pending={roleId:r.id,reason:parsed.reason.trim().slice(0,180),at:Date.now()};
+      if(!save()){delete room.pending;return;}if(view==='focus')render(false);
+    }catch{/* Persisted attempt is not retried automatically. */}finally{studyJoinBusy=false;}
+  }
+
+  function checkStudyDeparture(at=Date.now()):boolean{
+    const f=activeFocus();if(!f?.studyRoom||f.status!=='running'||!saveSession.current())return false;
+    if(computeFocusRemainingMs(f,at)<=0){return completeFocusIfDue();}
+    const before=structuredClone(f);if(!studyPause(f,at))return false;
+    if(f.studyRoom.departures>=4){
+      const oldFocus=structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
+      const rec=settleActiveFocusSession(data,'failed',at);
+      if(!save()){data.focus=oldFocus;data.focus!.active=before;data.roles.forEach((r,i)=>r.events=events[i]);return false;}
+      if(rec){focusSettlementModalSessionId=rec.id;focusHistoryDateKey=rec.dateKey||toLocalDateKey(at);}
+      return true;
+    }
+    if(!save()){restoreFields(f,before);return false;}
+    return true;
+  }
+
+  function syncStudyPresence():boolean{
+    const f=activeFocus(),t=Date.now();if(!f?.studyRoom||f.status!=='running'||document.hidden||!saveSession.current())return false;
+    const before=structuredClone(f);let changed=false;
+    for(const p of f.participants||[]){if(!p.accepted||p.presence==='left')continue;
+      const r=data.roles.find(r=>r.id===p.roleId);
+      if(!r||roleFrozen(r,t)||p.channel==='in_person'&&(r.scene?.id!==p.sceneId||studyChannel(r)!=='in_person')||r&&['sleep','occupied'].includes(currentPaceActivity(r,t).kind)){
+        changed=studyPresence(f,p.roleId,'left',t,r&&!roleFrozen(r,t)?'我得先离开一下，今天就陪你到这里。你继续。':'陪伴已中断：角色当前不可用。')||changed;
+      }
+    }
+    if(changed&&!save()){restoreFields(f,before);return false;}
+    return changed;
+  }
+
   function syncFocusMoments(): boolean {
     const f = activeFocus();
-    if (!f || f.status !== 'running') return false;
+    if (!f || f.status !== 'running'||f.studyRoom&&(document.hidden||modelPageHidden||view!=='focus'||focusRemaining(f)<=0)) return false;
     const previous=f.moments,previousCount=previous?.length||0,previousDue=f.nextLiveLogDueAt;
     const participants=f.participants?.map(p=>({...p}));
     const added = syncActiveFocusLiveLogs(f, data.roles, now());
@@ -2422,6 +2484,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || f.status !== 'running' || focusRemaining(f) > 0) return false;
     syncFocusMoments();
+    const before=data.focus&&structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
     const settled = settleActiveFocusSession(data, 'completed', now());
     if (!settled) return false;
     focusSettlementModalSessionId = settled.id;
@@ -2433,6 +2496,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       )}）`
     );
     const saved=save();
+    if(!saved){data.focus=before;data.roles.forEach((r,i)=>r.events=events[i]);focusSettlementModalSessionId=null;return false;}
     if (
       saved && canUseRealModel(data.settings) &&
       (settled.participantRoleIds || []).length > 0
@@ -2474,9 +2538,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       tasks: finalTasks,
       invitedRoleIds,
       roles: data.roles,
-      nowTs: now(),
+      nowTs: now(),strictStudyRoom:true,
     });
-
+    const before=structuredClone(data.focus);
     data.focus!.active = session;
     data.focus!.draftTasks = [];
     focusTaskInputDraft = '';
@@ -2494,13 +2558,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         finalTasks
       )} · 陪伴：${participantNames || '独自专注'}`
     );
-    save();
+    if(!save()){data.focus=before;notify('自习室未保存，未开始计时。');return;}
     render(false);
   }
 
   function pauseFocus(): void {
     const f = activeFocus();
     if (!f || f.status !== 'running' || !checkWriteAccess()) return;
+    if(f.studyRoom){checkStudyDeparture();render(false);return;}
     syncFocusMoments();
     completeFocusIfDue();
     if (!activeFocus()) return;
@@ -2515,6 +2580,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || f.status !== 'paused' || !checkWriteAccess()) return;
     const nowTs = Date.now();
+    if(f.studyRoom){if(document.hidden)return;const before=structuredClone(f);if(studyResume(f,nowTs)){if(!save())restoreFields(f,before);render(false);}return;}
     f.runSince = nowTs;
     f.status = 'running';
     // Shift nextLiveLogDueAt forward if it was in the past during pause
@@ -2529,6 +2595,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const f = activeFocus();
     if (!f || !checkWriteAccess()) return;
     if (f.status === 'running') syncFocusMoments();
+    const before=structuredClone(data.focus),events=data.roles.map(r=>r.events.slice());
     const settled = settleActiveFocusSession(data, 'ended_early', now());
     if (settled) {
       focusSettlementModalSessionId = settled.id;
@@ -2540,7 +2607,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         )}`
       );
     }
-    if(save()&&settled?.participantRoleIds?.length&&canUseRealModel(data.settings)){
+    if(!save()){data.focus=before;data.roles.forEach((r,i)=>r.events=events[i]);focusSettlementModalSessionId=null;return;}
+    if(settled?.participantRoleIds?.length&&canUseRealModel(data.settings)){
       void requestAiFocusSummariesForSession(settled.id,false);
     }
     render(false);
@@ -2670,7 +2738,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   const dock = (): string =>
     `<nav class="dock" aria-label="常用应用">${[
       ['chat', '聊天'],
-      ['focus', '专注'],
+      ['focus', '自习室'],
       ['drama', '戏剧'],
       ['terminal', '终端'],
     ]
@@ -3373,7 +3441,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               id
             )}<span>${label}</span></button>`
         )
-        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起专注</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
+        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起自习</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
     }
     if (chatPanel === 'sticker') {
       const packs=stickerPacks(data),active=packs.find(p=>p.id===selectedStickerPack)||packs[0],creating=selectedStickerPack==='create';
@@ -3921,7 +3989,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
     if (!rec) return '';
 
-    const isCompleted = rec.completionStatus !== 'ended_early';
+    const isCompleted = rec.completionStatus !== 'ended_early'&&rec.completionStatus!=='failed';
     const taskLabel = formatFocusTaskSummary(rec.tasks);
     const plannedMin = rec.plannedMinutes || rec.minutes || FOCUS_DEFAULT_MINUTES;
     const actualDurationText = formatDurationMinutesAndSeconds(
@@ -3945,7 +4013,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           <div class="frame-modal-title-wrap">
             <span class="frame-modal-kicker">FOCUS REPORT · 专注结算与归档</span>
             <h3 class="frame-modal-title">${
-              isCompleted ? '本轮专注已完成' : '本轮专注已提前结束'
+              isCompleted ? '本轮自习已完成' : rec.completionStatus==='failed'?'本轮自习失败 · 离开四次':'本轮专注已提前结束'
             }</h3>
           </div>
           <button type="button" class="frame-modal-close" data-action="closesettlementmodal" data-testid="close-settlement-modal-btn" aria-label="关闭专注报告">×</button>
@@ -4145,7 +4213,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
 
     const activeParticipants = (f?.participants || []).filter(
-      (p) => p.accepted
+      (p) => p.accepted&&p.presence!=='left'
     );
     const declinedParticipants = (f?.participants || []).filter(
       (p) => !p.accepted
@@ -4153,12 +4221,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
     return shell(
       `${header(
-        '专注',
+        '自习室',
         'home'
       )}<div class="viewport" data-testid="focus-screen">
-        <div class="label">FOCUS · 陪伴专注计时</div>
+        <div class="label">STUDY ROOM · 共同自习</div>
         <div class="h2">给自己留一段安静的时间。</div>
-        <p class="sub">设置本次计划时长、当前专注事项与陪伴角色；计时按真实时间戳推进，结束后自动结算归档。</p>
+        <p class="sub">各自工作，彼此陪伴。切出页面暂停计时，前三次可继续，第四次本轮失败。</p>
 
         ${
           f
@@ -4181,6 +4249,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
                   </div>
                 </div>
 
+                ${f.studyRoom?`<div class="tiny muted" data-testid="study-departures">离开次数 ${f.studyRoom.departures}/3</div>`:''}
+                ${f.studyRoom?.pending?`<div class="frame-modal-backdrop" role="dialog" aria-modal="true" aria-label="自习室加入申请"><div class="frame-modal-sheet"><h3>${esc(data.roles.find(r=>r.id===f.studyRoom?.pending?.roleId)?.name||'角色')} 想要进入自习室</h3><p>${esc(f.studyRoom.pending.reason)}</p><div class="row"><button class="btn ghost" data-action="studyjoin" data-accept="no">拒绝</button><button class="btn" data-action="studyjoin" data-accept="yes">接受</button></div></div></div>`:''}
                 <div class="focus-active-task-banner" data-testid="focus-active-tasks">
                   <span class="focus-task-kicker">我正在专注</span>
                   <div class="focus-task-pills">
@@ -4226,9 +4296,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
                                     <div class="row between">
                                       <b>${esc(p.roleName)}</b>
                                       <span class="tiny muted">${esc(
-                                        pRole?.place || ''
+                                        p.channel?(p.channel==='in_person'?'线下同桌':'视频通话'):(pRole?.place || '')
                                       )}</span>
                                     </div>
+                                    ${p.ownTask?`<div class="tiny muted">自己的任务：${esc(p.ownTask)}</div>`:''}
                                     <div class="focus-participant-status">${esc(
                                       f.status === 'paused'
                                         ? '计时已暂停，正在桌边稍作休息'
@@ -4426,7 +4497,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               dayRecords.length > 0
                 ? dayRecords
                     .map((rec) => {
-                      const isDone = rec.completionStatus !== 'ended_early';
+                      const isDone = rec.completionStatus !== 'ended_early'&&rec.completionStatus!=='failed';
                       const tLabel = formatFocusTaskSummary(rec.tasks);
                       const durLabel = formatDurationMinutesAndSeconds(
                         typeof rec.actualElapsedMs === 'number'
@@ -5334,6 +5405,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       leavingPresets=true;void fruitManager.beforeLeave().then(ok=>{if(ok){view='home';go(v);}}).finally(()=>{leavingPresets=false;});return;
     }
     if(!settlingScene&&saveSession.hasWriter())completeFocusIfDue();
+    if(activeFocus()?.studyRoom&&v!=='focus'){
+      checkStudyDeparture();view='focus';render(false);notify('自习室已暂停，请继续或结束本轮。');return;
+    }
     if (activeFocus()?.phase === 'work' && v !== 'focus' && v !== 'novel') {
       setChatPanel('');
       view = 'focus';
@@ -6959,9 +7033,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);
       return;
     }
+    if(act==='studyjoin'){
+      const f=activeFocus(),id=f?.studyRoom?.pending?.roleId,r=data.roles.find(r=>r.id===id);
+      if(!f?.studyRoom||!checkWriteAccess())return;
+      const before=structuredClone(f);if(r)studyAccept(f,r,Date.now(),b.dataset.accept==='yes');else delete f.studyRoom.pending;
+      if(!save())restoreFields(f,before);render(false);return;
+    }
     if (act === 'focusrefreshlog') {
       const f = activeFocus();
       if (!f || f.status !== 'running') return;
+      if(f.studyRoom&&Date.now()<(f.nextLiveLogDueAt||0)){notify('实况按自习节奏自动更新。');return;}
       f.nextLiveLogDueAt = now() - 1;
       syncFocusMoments();
       render(false);
@@ -8149,6 +8230,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   });
 
   if(saveSession.hasWriter()){
+    const interrupted=activeFocus();
+    if(interrupted?.studyRoom&&interrupted.status==='running')checkStudyDeparture(Math.min(Date.now(),interrupted.studyRoom.checkpointAt));
+    if(activeFocus()?.studyRoom&&data.selected)view='focus';
     pumpFreezeDeadlines(false);
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
@@ -8164,6 +8248,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   window.addEventListener('storage',event=>{if(event.key===STORAGE_KEY||event.key===null)refreshSaveAccess();});
   window.addEventListener('pagehide',event=>{
+    checkStudyDeparture();
     modelPageHidden=true;
     if(livePhone)endPhoneCall(livePhone,'interrupted','页面离开',false);
     modelPageEpoch++;
@@ -8183,13 +8268,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(view==='chat'&&chatPanel==='voice')render(false);
   });
   document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)checkStudyDeparture();
     if(document.hidden&&livePhone)endPhoneCall(livePhone,'interrupted','页面进入后台',false);
     if(document.hidden&&(voiceOperation?.phase==='waiting'||voiceOperation?.phase==='recording'))leaveVoicePanel();
     else if(!document.hidden&&!voicePageHidden&&view==='chat'&&chatPanel==='voice')render(false);
     if(document.hidden)captureDrafts();
     if(!document.hidden){
       for(const request of activeModelReads.keys())request.check();
-      refreshSaveAccess();if(view==='home')homeTasks.refresh();
+      refreshSaveAccess();if(view==='home')homeTasks.refresh();if(activeFocus()?.studyRoom||focusSettlementModalSessionId)render(false);
     }
   });
   window.addEventListener(SAVE_ACCESS_EVENT,refreshSaveAccess);
@@ -8209,7 +8295,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       pumpLifeExecution();
       pumpRoleLife();
       let chatDelivered=false;for(const item of data.roles){if(deliverPending(item)&&item.id===data.selected)chatDelivered=true;}
-      let update = syncFocusMoments() || chatDelivered;
+      const sf=activeFocus();
+      let studyChanged=false;
+      if(sf?.studyRoom&&sf.status==='running'){
+        if(document.hidden||view!=='focus')studyChanged=checkStudyDeparture();
+        else if(Date.now()-sf.studyRoom.checkpointAt>=15000){const old=sf.studyRoom.checkpointAt;sf.studyRoom.checkpointAt=Date.now();if(!save())sf.studyRoom.checkpointAt=old;}
+      }
+      studyChanged=syncStudyPresence()||studyChanged;
+      void pumpStudyJoin();
+      let update = syncFocusMoments() || chatDelivered||studyChanged;
       update = completeFocusIfDue() || update;
 
       // Midnight (00:00) local calendar date rollover detection

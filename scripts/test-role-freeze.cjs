@@ -77,7 +77,12 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
     assert.equal(posts.length,1);await resume();
     await p.reload();await enter();await chat();
     await p.locator('#message-input').fill('你回来了吗？');await p.locator('#message-form .send-btn').click();
-    await p.clock.fastForward(122000);
+    await wait(async()=>Number.isFinite((await role()).chatTiming.replyDueAt),'persisted normal-mode reconnect deadline');
+    const due=(await role()).chatTiming.replyDueAt;
+    const current=await p.evaluate(()=>Date.now());
+    assert(due-current>=4*60000,'freeze resets hot mode, normal reconnect must wait');
+    await p.clock.fastForward(Math.max(0,due-current-1000));assert.equal(posts.length,1);
+    await p.clock.fastForward(2000);
     await wait(()=>posts.length===2,'reconnect POST');
     await wait(async()=>Boolean((await role()).freeze.reconnect.explanation),'saved reconnect');
     assert(posts[1].messages.some(m=>typeof m.content==='string'&&m.content.includes('不是对方疏远你')));

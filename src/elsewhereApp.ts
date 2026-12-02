@@ -1879,8 +1879,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           if(f.studyRoom){studyPresence(f,owner.id,'left',at,'角色已进入休眠，本次陪伴在此结束。');}
           else {f.participantRoleIds=(f.participantRoleIds||[]).filter(id=>id!==owner.id);
           f.participants=f.participants?.map(p=>p.roleId===owner.id?{...p,accepted:false,statusText:'角色已休眠'}:p);}
-          if(f.ownerId===owner.id)f.ownerId=f.participantRoleIds[0]||null;
-          f.companion=f.participantRoleIds.length>0;data.focus=copy;
+          const remaining=f.studyRoom?studyActiveIds(f):(f.participantRoleIds||[]);
+          if(f.ownerId===owner.id)f.ownerId=remaining[0]||null;
+          f.companion=remaining.length>0;data.focus=copy;
         }
       }catch(error){data.focus=oldFocus;notify(error instanceof Error?error.message:'冻结未保存');return false;}
     }else if(!leaveFreeze(next,at))return false;

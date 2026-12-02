@@ -2141,6 +2141,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const chatsBefore=r.chats.length,eventsBefore=r.events.length,planBefore=r.meetingPlan,memoryBefore=r.memory;
     for(const item of items){r.chats.push(item);eMemory(r,item.text,'me','chat',item.at,item.id);enqueueChat(r,item.id,item.at);}
     const last=items.at(-1)!;syncRoleMemory(r,last.at);r.meetingPlan=meetingPlan(r,last.at);
+    // Save the initial normal-mode deadline in the same transaction as the user input.
+    // A close immediately after sending must not lose the scheduled waiting time.
+    refreshChatPace(r,now(),(anchor,when)=>paceDelay(r,anchor,when));
     if(!save()){r.chats.length=chatsBefore;r.events.length=eventsBefore;r.chatTiming=timingBefore;r.meetingPlan=planBefore;r.memory=memoryBefore;return false;}
     if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
     if(updateComposer&&role()===r)quotingMessage=null;

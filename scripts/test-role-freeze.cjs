@@ -77,6 +77,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
     assert.equal(posts.length,1);await resume();
     await p.reload();await enter();await chat();
     await p.locator('#message-input').fill('你回来了吗？');await p.locator('#message-form .send-btn').click();
+    await p.clock.runFor(2000);
     await wait(async()=>Number.isFinite((await role()).chatTiming.replyDueAt),'persisted normal-mode reconnect deadline');
     const due=(await role()).chatTiming.replyDueAt;
     const current=await p.evaluate(()=>Date.now());

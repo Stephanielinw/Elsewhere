@@ -259,10 +259,11 @@ export function collectDailyDiaryFacts(
   dateKey: string,
   trustedLifeOnly = false,
   through = Infinity,
-  zone?:string
+  zone?:string,
+  respectCreation=false
 ): DailyDiaryFacts {
   const { startMs: dayStart, endMs, label, shortLabel } = getLocalDayBounds(dateKey,zone);
-  const startMs = Math.max(dayStart, Number.isFinite(role.diaryCreatedAt) ? role.diaryCreatedAt! : dayStart);
+  const startMs = Math.max(dayStart, respectCreation && Number.isFinite(role.diaryCreatedAt) ? role.diaryCreatedAt! : dayStart);
 
   const cutoff=Math.min(endMs,through);
   const onDay=(m:ChatMessage)=>m.at>=startMs;
@@ -391,7 +392,7 @@ export function buildCharacterDiaryPrompt(
   personal: ReturnType<typeof preparePersonalReply>['ticket'];
   evidence: DiaryEvidence;
 } {
-  const facts = collectDailyDiaryFacts(role, dateKey, true, through, zone);
+  const facts = collectDailyDiaryFacts(role, dateKey, true, through, zone,true);
   const reader=diarySourceReader(role,facts.endMs,legacy?facts.endMs:Math.max(facts.endMs,now),user);
   const memory=legacy?compactRoleMemory(role,facts.endMs):reader.memory;
   const projected=Object.fromEntries(projectedUserFields(user,role,facts.endMs,memory).map(f=>[f.key,f.conflicts.length?'':f.text]));
@@ -557,7 +558,7 @@ export function diaryDateEligible(role:RoleData,key:string,nowTs=Date.now(),zone
   if(key>=today||!Number.isFinite(Date.parse(key+'T00:00:00Z'))||new Date(key+'T00:00:00Z').toISOString().slice(0,10)!==key||freezeDiaryDate(role,key,zone))return false;
   const bounds=getLocalDayBounds(key,zone);
   if(Number.isFinite(role.diaryCreatedAt)&&role.diaryCreatedAt!>bounds.endMs)return false;
-  const facts=collectDailyDiaryFacts(role,key,true,Infinity,zone);
+  const facts=collectDailyDiaryFacts(role,key,true,Infinity,zone,true);
   if(facts.summary.hasUserInteraction)return true;
   return role.diaryMode==='daily'&&(!role.diaryModeSince||key>=role.diaryModeSince)&&facts.lifeRoutines.length>0;
 }
@@ -703,7 +704,7 @@ export function syncRoleDiaryTasks(
   }
 
   for (const dateKey of Array.from(missingKeys).sort()) {
-    const facts = collectDailyDiaryFacts(role, dateKey,true,Infinity,options.zone);
+    const facts = collectDailyDiaryFacts(role, dateKey,true,Infinity,options.zone,true);
     const existing = byDate.get(dateKey);
     if (existing) {
       existing.factSummary = facts.summary;
@@ -763,7 +764,7 @@ export function applyGeneratedCharacterDiary(
   if (!Array.isArray(role.diaries)) role.diaries = [];
   if (!Array.isArray(role.diaryTasks)) role.diaryTasks = [];
 
-  const facts = collectDailyDiaryFacts(role, dateKey, true, through, zone);
+  const facts = collectDailyDiaryFacts(role, dateKey, true, through, zone,true);
   const wordCount = countDiaryChars(text);
 
   // Check if a formal character diary already exists for this dateKey

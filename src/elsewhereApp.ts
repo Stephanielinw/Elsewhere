@@ -7675,7 +7675,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           '',
           String(fd.get('job') || ''),
           String(fd.get('traits') || ''),
-          String(fd.get('place') || '')
+          String(fd.get('place') || ''), now()
         );
         r.relationship = '';
         initNewRoleFirstMessageState(r, data.settings, now());

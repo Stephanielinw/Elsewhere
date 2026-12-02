@@ -18,11 +18,12 @@ export function createRole(
   emoji: string,
   job: string,
   traits: string,
-  place: string
+  place: string,
+  createdAt?: number
 ): RoleData {
   return {
     id: makeUid('e'),
-    diaryCreatedAt: Date.now(),
+    ...(Number.isFinite(createdAt)?{diaryCreatedAt:createdAt}:{}),
     diaryMode: 'active',
     name,
     emoji,
@@ -61,7 +62,7 @@ export function makeNain(): RoleData {
     '',
     '英国情报人员；以纽约警探身份潜伏美国',
     '冷静敏锐，调查与观察能力强；学会了伪装亲切与圆滑，但说话常有轻快的揶揄和英国式幽默；真正爱上约翰后，感情不再只是表演',
-    '美国 · 密歇根'
+    '美国 · 密歇根', Date.now()
   );
   r.demoSample = true;
   r.theme = 'coffee';

@@ -9,7 +9,7 @@ function setup(){
  a.id='a';b.id='b';c.id='c';
  a.scene={id:'scene-a',startedAt:at-minute,where:'书房',messages:[]} as NonNullable<typeof a.scene>;
  d.roles=[a,b,c];const s=createActiveFocusSession({minutes:25,tasks:['剪辑'],invitedRoleIds:['a','b'],roles:d.roles,nowTs:at,strictStudyRoom:true});
- d.focus!.active=s;return {d,a,b,c,s};
+ d.focus={workMinutes:25,breakMinutes:5,active:s,completed:[]};return {d,a,b,c,s};
 }
 test('study room mixed presence, independent tasks and anonymous information boundaries',()=>{
  const {a,b,s}=setup();assert.equal(s.participants?.[0].channel,'in_person');assert.equal(s.participants?.[1].channel,'video');

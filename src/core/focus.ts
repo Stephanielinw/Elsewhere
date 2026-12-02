@@ -234,8 +234,7 @@ export function buildInitialFocusLiveLogs(
       detail,
       roleId: role.id,
       roleName: role.name,
-      innerThought: session.studyRoom?undefined:innerThought,
-      channel:pState?.channel,
+      ...(session.studyRoom ? (pState?.channel ? { channel: pState.channel } : {}) : { innerThought }),
       isAiGenerated: false,
     });
   });

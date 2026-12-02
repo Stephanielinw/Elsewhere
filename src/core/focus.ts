@@ -486,7 +486,7 @@ export function buildGroundedRoleFocusSummary(
   const taskLabel = formatFocusTaskSummary(record.tasks);
   const participant=record.participants?.find(p=>p.roleId===role.id);
   const actualDurationText = formatDurationMinutesAndSeconds(studyParticipantMs(participant,record.finishedAt,record.actualElapsedMs ?? record.minutes * 60000));
-  if(participant?.joinedAt!==undefined)return {roleId:role.id,roleName:role.name,at:nowTs,source:'grounded',text:'本轮'+(participant.channel==='video'?'视频':'线下')+'共同自习 '+actualDurationText+'。'+(participant.leftAt?'我提前告别离开。':'我的自习时段结束了。')+' 各自的任务进度以实际记录为准。'};
+  if(participant?.joinedAt!==undefined)return {roleId:role.id,roleName:role.name,at:nowTs,source:'grounded',text:'本轮'+(participant.channel==='video'?'视频':'线下')+'共同自习 '+actualDurationText+'。'+(participant.leftAt?'我提前告别离开。':record.completionStatus==='failed'?'离开次数达到上限，本轮自习未完成。':'我的自习时段结束了。')+' 各自的任务进度以实际记录为准。'};
   const isCompleted = record.completionStatus !== 'ended_early'&&record.completionStatus!=='failed';
   const isLaconic = /简短|少言|克制|冷淡|内敛/.test(String(role.traits || ''));
   const job = role.job || '手头的工作';
@@ -537,7 +537,7 @@ export function buildFocusSummaryAiPrompt(role: RoleData, record: CompletedFocus
     `请以「${role.name}」本人的口吻，写一段简短的专注结算小结（60-110字左右，纯正文，不要加引号或标题前缀）。`,
     `严格要求：`,
     `1. 必须符合你的性格与说话习惯，允许自然、克制、毒舌或平淡，不要写成千篇一律的温柔夸奖机器。`,
-    `2. 严禁虚构用户已经做完某事，只根据“用户为「${taskLabel}」投入了 ${actualDurationText}（${statusLabel}）”这一真实事实说话。`,
+    `2. 严禁虚构用户已完成任务。你实际参与了 ${actualDurationText}，用户在你参与期间的目标是「${taskLabel}」。只根据你自己的可见记录说话，不能把参与时长当成用户总时长。`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -657,6 +657,7 @@ export function settleActiveFocusSession(
     actualMinutes,
     completionStatus,
     departures:active.studyRoom?.departures,
+    studySummaryPending:active.studyRoom&&completionStatus==='failed'?true:undefined,
     tasks: [...(active.tasks || ['自由专注'])],
     invitedRoleIds: [...(active.invitedRoleIds || [])],
     participantRoleIds: [...participantIds],

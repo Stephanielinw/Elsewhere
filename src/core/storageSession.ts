@@ -50,6 +50,7 @@ export function validateStoredWorld(value:unknown):Record<string,unknown> {
     if(focus.active!=null){
       const active=focus.active;
       if(!object(active)||!arrays(active,['participants','participantRoleIds','tasks','moments']))throw Error('进行中的专注结构无效');
+      if(active.studyRoom!==undefined){const room=active.studyRoom;if(!object(room)||!Number.isSafeInteger(room.departures)||Number(room.departures)<0||Number(room.departures)>3||!finiteNumber(room.checkpointAt)||!finiteNumber(room.nextJoinAt)||!Array.isArray(room.joinChecked)||room.joinChecked.some(id=>typeof id!=='string')||room.pending!==undefined&&(!object(room.pending)||typeof room.pending.roleId!=='string'||typeof room.pending.reason!=='string'||!finiteNumber(room.pending.at)))throw Error('自习室状态无效');}
       if(['minutes','durationMs'].some(key=>active[key]!==undefined&&!positiveNumber(active[key]))
         ||['elapsedMs','startedAt','nextLiveLogDueAt'].some(key=>active[key]!==undefined&&!finiteNumber(active[key]))
         ||active.runSince!=null&&!finiteNumber(active.runSince))throw Error('进行中的专注时间无效');

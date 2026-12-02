@@ -2292,7 +2292,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       remainingRoleIds:pending?[pending,...remaining.filter(id=>id!==pending)]:remaining,
       ...(pending?{pendingRoleId:pending,pendingAttemptId:previousRun?.pendingAttemptId}:{}),
     };
-    const original = {summaryRun:previousRun, summaryStatus:rec.summaryStatus, summaryError:rec.summaryError};
+    const original = {summaryRun:previousRun, summaryStatus:rec.summaryStatus, summaryError:rec.summaryError,studySummaryPending:rec.studySummaryPending};
+    delete rec.studySummaryPending;
     rec.summaryRun = progress;
     rec.summaryStatus = 'generating';
     delete rec.summaryError;
@@ -7067,7 +7068,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
     if (act === 'closesettlementmodal') {
+      const rec=data.focus?.completed.find(r=>r.id===focusSettlementModalSessionId);
       focusSettlementModalSessionId = null;
+      const r=role();
+      if(rec?.departures!==undefined&&r&&rec.participantRoleIds?.includes(r.id)){go(r.scene&&!r.scene.endedAt?'novel':'chat',r.scene&&!r.scene.endedAt?'scene':undefined);return;}
       render(false);
       return;
     }
@@ -8232,7 +8236,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   if(saveSession.hasWriter()){
     const interrupted=activeFocus();
     if(interrupted?.studyRoom&&interrupted.status==='running')checkStudyDeparture(Math.min(Date.now(),interrupted.studyRoom.checkpointAt));
-    if(activeFocus()?.studyRoom&&data.selected)view='focus';
+    if((activeFocus()?.studyRoom||focusSettlementModalSessionId)&&data.selected)view='focus';
     pumpFreezeDeadlines(false);
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
@@ -8303,6 +8307,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
       studyChanged=syncStudyPresence()||studyChanged;
       void pumpStudyJoin();
+      if(!document.hidden&&!modelPageHidden&&!focusSummaryOperation&&!activeFocus()&&canUseRealModel(data.settings)){
+        const pending=data.focus?.completed.find(r=>r.studySummaryPending&&r.participantRoleIds?.some(id=>data.roles.some(x=>x.id===id&&!roleFrozen(x))));
+        if(pending)void requestAiFocusSummariesForSession(pending.id,false);
+      }
       let update = syncFocusMoments() || chatDelivered||studyChanged;
       update = completeFocusIfDue() || update;
 

@@ -116,6 +116,16 @@ async function main(){
    await t.tick();const input=t.p.locator('dialog[open] #home-task-form [name=text]');assert.equal(await t.p.locator('dialog').count(),1);
    assert.equal(await t.focused(input),true);assert.equal(await input.inputValue(),'新弹窗的独立输入');assert.match(await t.p.locator('dialog[open] h2').innerText(),/DDL/);
   });
+  await run('study room four departures pause actual time and archive all participants',async t=>{
+   await t.p.locator('.dock [data-view=focus]').click();await t.p.getByTestId('start-focus-btn').click();
+   await t.p.getByTestId('focus-active-card').waitFor();
+   let state=await t.raw();assert.equal(state.focus.active.studyRoom.departures,0);
+   for(let i=1;i<=4;i++){
+    await t.p.clock.runFor(1000);await t.p.getByTestId('focus-pause-btn').click();state=await t.raw();
+    if(i<4){assert.equal(state.focus.active.studyRoom.departures,i);const elapsed=state.focus.active.elapsedMs;await t.p.clock.fastForward(60000);assert.equal((await t.raw()).focus.active.elapsedMs,elapsed);await t.p.getByTestId('focus-pause-btn').click();}
+   }
+   state=await t.raw();assert.equal(state.focus.active,null);assert.equal(state.focus.completed[0].completionStatus,'failed');assert.equal(state.focus.completed[0].departures,4);assert.ok(state.focus.completed[0].actualElapsedMs<60000);assert.equal(state.focus.completed[0].roleSummaries.length,1);
+  });
   if(new URL(url).protocol==='https:')await run('real BFCache restores tasks and writing without an AI request',async t=>{
    await t.p.locator('.home-task-check').press('Enter');const before=(await t.raw()).sharedTasks,id=await t.p.evaluate(()=>window.homeFocusProbe.document);
    await t.p.goto(away);await t.p.goBack({waitUntil:'commit'});await t.ready();assert.equal(await t.p.evaluate(()=>window.homeFocusProbe.document),id);assert.equal(await t.p.evaluate(()=>window.homeFocusProbe.shows.at(-1)),true);assert.deepEqual((await t.raw()).sharedTasks,before);

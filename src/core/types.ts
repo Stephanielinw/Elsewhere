@@ -559,6 +559,7 @@ export interface CompletedFocusSession {
   actualMinutes?: number;
   completionStatus?: 'completed' | 'ended_early' | 'failed';
   departures?: number;
+  studySummaryPending?: boolean;
   tasks?: string[];
   invitedRoleIds?: string[];
   participantRoleIds?: string[];

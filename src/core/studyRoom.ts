@@ -14,12 +14,12 @@ export function studyActiveIds(s:ActiveFocusSession){
  return (s.participantRoleIds||[]).filter(id=>s.participants?.find(p=>p.roleId===id)?.presence!=='left');
 }
 export function studyParticipantMs(p:FocusParticipantState|undefined,end:number,fallback:number){
- if(!p?.joinedAt)return fallback;
+ if(p?.joinedAt===undefined)return fallback;
  return Math.max(0,(p.spans||[]).reduce((total,[a,b])=>total+Math.max(0,b-a),0)+(p.attendingSince!==undefined?Math.max(0,Math.min(end,p.leftAt??end)-p.attendingSince):0));
 }
 export function studySpans(s:ActiveFocusSession|CompletedFocusSession,id:string,end:number):[number,number][]{
  const p=s.participants?.find(x=>x.roleId===id);
- if(!p?.joinedAt)return (s.participantRoleIds||[]).includes(id)?[[s.startedAt,end]]:[];
+ if(p?.joinedAt===undefined)return (s.participantRoleIds||[]).includes(id)?[[s.startedAt,end]]:[];
  return [...(p.spans||[]),...(p.attendingSince!==undefined?[[p.attendingSince,Math.min(end,p.leftAt??end)] as [number,number]]:[])].filter(([a,b])=>b>a);
 }
 function closeSpan(p:FocusParticipantState,at:number){
@@ -42,7 +42,7 @@ export function studyPresence(s:ActiveFocusSession,id:string,next:'present'|'awa
  const p=s.participants?.find(p=>p.roleId===id&&p.accepted);
  if(!p||p.presence==='left'||p.presence===next||!words.trim())return false;
  closeSpan(p,at);p.presence=next;
- if(next==='left')p.leftAt=at;
+ if(next==='left'){p.leftAt=at;delete p.currentThought;}
  if(next==='present'&&s.status==='running')openSpan(p,at);
  p.statusText=next==='left'?'已告别退出':next==='away'?'暂时离席':(p.channel==='video'?'视频连线':'线下同桌')+' · '+(p.ownTask||'处理自己的任务');
  studyMoment(s,p,at,next==='left'?'leave':next==='away'?'away':'return',words.trim().slice(0,220));
@@ -77,5 +77,5 @@ export function studyCompany(s:ActiveFocusSession,id:string){
 }
 export function studyPromptContext(s:ActiveFocusSession,id:string){
  const p=s.participants?.find(p=>p.roleId===id);
- return '陪伴方式：'+(p?.channel==='in_person'?'与用户同桌线下自习':'模拟视频通话，各自在自己的地点自习')+'。自己的任务：'+(p?.ownTask||'自己的待办')+'。'+(studyCompany(s,id)?'同一自习室可能有其他参与者；只知道可见的匿名人物或视频窗口，不知道其身份、私人内容或关系。':'没有已确认的其他参与者可见。')+' 视频不能触碰用户或现场物品；只能依据已记录的可见/可听信息，不虚构用户动作、任务完成或私人身份。';
+ return '当前状态：'+(p?.presence==='away'?'暂时离席，只能决定继续离席、告别或返回；未返回前不能描述同桌或视频里新发生的事。':'在场。')+' 陪伴方式：'+(p?.channel==='in_person'?'与用户同桌线下自习':'模拟视频通话，各自在自己的地点自习')+'。自己的任务：'+(p?.ownTask||'自己的待办')+'。'+(studyCompany(s,id)?'同一自习室可能有其他参与者；只知道可见的匿名人物或视频窗口，不知道其身份、私人内容或关系。':'没有已确认的其他参与者可见。')+' 视频不能触碰用户或现场物品；只能依据已记录的可见/可听信息，不虚构用户动作、任务完成或私人身份。';
 }

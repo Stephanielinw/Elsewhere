@@ -1,3 +1,4 @@
+import {withPlayerIdentity} from './portfolio';
 import type {ChatMessage,EventRecord,RoleData,UserProfileData} from './types';
 import {syncRoleExperiences,type RoleExperienceLedger} from './roleExperience';
 import type {ConversationContext,ConversationCompilation} from './conversationPrompt';
@@ -235,6 +236,7 @@ export function eventSourceValid(r:RoleData,e:EventRecord,at:number,allMessages:
 /** Free-form profile originals stay intact; a directly rejected assertion is excluded from current identity projection. */
 export function projectedUserFields(user:UserProfileData,r:RoleData,at:number,projected=projectRoleMemory(r,at)) {
  const denied=projected.denied;
+ user=withPlayerIdentity(user);
  return (['name','pronouns','identity','background','notes'] as const).map(key=>{
   const name=key==='name'?projected.facts.find(f=>f.attribute==='name'&&f.polarity==='affirm'):undefined;
   return {key,text:name?.value||user[key]||'',conflicts:['identity','background','notes'].includes(key)?memoryRuleConflicts('用户'+key+'：'+(user[key]||''),denied):[]};

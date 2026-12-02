@@ -25,13 +25,22 @@ export function prepareBackup(text:string) {
  if(world.focus.active)delete world.focus.active.liveLogBusy;
  world.selected=null;
  delete world.draftWorldId;
+ for(const {world:inactive} of world.portfolio?.inactive||[]){
+  inactive.focus=ensureFocusStateNormalized(inactive.focus,inactive.roles);
+  if(inactive.focus.active)delete inactive.focus.active.liveLogBusy;
+  inactive.selected=null;
+  delete inactive.draftWorldId;
+ }
  validateStoredWorld(world);
  const attachmentCount=verifyBackupMedia(world,attachments);
  return {world,attachments,attachmentCount};
 }
 
 export function backupImpact(backup:ReturnType<typeof prepareBackup>,overwrites:boolean):string {
- const contents=`备份校验通过，包含 ${backup.world.roles.length} 个角色和 ${backup.attachmentCount} 个附件。`;
+ const inactive=backup.world.portfolio?.inactive||[];
+ const roles=inactive.reduce((count,item)=>count+item.world.roles.length,backup.world.roles.length);
+ const identityCount=inactive.length+1;
+ const contents=`备份校验通过，包含 ${identityCount} 个身份、${roles} 个角色和 ${backup.attachmentCount} 个附件。`;
  return contents+(overwrites?'确认后会替换本机主档。建议先导出原有数据。':'确认后会将备份保存到本机。');
 }
 

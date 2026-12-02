@@ -1,3 +1,4 @@
+import {roleCanonBoundary} from './canonIdentity';
 import {parseNativeNovelText} from './nativeNovelOutput';
 import {permittedNovelSections} from './novelDocument';
 import type {ChatMessage,RoleData,SceneData,PlayData} from './types';
@@ -15,7 +16,7 @@ export function novelSourceKey(r:RoleData,kind:NovelKind){
  const p=stage(r,kind);
  const ids=new Set(r.events.flatMap(e=>e.messageId?[e.messageId]:[]));
  const sources=kind==='scene'?[...r.chats,...(r.meetings||[]).flatMap(s=>s.messages)].filter(m=>ids.has(m.id)).map(m=>[m.id,m.text,m.at,m.status,m.editedAt,m.revisionCount]):[];
- const realContext=kind==='scene'?[r.name,r.userAlias,r.notes,r.place,r.profile,r.canonNotes,r.relationship,r.traits,r.job,r.events.map(e=>[e.id,e.kind,e.title,e.detail,e.at,e.status,e.knownBy,e.source,e.messageId]),sources,r.messageRevisions?.map(v=>[v.id,v.scope,v.targetMessageId,v.at]),r.diaries.filter(d=>d.speaker==='me').map(d=>[d.id,d.text,d.at,d.sharedWith,d.sharedAt])]:null;
+ const realContext=kind==='scene'?[r.name,r.userAlias,r.notes,r.place,r.profile,r.canonIdentity?roleCanonBoundary(r):r.canonNotes,r.relationship,r.traits,r.job,r.events.map(e=>[e.id,e.kind,e.title,e.detail,e.at,e.status,e.knownBy,e.source,e.messageId]),sources,r.messageRevisions?.map(v=>[v.id,v.scope,v.targetMessageId,v.at]),r.diaries.filter(d=>d.speaker==='me').map(d=>[d.id,d.text,d.at,d.sharedWith,d.sharedAt])]:null;
  return JSON.stringify([p?.id,p?.endedAt,kind==='play'&&r.play?[r.play.paused,r.play.title,r.play.world,r.play.user,r.play.char]:r.scene?.where,r.scene?.id,r.play?.id,getActiveMessages(p?.messages),realContext]);
 }
 export interface NovelTask {id:string;roleId:string;kind:NovelKind;stage:SceneData|PlayData;revision:string;controller:AbortController}

@@ -1,0 +1,103 @@
+const assert=require('node:assert/strict');
+const {readFile}=require('node:fs/promises');
+const {resolve,sep}=require('node:path');
+const {chromium}=require('playwright');
+const home=process.env.TEST_URL||'https://elsewhere-align18.invalid/Elsewhere/';
+const endpoint='https://align18-model.invalid/v1';
+const key='elsewhere-v01';
+const marker='此密语只存在旧身份的历史';
+const era='第一章,灯塔熄灭之前';
+const work='合成作品《纸海》';
+const char='灯塔抄写员';
+const initialName='旧身份';
+const newName='原作玩家';
+const id='legacy-lighthouse';
+const nameFilter=/熟悉|搭档|已经认识/;
+async function main(){
+ const {defaults,createRole}=await import('../src/core/defaults.ts');
+ const dst=resolve('dist');
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||chromium.executablePath()});
+ try{
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,timezoneId:'UTC',ignoreHTTPSErrors:true,serviceWorkers:'block'});
+  const page=await context.newPage();page.setDefaultTimeout(12000);
+  const errors=[],posts=[];page.on('pageerror',e=>errors.push(e.message));
+  await context.route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(req.url()===endpoint+'/chat/completions'){
+    const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST'};
+    if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const body=req.postDataJSON(),text=body.messages.map(m=>m.content).join('\n');posts.push(text);
+    const response=text.includes('本次只做身份识别')?JSON.stringify({status:'matched',confidence:'high',candidates:[{name:char,work,era}]}):'很高兴第一次见到你。';
+    return route.fulfill({headers,json:{choices:[{message:{role:'assistant',content:response},finish_reason:'stop'}]}});
+   }
+   if(url.origin!==new URL(home).origin)return route.abort();
+   if(url.pathname==='/seed')return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Browser storage seed</title>'});
+   if(process.env.TEST_URL)return route.continue();
+   const prefix='/Elsewhere/',file=resolve(dst,url.pathname.slice(prefix.length)||'index.html');
+   if(!url.pathname.startsWith(prefix)||!file.startsWith(dst+sep))return route.abort();
+   const contentType=file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.png')?'image/png':'text/html';
+   try{return await route.fulfill({contentType,body:await readFile(file)});}catch{return route.abort();}
+  });
+  const world=defaults(),old=createRole(char,'','','','');
+  Object.assign(old,{id,relationship:'多年搭档',chats:[{speaker:'me',id:'old-note',at:Date.now()-1000,text:marker}],firstMessageState:{status:'ready',updatedAt:Date.now()}});
+  world.roles=[old];world.user.name=initialName;world.user.notes='只有旧世界可见的玩家背景';Object.assign(world.settings,{endpoint,mode:'api',model:'fixture-only',autonomousLife:false,activeChat:false});
+  await page.goto(new URL('/seed',home).href);
+  await page.evaluate(({world,key,endpoint})=>{
+   localStorage.setItem(key,JSON.stringify(world));
+   localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'SYNTHETIC_ONLY'}));
+  },{world,key,endpoint});
+  const ready=()=>page.locator('[data-testid=landing-page]').waitFor();
+  const read=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),key);
+  await page.goto(home);await ready();
+  assert.equal((await read()).roles[0].chats[0].text,marker);
+  await page.locator('.landing-card-action[data-view=userprofile]').click();
+  await page.getByText('新增身份',{exact:true}).click();
+  const player=page.locator('#portfolio-create-form');
+  await player.locator('[name=name]').fill(newName);
+  await player.locator('[name=playerKind]').selectOption('canon');
+  await player.locator('[name=playerWork]').fill('原作玩家的作品');
+  await player.locator('[name=playerEra]').fill('玩家自己的第二章');
+  await player.getByRole('button',{name:'保存并切换到此身份'}).click();
+  await ready();
+  const fresh=await read();
+  assert.equal(fresh.user.name,newName);
+  assert.equal(fresh.user.playerIdentity.kind,'canon');
+  assert.deepEqual(fresh.roles,[]);
+  assert.equal(fresh.portfolio.inactive[0].world.roles[0].chats[0].text,marker);
+  await page.getByTestId('create-role-btn').click();
+  const role=page.locator('#role-form');
+  await role.locator('[name=name]').fill(char);
+  await role.locator('[name=canonWork]').fill(work);
+  await role.locator('[name=canonEra]').fill(era);
+  const before=posts.length;
+  await page.getByTestId('save-role-form-btn').click();
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).roles.length===1,key);
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).roles[0]?.chats.some(message=>message.speaker==='char'),key);
+  const current=await read(),nowRole=current.roles[0];
+  const newCalls=posts.slice(before);
+  const identification=newCalls.filter(p=>p.includes('本次只做身份识别'));
+  const opening=newCalls.find(p=>p.includes('固定知识截止点')&&p.includes(newName));
+  assert.equal(nowRole.canonIdentity.source,'model');
+  assert.equal(nowRole.canonIdentity.era,era);
+  assert.notEqual(nowRole.id,id);
+  assert.doesNotMatch(nowRole.relationship,nameFilter);
+  assert.equal(identification.length,1);
+  assert.match(identification[0],new RegExp(era));
+  assert.ok(opening?.includes('玩家自己的第二章'),'opening includes player canon version and counterpart era');
+  for(const p of newCalls)assert.ok(!p.includes(marker)&&!p.includes('只有旧世界可见的玩家背景'),'no old identity data in new prompt');
+  await page.reload();await ready();
+  assert.equal((await read()).roles[0].id,nowRole.id);
+  const switcher=page.locator('.landing-profile-scroll [data-portfolios-switch]');
+  await switcher.locator('select').selectOption('legacy');
+  await switcher.getByRole('button',{name:'切换身份'}).click();await ready();
+  const returned=await read();
+  assert.equal(returned.user.name,initialName);
+  assert.equal(returned.roles[0].id,id);
+  assert.equal(returned.roles[0].relationship,'多年搭档');
+  assert.equal(returned.roles[0].chats[0].text,marker);
+  assert.equal(returned.portfolio.inactive[0].world.roles[0].id,nowRole.id);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({passed:1,posts:newCalls.length}));
+ }finally{await browser.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

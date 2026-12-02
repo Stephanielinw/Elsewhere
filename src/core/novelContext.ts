@@ -1,3 +1,4 @@
+import {roleCanonBoundary} from './canonIdentity';
 import {readRoleMemory,roleMemoryText} from './roleMemoryView';
 import {encounterHistory,encounterEntryContext} from './encounter';
 import type {ConversationContext} from './conversationPrompt';
@@ -26,7 +27,7 @@ export function createLiveNovelContext(data:AppData,r:RoleData,kind:'scene'|'pla
   add('relationship:'+p.id,'relationship','worldInfoBefore','人物关系仅以本剧设定及已发生的戏内记录为准。');
   add('state:'+p.id,'currentState','scenario',`剧名：${play.title}；世界与开场：${play.world}；当前时间：${new Date(at).toISOString()}`);
  }else{
-  add('identity:'+r.id,'identity','charDescription',`姓名：${r.name}；身份：${r.job}；所在区域与世界设定：${r.place}；人设：${r.profile}；Canon 与尚未发生的边界：${r.canonNotes||'以已确认设定为准'}`);
+  add('identity:'+r.id,'identity','charDescription',`姓名：${r.name}；身份：${r.job}；所在区域与世界设定：${r.place}；人设：${r.profile}；Canon 与尚未发生的边界：${roleCanonBoundary(r,'以已确认设定为准')}`);
   add('traits:'+r.id,'identity','charPersonality',r.traits);
   const u=data.user;
   const fields=Object.fromEntries(projectedUserFields(u,r,at).map(f=>[f.key,f.conflicts.length?'':f.text])),memory=projectRoleMemory(r,at);

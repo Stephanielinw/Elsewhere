@@ -1,3 +1,4 @@
+import {roleCanonBoundary} from './canonIdentity';
 import {worldDate,worldDay} from './worldClock';
 import {readRoleMemory,roleMemoryText} from './roleMemoryView';
 import {diarySourceReader,type DiaryEvidence,type DiarySource,type DiarySourceKind} from './diaryEvidence';
@@ -489,7 +490,7 @@ export function buildCharacterDiaryPrompt(
 - 常驻地点：${role.place || '未知地点'}
 - 性格特征：${role.traits || '有自己的节奏与判断'}
 - 完整人设与过往经历：${role.profile || '按角色既有设定行动'}
-- 前史节点与未发生剧情边界（Canon）：${role.canonNotes || '严格遵守已发生事实，不预知未来'}
+- 前史节点与未发生剧情边界（Canon）：${roleCanonBoundary(role,'严格遵守已发生事实，不预知未来')}
 - 你与用户（${userName}）的关系：${relationshipContext(role,facts.endMs,memory) || '熟悉但各自独立'}
 - 用户身份背景：${userIdentityLines || '未特别披露'}${nainCanonGuard}
 

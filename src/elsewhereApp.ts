@@ -1,3 +1,6 @@
+import {canonIdentityMessages,captureCanonCandidate,DEFAULT_CANON_RELATIONSHIP,normalizeCanonInput,readCanonIdentityResult,sameCanonScope,type CanonInput,type RoleCanonIdentity} from './core/canonIdentity';
+import {makePortfolioEntry,PLAYER_IDENTITY_LABELS,playerIdentityFromForm,portfolioRows,switchPortfolio} from './core/portfolio';
+import type {PlayerIdentityKind,PortfolioEntry} from './core/types';
 import {virtualPhotoFields,galleryPhotoText,resolvePhotoInputs,blobPhotoData,compressGalleryFile} from './core/chatPhotos';
 import photoUserAsset from './assets/chat-photo-user.webp';
 import photoAiAsset from './assets/chat-photo-ai.webp';
@@ -8,7 +11,7 @@ import {freezeDiaryDate,diaryDateEligible} from './core/diary';
 import {remoteOnly,remoteContext,switchRemote,claimRemoteEvent,recordRemoteEvent,retryRemoteEvent,remoteEventInstruction,parseRemoteEvent} from './core/roleRemote';
 import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText,finishCallCard,recoverCalls,makeCallTurn,parseCallReply,callPrompt} from './core/phoneCall';
 import type {PhoneCallKind} from './core/types';
-import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,type SaveSession} from './core/storageSession';
+import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,validateStoredWorld,type SaveSession} from './core/storageSession';
 import {backupImpact,downloadBackup,prepareBackup,readBackupFile} from './core/backup';
 import {avatarView,renderWithAvatars} from './avatarView';
 import {createChatHistory} from './chatHistoryView';
@@ -236,11 +239,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let roleFormReturnView: 'chat' | 'roleinfo' | 'landing' = 'landing';
   let pendingScrollAnchorSelector = '';
   let diaryTab: 'char' | 'me' = 'char';
+  let roleCreationKind:'canon'|'original'='canon';
+  let canonRoleOperation:AbortController|null=null;
+  let canonRoleReview:{key:string;message:string;choices:RoleCanonIdentity[]}|null=null;
   let formMode: 'new' | 'edit' = 'new';
   let editingRoleId: string | null = null;
   let deleteRoleId: string | null = null;
   let busy = false;
-  let restoringBackup=false;
+  let restoringBackup=false,exportingBackup=false,portfolioSwitching=false;
   const activeModelReads=new Map<Pick<ReturnType<typeof startRequestDeadline>,'cancel'|'check'>,boolean>();
   let modelPageEpoch=0;
   let modelPageHidden=false;
@@ -464,6 +470,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function resetRoleAvatarDraft(): void {
+    canonRoleOperation?.abort();canonRoleOperation=null;canonRoleReview=null;
     roleAvatarUploadVersion++;
     draftRoleAvatarBlob = null;
     draftRoleAvatarPreviewUrl = '';
@@ -2044,7 +2051,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let lifeBusy=false,lifeLastCheck=0,lifeController:AbortController|null=null,lifeJournalError='';
   let lifeClaims:LifeTask[]=[];
   const lifeEnabled=()=>data.settings.autonomousLife!==false;
-  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes]);
+  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes,r.canonIdentity]);
   function storedLifeVersion(id:string):string {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null') as AppData|null;
     const r=stored?.roles?.find(r=>r.id===id);if(!r)throw Error('生活来源已变化');return lifeVersion(r);
@@ -2800,11 +2807,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           <div class="landing-card-header">
             <div class="landing-card-title-group">
               <h2 class="landing-card-title">我的资料</h2>
-              <span class="landing-card-subtitle">全世界通用 · 可逐角色覆写</span>
+              <span class="landing-card-subtitle">当前身份 · 可逐角色覆写</span>
             </div>
             <button type="button" class="btn small ghost landing-card-action" data-action="view" data-view="userprofile">编辑资料</button>
           </div>
           <div class="landing-card-body landing-profile-scroll" data-testid="profile-scroll-area">
+            ${data.portfolio?renderPortfolioSwitcher():''}
             <button type="button" class="role profile-entry-row" data-action="view" data-view="userprofile">
               ${userAvatarTag(u, 'avatar')}
               <span class="login-role-info">
@@ -2895,6 +2903,82 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
   }
 
+  function playerFormFields(values:{playerKind?:string;playerWork?:string;playerEra?:string},namePrefix:string):string{
+    const kind=values.playerKind||'self',canon=kind==='canon';
+    return `<div class="fieldrow"><label for="${namePrefix}-identity-kind">身份类型</label>
+      <select id="${namePrefix}-identity-kind" class="field" name="playerKind" data-player-identity-kind>${Object.entries(PLAYER_IDENTITY_LABELS).map(([key,label])=>`<option value="${key}"${kind===key?' selected':''}>${label}</option>`).join('')}</select></div>
+      <div data-player-canon-fields${canon?'':' hidden'}>
+        <div class="fieldrow"><label for="${namePrefix}-identity-work">作品</label><input id="${namePrefix}-identity-work" class="field" name="playerWork" maxlength="120" value="${esc(values.playerWork||'')}"${canon?' required':' disabled'}></div>
+        <div class="fieldrow"><label for="${namePrefix}-identity-era">时间线</label><input id="${namePrefix}-identity-era" class="field" name="playerEra" maxlength="120" value="${esc(values.playerEra||'')}" placeholder="例如：第二季结束后"${canon?' required':' disabled'}></div>
+      </div>`;
+  }
+
+  function syncPlayerFormFields(select:HTMLSelectElement):void{
+    const canon=select.value==='canon',fields=select.form?.querySelector<HTMLElement>('[data-player-canon-fields]');
+    if(fields){fields.hidden=!canon;fields.querySelectorAll<HTMLInputElement>('input').forEach(input=>{input.disabled=!canon;input.required=canon;});}
+  }
+
+  function renderPortfolioSwitcher():string{
+    const rows=portfolioRows(data);
+    return rows.length>1?`<form class="fieldrow" data-portfolios-switch>
+      <label><span>当前身份</span><select class="field" name="portfolioId">${rows.map(({id,user,active})=>`<option value="${esc(id)}"${active?' selected':''}>${esc(user.name||'原有身份')}${user.playerIdentity?`（${PLAYER_IDENTITY_LABELS[user.playerIdentity.kind]}）`:''}</option>`).join('')}</select></label>
+      <button class="btn small secondary" type="submit">切换身份</button></form>`:'';
+  }
+
+  function currentPlayerFields(user:UserProfileData):Record<string,string>{
+    const player=user.playerIdentity;
+    return {
+      name:user.name||'',pronouns:user.pronouns||'',identity:user.identity||'',background:user.background||'',notes:user.notes||'',
+      playerKind:player?.kind||'self',playerWork:player?.kind==='canon'?player.work:'',playerEra:player?.kind==='canon'?player.era:''
+    };
+  }
+
+  function portfolioFormFields(fd:FormData){
+    return {kind:String(fd.get('playerKind')||'self') as PlayerIdentityKind,
+      name:String(fd.get('name')||''),work:String(fd.get('playerWork')||''),era:String(fd.get('playerEra')||'')};
+  }
+
+  function portfolioCanSwitch(creating:boolean):boolean {
+    if(isComposing||busy||exportingBackup||restoringBackup||activeModelReads.size||activeChatRequests.size||
+      livePhone||voiceOperation||voiceFinishing.size||avatarLoadingIds.size||stickerPackBusy||diaryQueueBusy||
+      lifeBusy||proactiveBusy||focusLiveOperation||focusSummaryOperation||studyJoinBusy||activeFocus()){
+      notify('还有任务正在进行。请先完成或结束当前任务，再切换身份。');return false;
+    }
+    if(view==='userprofile'){
+      const form=captureFormValues('user-profile-form'),previous=currentPlayerFields(data.user);
+      const newForm=captureFormValues('portfolio-create-form');
+      if(!creating&&newForm&&['name','playerWork','playerEra'].some(key=>newForm[key]?.trim())){
+        notify('请先保存或清空正在填写的新身份。');return false;
+      }
+      if(draftUserAvatarBlob||draftUserAvatarRemove||(draftUserFrame&&JSON.stringify(draftUserFrame)!==JSON.stringify(buildStagedFrameFromOwner(data.user)))||
+        (form&&Object.entries(previous).some(([key,value])=>(form[key]||'')!==value))){
+        notify('请先保存或取消当前资料修改，再切换身份。');return false;
+      }
+    }
+    captureDrafts();
+    const namespace=draftNamespace(data);
+    for(const [scope,value] of draftMemory){
+      if(!value)continue;
+      try{if(namespace&&sessionStorage.getItem(namespace+scope)===value)continue;}catch{/* This draft only exists in this document. */}
+      notify('有聊天草稿未能保存到本标签页。请先发送或复制草稿。');return false;
+    }
+    return true;
+  }
+
+  function activatePortfolio(selection:string|PortfolioEntry):void {
+    if(portfolioSwitching||!portfolioCanSwitch(typeof selection!=='string')||!checkWriteAccess())return;
+    try{
+      const next=switchPortfolio(data,selection);
+      if(next===data)return;
+      const raw=JSON.stringify(next);
+      validateStoredWorld(JSON.parse(raw));
+      if(!saveSession.writeAndSeal(raw)){notify(saveError());refreshSaveAccess();return;}
+      // A document runs one world only: stale model/recording callbacks cannot write or read another projection.
+      portfolioSwitching=true;
+      window.location.reload();
+    }catch(error){notify(error instanceof Error?error.message:'身份未能安全切换。');}
+  }
+
   function screenUserProfile(): string {
     const u = data.user;
     const stagedFrame = getOrInitUserFrameDraft();
@@ -2908,13 +2992,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       frameY: stagedFrame.frameY,
       frameLayoutVersion: stagedFrame.frameLayoutVersion,
     };
-    const fv = draftUserFormValues || {
-      name: u.name || '',
-      pronouns: u.pronouns || '',
-      identity: u.identity || '',
-      background: u.background || '',
-      notes: u.notes || '',
-    };
+    const fv = {...currentPlayerFields(u),...draftUserFormValues};
     const hasActiveUserAvatar = Boolean(
       draftUserAvatarPreviewUrl || (!draftUserAvatarRemove && u.avatarMediaId)
     );
@@ -2932,7 +3010,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       `${header(
         '我的资料',
         'landing'
-      )}<div class="viewport"><div class="h2">在这些世界里，你是谁？</div><p class="sub">全局资料是每个角色默认认识的你。针对某个角色的不同身份、称呼或秘密，可在该角色的「人物」页面单独填写；不要把不想透露的秘密写在全局资料里。</p><form id="user-profile-form">
+      )}<div class="viewport"><div class="h2">在这些世界里，你是谁？</div><p class="sub">当前身份里的角色默认认识这份资料。不同身份各有自己的角色、聊天、日记和关系。针对单个角色的称呼或秘密，仍可在该角色的「人物」页面填写。</p>
+      <div class="card">${renderPortfolioSwitcher()}<details class="portfolio-create-identity"><summary>新增身份</summary>
+        <form id="portfolio-create-form" class="fieldrow">
+          <p class="sub">新身份从自己的空世界开始。旧身份和记录不会改变。</p>
+          <label for="portfolio-create-name">名字 / 称呼</label><input id="portfolio-create-name" class="field" name="name" required maxlength="80">
+          ${playerFormFields({},'portfolio-create')}
+          <button class="btn small secondary" type="submit">保存并切换到此身份</button>
+        </form></details></div><form id="user-profile-form">
         <div class="card avatar-editor-card" data-testid="user-avatar-editor">
           <div class="avatar-editor-row">
             ${userAvatarTag(previewUser, 'avatar large avatar-preview-box', {
@@ -2964,7 +3049,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           </div>
           <div class="avatar-privacy-hint">本地图片保存在浏览器 IndexedDB 媒体库，支持备份导出与恢复；个人头像框与各角色头像框彼此独立。</div>
         </div>
-        <div class="card"><div class="fieldrow"><label>我的名字 / 称呼</label><input class="field" name="name" value="${esc(
+        <div class="card"><p class="sub">这里修改的是当前身份，不会新建一套聊天。想扮演另一位人物，请使用上面的「新增身份」。</p>${playerFormFields(fv,'portfolio-edit')}<div class="fieldrow"><label>我的名字 / 称呼</label><input class="field" name="name" value="${esc(
           fv.name
         )}" maxlength="80" placeholder="角色应该怎样叫我？"></div><div class="fieldrow"><label>代词 / 称谓（可选）</label><input class="field" name="pronouns" value="${esc(
         fv.pronouns
@@ -2980,9 +3065,88 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     );
   }
 
+  function canonFormReady():boolean {
+    return Boolean(token.trim())&&canUseRealModel(data.settings);
+  }
+
+  function renderCanonRoleResult():string {
+    const review=canonRoleReview;
+    if(!review)return '';
+    return '<p class="sub">'+esc(review.message)+'</p>'+
+      (review.choices.length?'<div class="row">'+review.choices.map((c,i)=>
+        '<button class="btn small secondary" type="submit" name="canonSubmit" value="candidate:'+i+'" data-testid="canon-role-candidate">'+
+        esc(c.name+' · '+c.work+' · '+c.era)+'</button>').join('')+'</div>':'');
+  }
+
+  function updateCanonRoleResult(form:HTMLFormElement):void {
+    const box=form.querySelector<HTMLElement>('#canon-role-result');
+    if(box)box.innerHTML=renderCanonRoleResult();
+  }
+
+  function canonRoleFormSignature(form:HTMLFormElement):string {
+    return JSON.stringify([...new FormData(form)].filter(([,value])=>typeof value==='string'));
+  }
+
+  async function resolveCanonRole(
+    form:HTMLFormElement,input:CanonInput,choice:string,stillCurrent:()=>boolean
+  ):Promise<RoleCanonIdentity|null>{
+    const key=JSON.stringify(input);
+    if(choice==='manual')return {...input,source:'manual'};
+    if(choice.startsWith('candidate:')){
+      const selected=canonRoleReview?.key===key?canonRoleReview.choices[Number(choice.slice(10))]:undefined;
+      if(selected)return captureCanonCandidate(selected,input);
+      canonRoleReview={key,choices:[],message:'原作资料已修改，旧候选不可用。可重新提交识别，或按填写资料创建。'};
+      updateCanonRoleResult(form);return null;
+    }
+    if(!canonFormReady()){
+      canonRoleReview={key,choices:[],message:'当前没有可用 API；你可以选择按填写资料创建。'};
+      updateCanonRoleResult(form);return null;
+    }
+    const settings={...data.settings},credential=token,connection=apiConnectionVersion,signature=canonRoleFormSignature(form);
+    const op=new AbortController();canonRoleOperation=op;
+    const valid=()=>stillCurrent()&&canonRoleOperation===op&&!op.signal.aborted&&
+      connection===apiConnectionVersion&&credential===token&&signature===canonRoleFormSignature(form)&&saveSession.current();
+    const submit=form.querySelector<HTMLButtonElement>('[data-testid="save-role-form-btn"]');
+    if(submit)submit.disabled=true;
+    canonRoleReview={key,message:'正在识别原作角色与剧情版本…',choices:[]};
+    updateCanonRoleResult(form);
+    try{
+      const body=await readModelBeforeDeadline(async signal=>{
+        if(!valid())throw Error('角色资料已改变');
+        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+          method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
+          body:JSON.stringify({model:settings.model,messages:canonIdentityMessages(input),stream:false,temperature:0.1,...completionLimit(settings,'chat')}),
+        });
+        return readChatResponseBody(response);
+      },op.signal,false,35_000);
+      if(!valid()){
+        if(stillCurrent()&&!op.signal.aborted){canonRoleReview={key,choices:[],message:'角色资料或 API 已改变，没有采用上次识别结果。请重新提交。'};updateCanonRoleResult(form);}
+        return null;
+      }
+      const result=readCanonIdentityResult(parseChatResponse(body));
+      if(result.kind==='match'&&sameCanonScope(input,result.identity))return captureCanonCandidate(result.identity,input);
+      canonRoleReview=result.kind==='match'
+        ?{key,choices:[result.identity],message:'API 建议的名字、作品或剧情版本与填写内容不同。请选择是否使用这个候选，或按填写的资料创建。时间线仍以你填写的节点为上限。'}
+        :result.kind==='choices'
+        ?{key,choices:result.choices,message:'API 未能唯一确认。请选择候选（未经外部核实），也可以修正资料或按填写内容继续。'}
+        :{key,choices:[],message:'API 未能确认这个角色和版本。没有创建角色；你可以修正资料或按填写内容继续。'};
+      updateCanonRoleResult(form);
+    }catch{
+      if(stillCurrent()&&canonRoleOperation===op&&!op.signal.aborted){
+        canonRoleReview={key,choices:[],message:'识别未完成，没有创建角色。可手动重新提交，或按填写资料创建。'};
+        updateCanonRoleResult(form);
+      }
+    }finally{
+      if(canonRoleOperation===op)canonRoleOperation=null;
+      if(submit?.isConnected)submit.disabled=false;
+    }
+    return null;
+  }
+
   function screenRoleForm(): string {
     const r =
       formMode === 'edit' ? data.roles.find((x) => x.id === editingRoleId) : null;
+    const quick=!r&&roleCreationKind==='canon',identifying=quick&&canonFormReady();
     const stagedFrame = getOrInitRoleFrameDraft(r);
     const previewRole = r
       ? ({
@@ -3014,6 +3178,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       profile: r?.profile || '',
       relationship: r?.relationship || '',
       canonNotes: r?.canonNotes || '',
+      canonWork:'',
+      canonEra:'',
     };
     const hasActiveRoleAvatar = Boolean(
       draftRoleAvatarPreviewUrl || (!draftRoleAvatarRemove && r?.avatarMediaId)
@@ -3027,20 +3193,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       : '默认首字占位头像 · 支持独立上传与更换';
     const roleFrameSummary = formatFrameDraftSummary(stagedFrame, r);
 
-    const backTarget = r ? roleFormReturnView : 'landing';
-
-    return shell(
-      `${header(
-        r ? '编辑角色' : '创建角色',
-        backTarget
-      )}<div class="viewport"><div class="h2">${
-        r ? '修订角色资料' : '新的一段故事'
-      }</div><p class="sub">${
-        r
-          ? '仅修改作者设定、头像与头像框，保留全部聊天、记忆、日记与时间线；未点击保存直接返回不会覆盖原设置。'
-          : '新增一个有独立历史、记忆和生活的角色。创建后将依据角色设定与关系起点由角色主动发送首条消息。'
-      }</p><form id="role-form">
-        <div class="card avatar-editor-card" data-testid="role-avatar-editor">
+    const avatarCard=`        <div class="card avatar-editor-card" data-testid="role-avatar-editor">
           <div class="avatar-editor-row">
             ${avatarTag(previewRole, 'avatar large avatar-preview-box', {
               previewUrl: draftRoleAvatarPreviewUrl,
@@ -3071,9 +3224,30 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           </div>
           <div class="avatar-privacy-hint">每个角色头像与头像框彼此独立并联动角色选择页、桌面、聊天与人物页；修改头像不会重置人设、聊天、记忆或头像框。</div>
         </div>
-        <div class="fieldrow"><label>名字</label><input class="field" name="name" required maxlength="60" value="${esc(
+`;
+    const nameField=`        <div class="fieldrow"><label for="role-name">名字</label><input id="role-name" class="field" name="name" required maxlength="60" value="${esc(
           fv.name
-        )}" placeholder="角色名字"></div><div class="fieldrow"><label>职业 / 日常身份</label><input class="field" name="job" maxlength="150" value="${esc(
+        )}" placeholder="角色名字"></div>`;
+    const backTarget = r ? roleFormReturnView : 'landing';
+
+    return shell(
+      `${header(
+        r ? '编辑角色' : quick?'创建原作角色':'创建原创角色',
+        backTarget
+      )}<div class="viewport"><div class="h2">${
+        r ? '修订角色资料' : quick?'原作角色快速创建':'新的一段故事'
+      }</div><p class="sub">${
+        r
+          ? '仅修改作者设定、头像与头像框，保留全部聊天、记忆、日记与时间线；未点击保存直接返回不会覆盖原设置。'
+          : '新增一个有独立历史、记忆和生活的角色。创建后将依据角色设定与关系起点由角色主动发送首条消息。'
+      }</p>${r?.canonIdentity?'<p class="sub">原作身份：'+esc(r.canonIdentity.name+' · '+r.canonIdentity.work+' · '+(r.canonIdentity.requestedEra||r.canonIdentity.era))+'</p>':''}<form id="role-form">
+        ${quick?`<div class="row"><button class="btn small secondary" type="button" data-action="createoriginalrole" data-testid="create-original-role-btn">创建原创角色</button></div>${nameField}
+          <div class="fieldrow"><label for="canon-work">原作作品名</label><input id="canon-work" class="field" name="canonWork" maxlength="120" required value="${esc(fv.canonWork||'')}" placeholder="例如：生化危机 2"></div>
+          <div class="fieldrow"><label for="canon-era">剧情节点 / 版本</label><input id="canon-era" class="field" name="canonEra" maxlength="120" required value="${esc(fv.canonEra||'')}" placeholder="例如：重制版，警局初见之前"></div>
+          <div class="fieldrow"><label for="canon-relationship">你们的起始关系（可选）</label><textarea id="canon-relationship" class="field" name="relationship" maxlength="800" placeholder="留空：刚刚建立联系">${esc(fv.relationship)}</textarea></div>
+          <p class="sub">${identifying?'由已连接的 API 识别；结果未经外部核实。即使跳过识别，创建后仍会按原规则生成角色开场。':'尚未连接 API。此处可以按你填写的内容创建，不会发送识别请求。'}</p>
+          <details class="card"><summary>高级设定、头像与头像框</summary>${avatarCard}`:avatarCard+nameField}
+<div class="fieldrow"><label>职业 / 日常身份</label><input class="field" name="job" maxlength="150" value="${esc(
         fv.job
       )}" placeholder="角色如何生活"></div><div class="fieldrow"><label>性格与表达习惯</label><textarea class="field" name="traits" placeholder="不要只写标签，也可以写行为习惯">${esc(
         fv.traits
@@ -3081,13 +3255,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         fv.place
       )}"></div><div class="fieldrow"><label>完整角色定义 / 原作设定</label><textarea class="field long-field" name="profile" placeholder="角色完整过去、性格、行动边界、世界观……">${esc(
         fv.profile
-      )}</textarea></div><div class="fieldrow"><label>当前关系与故事起点</label><textarea class="field" name="relationship" placeholder="例如：初识的邻居 / 多年前的搭档">${esc(
+      )}</textarea></div>${quick?'':`<div class="fieldrow"><label>当前关系与故事起点</label><textarea class="field" name="relationship" placeholder="例如：初识的邻居 / 多年前的搭档">${esc(
         fv.relationship
-      )}</textarea></div><div class="fieldrow"><label>背景补充 / 原作时间线说明</label><textarea class="field" name="canonNotes">${esc(
+      )}</textarea></div>`}<div class="fieldrow"><label>背景补充 / 原作时间线说明</label><textarea class="field" name="canonNotes">${esc(
         fv.canonNotes
-      )}</textarea></div><button class="btn full" type="submit" data-testid="save-role-form-btn">${
-        r ? '保存角色修改' : '创建并进入'
-      }</button><button class="btn full secondary" type="button" data-action="cancelroleform" data-testid="cancel-role-form-btn" style="margin-top:8px">取消修改并返回</button></form>${
+      )}</textarea></div>${quick?'</details><div id="canon-role-result" role="status" aria-live="polite">'+renderCanonRoleResult()+'</div>':''}<button class="btn full" type="submit" name="canonSubmit" value="${quick&&!identifying?'manual':'identify'}" data-testid="save-role-form-btn">${
+        r ? '保存角色修改' : quick?identifying?'识别并创建':'按填写资料创建':'创建并进入'
+      }</button>${identifying?'<button class="btn full secondary" type="submit" name="canonSubmit" value="manual" data-testid="canon-role-manual-btn" style="margin-top:8px">跳过识别，按填写资料创建</button>':''}<button class="btn full secondary" type="button" data-action="cancelroleform" data-testid="cancel-role-form-btn" style="margin-top:8px">取消修改并返回</button></form>${
         r
           ? `<div class="card danger-zone"><h3>删除这个角色</h3><p>会连同该角色的聊天、日记、记忆、戏剧与个人手机设置一并删除。请先导出完整备份。</p><div class="row"><button class="btn small secondary" data-action="export">导出备份</button><button class="btn small danger-btn" data-action="askdelete" data-id="${esc(
               r.id
@@ -4996,7 +5170,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const r=role()!;
     return { logs: `<div class="card" id="system-log-root">${systemLogsHtml()}</div>`,
       frames: renderTerminalFrameAssetManagerCard(),
-      backup: `<div class="card"><h3>数据与跨环境迁移</h3><p>各角色互相隔离。支持导出 / 导入本地 JSON 备份（包含全部角色、修订档案、日记分享状态与 IndexedDB 媒体附件，不包含 API Key）。</p><div class="row" style="margin-top:11px;flex-wrap:wrap"><button class="btn small secondary" data-action="export">导出备份</button><label class="btn small ghost" style="cursor:pointer">导入备份<input id="backup-file" type="file" accept=".json" hidden></label></div></div><p class="tiny muted">当前角色：${esc(
+      backup: `<div class="card"><h3>数据与跨环境迁移</h3><p>各角色互相隔离。支持导出 / 导入本地 JSON 备份（包含全部身份、角色、修订档案、日记分享状态与 IndexedDB 媒体附件，不包含 API Key）。</p><div class="row" style="margin-top:11px;flex-wrap:wrap"><button class="btn small secondary" data-action="export">导出备份</button><label class="btn small ghost" style="cursor:pointer">导入备份<input id="backup-file" type="file" accept=".json" hidden></label></div></div><p class="tiny muted">当前角色：${esc(
         r.name
       )} · v1 Phase 1</p>` };
   }
@@ -5369,6 +5543,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const launcher=view==='home'?app.querySelector<HTMLElement>('.home-view'):null;
     if(launcher)homePager.mount(launcher);
     restoreUIState(uiSnap, !scroll, document, sameView);
+    if(view==='userprofile')app.querySelectorAll<HTMLSelectElement>('[data-player-identity-kind]').forEach(syncPlayerFormFields);
     doodleMotion.mount(normalizeIconTheme(data.iconTheme)==='doodle-motion'?launcher:null,!sameView);
     refreshNovelControls();
     if(view==='chat')chatHistory.finish(chatAnchor);
@@ -6670,16 +6845,18 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function exportData(): Promise<void> {
+    if(exportingBackup||restoringBackup||portfolioSwitching)return;
+    exportingBackup=true;
     try {
       notify(await downloadBackup(data,`elsewhere-backup-${new Date().toISOString().slice(0,10)}.json`));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       notify('附件备份失败：' + msg);
-    }
+    }finally{exportingBackup=false;}
   }
 
   async function importBackup(file:File|undefined):Promise<void> {
-    if (!file||restoringBackup) return;
+    if (!file||restoringBackup||exportingBackup||portfolioSwitching) return;
     restoringBackup=true;
     const previous=data,baseline=saveSession.raw,epoch=modelPageEpoch;
     const check=()=>{
@@ -6870,8 +7047,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       go('home');
       return;
     }
-    if (act === 'newrole') {
+    if (act === 'newrole' || act === 'createoriginalrole') {
       formMode = 'new';
+      roleCreationKind=act==='createoriginalrole'?'original':'canon';
       editingRoleId = null;
       roleFormReturnView = 'landing';
       resetRoleAvatarDraft();
@@ -7550,6 +7728,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const sharesMedia=list.some(item=>item!==removed&&item.mediaId&&item.mediaId===removed.mediaId);
       const sharesData=list.some(item=>item!==removed&&item.dataUrl&&item.dataUrl===removed.dataUrl);
       const usesAsset=(owner:AvatarFrameFields)=>owner.frameId===removed.id || Boolean(!sharesMedia&&removed.mediaId&&owner.frameMediaId===removed.mediaId) || Boolean(!sharesData&&removed.dataUrl&&owner.frameData===removed.dataUrl);
+      if(data.portfolio?.inactive.some(({world})=>[world.user,...world.roles].some(usesAsset))){
+        notify('此素材仍在另一个身份中使用。请先到该身份解除使用，再删除图库素材。');return;
+      }
       const affected=[data.user,...data.roles,draftUserFrame,draftRoleFrame,modalFrameDraft].filter((owner):owner is RoleData|UserProfileData|StagedFrameState=>Boolean(owner)&&usesAsset(owner!));
       const snapshots=affected.map(owner=>({owner,frameId:owner.frameId,frameMediaId:owner.frameMediaId,frameData:owner.frameData}));
       list.splice(idx,1);
@@ -7705,17 +7886,31 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
 
+    if(f.hasAttribute('data-portfolios-switch')){
+      const id=String(fd.get('portfolioId')||'');
+      if(id&&id!==(data.portfolio?.activeId||'legacy'))activatePortfolio(id);
+      return;
+    }
+    if(f.id==='portfolio-create-form'){
+      try{activatePortfolio(makePortfolioEntry(portfolioFormFields(fd)));}
+      catch(error){notify(error instanceof Error?error.message:'无法创建身份。');}
+      return;
+    }
+
     if (f.id === 'user-profile-form') {
-      if(profileSaves.has(f))return;
+      if(profileSaves.has(f)||portfolioSwitching)return;
+      let playerIdentity:UserProfileData['playerIdentity'];
+      try{playerIdentity=playerIdentityFromForm(portfolioFormFields(fd));}
+      catch(error){notify(error instanceof Error?error.message:'身份资料无效。');return;}
       const world=data,version=userAvatarUploadVersion;
       let avatarId=draftUserAvatarRemove?'':undefined;
       if(draftUserAvatarBlob){
         try{avatarId=await stageFormAvatar(f,draftUserAvatarBlob);}
         catch{notify('个人头像暂存失败，资料未修改。');return;}
-        if(data!==world||version!==userAvatarUploadVersion||!f.isConnected)return;
+        if(data!==world||version!==userAvatarUploadVersion||!f.isConnected||portfolioSwitching)return;
       }
       const previous=data.user;
-      data.user={...previous};
+      data.user={...previous,playerIdentity};
       if(avatarId!==undefined)data.user.avatarMediaId=avatarId;
       for (const k of [
         'name',
@@ -7754,16 +7949,28 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
 
     if (f.id === 'role-form') {
-      const name=String(fd.get('name')||'').trim();
-      if(!name||profileSaves.has(f))return;
+      let name=String(fd.get('name')||'').trim();
+      if(!name||profileSaves.has(f)||canonRoleOperation)return;
       const world=data,version=roleAvatarUploadVersion,isNew=formMode!=='edit';
       let r=isNew?undefined:data.roles.find(x=>x.id===editingRoleId);
       if(!isNew&&!r)return;
+      const isCanon=isNew&&roleCreationKind==='canon',signature=canonRoleFormSignature(f);
+      const currentDraft=()=>data===world&&version===roleAvatarUploadVersion&&f.isConnected&&view==='roleform'&&formMode!=='edit'&&roleCreationKind==='canon';
+      let canonIdentity:RoleCanonIdentity|null=null;
+      if(isCanon){
+        const canon=normalizeCanonInput({name,work:fd.get('canonWork'),era:fd.get('canonEra')});
+        if(!canon){canonRoleReview={key:'',choices:[],message:'名字、作品名和剧情节点都要填写。'};updateCanonRoleResult(f);return;}
+        if(!checkWriteAccess())return;
+        const submitter=(e as SubmitEvent).submitter as HTMLButtonElement|null;
+        canonIdentity=await resolveCanonRole(f,canon,submitter?.value||'identify',currentDraft);
+        if(!canonIdentity||!currentDraft()||signature!==canonRoleFormSignature(f)||!saveSession.current())return;
+        name=canonIdentity.name;
+      }
       let avatarId=draftRoleAvatarRemove?'':undefined;
       if(draftRoleAvatarBlob){
         try{avatarId=await stageFormAvatar(f,draftRoleAvatarBlob);}
         catch{notify('角色头像暂存失败，资料未修改。');return;}
-        if(data!==world||version!==roleAvatarUploadVersion||!f.isConnected||r&&!world.roles.includes(r))return;
+        if(data!==world||version!==roleAvatarUploadVersion||!f.isConnected||r&&!world.roles.includes(r)||isCanon&&signature!==canonRoleFormSignature(f))return;
       }
       const rolesBefore=data.roles,selectedBefore=data.selected,roleBefore=r?{...r}:undefined;
       if (!r) {
@@ -7775,7 +7982,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           String(fd.get('place') || ''), now()
         );
         r.relationship = '';
-        initNewRoleFirstMessageState(r, data.settings, now());
+        initNewRoleFirstMessageState(r,isCanon&&!canonFormReady()?undefined:data.settings,now());
         data.roles=[...rolesBefore,r];
       }
       for (const k of [
@@ -7791,6 +7998,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           .trim()
           .slice(0, 20000);
       }
+      if(canonIdentity){r.canonIdentity=canonIdentity;r.name=name;if(!r.relationship)r.relationship=DEFAULT_CANON_RELATIONSHIP;}
       if(avatarId!==undefined)r.avatarMediaId=avatarId;
       if (draftRoleFrame) {
         const wrap = document.getElementById('frame-adjust-role');
@@ -7987,6 +8195,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   appRoot.addEventListener('change', async (e) => {
     const el = e.target as HTMLInputElement;
+    if(el.hasAttribute('data-player-identity-kind')){
+      if(el instanceof HTMLSelectElement)syncPlayerFormFields(el);
+      return;
+    }
     if(el.matches('[data-log-date]')){systemLogDate=el.value===toLocalDateKey(now())?null:el.value;refreshSystemLogs();return;}
     if (el.id === 'focus-minutes-slider') {
       ensureFocusData();
@@ -8266,6 +8478,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     suspendVoiceOperations(true);
   });
   window.addEventListener('pageshow',event=>{
+    if(portfolioSwitching){window.location.reload();return;}
     modelPageHidden=false;
     for(const request of activeModelReads.keys())request.check();
     if(!event.persisted)return;

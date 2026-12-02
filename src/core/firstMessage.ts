@@ -1,3 +1,5 @@
+import {roleCanonBoundary} from './canonIdentity';
+import {withPlayerIdentity} from './portfolio';
 import type { ApiSettings, ChatMessage, RoleData, UserProfileData } from './types';
 import { makeUid } from './revisions';
 
@@ -50,6 +52,7 @@ export function buildFirstMessagePrompt(
   user: UserProfileData,
   nowFormatted: string
 ): { role: 'system' | 'user'; content: string }[] {
+  if(user)user=withPlayerIdentity(user);
   const userSummary = [
     user?.name ? `名字：${user.name}` : '',
     role.userAlias ? `你对TA的称呼：${role.userAlias}` : '',
@@ -69,7 +72,7 @@ export function buildFirstMessagePrompt(
 性格与表达习惯：${role.traits || '自然真实'}
 所在区域/世界观：${role.place || '未指定'}
 完整人物设定与过去：${role.profile || '以基本信息为准'}
-前史与时间线边界：${role.canonNotes || '以当前设定为准，不剧透尚未发生的未来'}
+前史与时间线边界：${roleCanonBoundary(role,'以当前设定为准，不剧透尚未发生的未来')}
 你与用户的当前关系与故事起点：${role.relationship || '刚刚建立联系，关系尚待发展'}
 用户已知信息：${userSummary || '尚不了解详细秘密'}
 当前时间：${nowFormatted}

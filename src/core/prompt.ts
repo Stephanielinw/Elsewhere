@@ -1,3 +1,4 @@
+import {roleCanonBoundary} from './canonIdentity';
 import {validWorldZone,worldDate,worldHour} from './worldClock';
 import {matchesMessageSource,phoneMessagesAt,scenePlaceAt,stageMessagesAt} from './messageProvenance';
 import {meetingPlan,encounterHistory,encounterEntryContext} from './encounter';
@@ -193,7 +194,7 @@ export function buildNativeContext(
     const phasedScene=kind==='scene'&&r.scene?.entryPhase;
     const activity=kind==='scene'&&r.scene?(phasedScene?'按有效原话继续见面场景':'与用户当面交谈'):a.doing;
     const whereabouts = kind==='scene'&&r.scene ? '此刻地点：'+(r.scene.locationEvidence||r.scene.agreement?scenePlaceAt(r,r.scene,nowTs):r.scene.where) : a.label.startsWith('最近：') ? '此刻地点：地点尚未确认。最近记录的地点：'+a.where : '此刻地点：'+a.where;
-    base = `你在扮演名为${r.name}的虚构人物（不是AI助手），有独立生活、工作、偏好和主观感受。身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${r.canonNotes || '以用户设定为准'}。用户身份设定：${userIdentity}。你和用户目前的关系：${relationshipContext(memoryRole,nowTs,memory)}。${whereabouts}。${a.label.startsWith('最近：')&&kind==='chat'?'活动记录':'正在做'}：${activity}。当前日期时间：${promptNow}。保持人设一致，但不要机械附和，不替用户决定行为。禁止假装知道没有获悉的私事。所附历史是有来源的部分检索结果，不确定时不要编造。职业与世界设定只约束可能的活动，不代表当下已经发生；不得为所有角色套用固定的统一日程或编造具体行程。`;
+    base = `你在扮演名为${r.name}的虚构人物（不是AI助手），有独立生活、工作、偏好和主观感受。身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}。用户身份设定：${userIdentity}。你和用户目前的关系：${relationshipContext(memoryRole,nowTs,memory)}。${whereabouts}。${a.label.startsWith('最近：')&&kind==='chat'?'活动记录':'正在做'}：${activity}。当前日期时间：${promptNow}。保持人设一致，但不要机械附和，不替用户决定行为。禁止假装知道没有获悉的私事。所附历史是有来源的部分检索结果，不确定时不要编造。职业与世界设定只约束可能的活动，不代表当下已经发生；不得为所有角色套用固定的统一日程或编造具体行程。`;
     const entry=kind==='scene'?encounterEntryContext(r,nowTs):undefined;
     if(entry)base+='\n\n'+entry;
     const agreement=r.scene?.agreement;
@@ -234,7 +235,7 @@ export function buildNativeContext(
   if(options.profile&&!options.elsewherePreset&&(kind==='scene'||kind==='play'))values.native_output_rule+=`目标 ${options.profile.length.min}–${options.profile.length.max} 字，按剧情自然取舍，不凑字数。${options.profile.style?`文风：${options.profile.style}。`:''}`;
   const factsForContext:FruitContext['facts']=[
     ...(kind!=='play'?[{id:'role-memory:'+r.id,text:sharedText,layer:'currentState' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true}]:[]),
-    {id:'identity:'+r.id,text:kind==='play'?`你在剧内的身份：${r.play!.char}`:kind==='intermission'?`你的身份:${r.job}，性格:${r.traits}，完整人设:${r.profile}`:`身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${r.canonNotes||'以用户设定为准'}`,layer:'identity',marker:'charDescription',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
+    {id:'identity:'+r.id,text:kind==='play'?`你在剧内的身份：${r.play!.char}`:kind==='intermission'?`你的身份:${r.job}，性格:${r.traits}，完整人设:${r.profile}${r.canonIdentity?'；'+roleCanonBoundary(r):''}`:`身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}`,layer:'identity',marker:'charDescription',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
     {id:'relationship:'+r.id,text:kind==='play'?'剧内角色之间的关系仅以剧本及本场对白为准。':relationshipContext(memoryRole,nowTs,memory),layer:'relationship',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
     {id:'state:'+r.id,text:kind==='play'?r.play!.world:dt(nowTs),layer:'currentState',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
     ...(kind!=='play'?[{id:'user-profile:'+r.id,text:userIdentity,layer:'identity' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},...memory.facts.map(f=>({id:f.id,text:memoryFactText(f,kind==='chat'),layer:f.layer,at:f.at,scope,knownBy:[r.id],active:true,revisionValid:true})),...(kind==='chat'?[{id:'personal-state:'+r.id,text:ownContext,layer:'currentState' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true}]:[])]:[]),

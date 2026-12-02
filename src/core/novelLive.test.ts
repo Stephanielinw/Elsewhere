@@ -30,6 +30,17 @@ test('live third-party compilation uses saved ordering, switches, macros, source
  profile.overrides.a=true;profile.order=['b','a','charDescription','worldInfoAfter','chatHistory'];
  const reordered=requestMessages(compileNovelConversation(data,r,'scene','REAL_INPUT',{preset:p,profile,nowTs:now}));assert.ok(reordered.findIndex(m=>m.content==='RULE_B')<reordered.findIndex(m=>m.content.startsWith('RULE_A')));
 });
+test('live third-party meeting preserves the user canon cutoff even without the character marker, and theatre does not inherit it',async()=>{
+ const {data,r}=fixture(),p=await preset(),profiles=createFruitState().profiles;
+ r.canonIdentity={name:'Scoped Actor',work:'SCOPED_ORIGINAL_WORK',era:'SUGGESTED_LATER_VERSION',requestedEra:'USER_FIXED_CUTOFF',source:'model'};
+ for(const enabled of [true,false]){
+  profiles.meeting.overrides.charDescription=enabled;
+  const wire=JSON.stringify(requestMessages(compileNovelConversation(data,r,'scene','REAL_INPUT',{preset:p,profile:profiles.meeting,nowTs:now})));
+  assert.match(wire,/SCOPED_ORIGINAL_WORK/);assert.match(wire,/固定知识截止点：用户选定的「USER_FIXED_CUTOFF」/);assert.match(wire,/CANON_LIMIT/);
+ }
+ const theatre=JSON.stringify(requestMessages(compileNovelConversation(data,r,'play','STAGE_INPUT',{preset:p,profile:profiles.theatre,nowTs:now})));
+ assert.doesNotMatch(theatre,/USER_FIXED_CUTOFF|SCOPED_ORIGINAL_WORK/);
+});
 test('saved defaults choose exact preset and mode; disabled selections fail without native fallback',async()=>{
  const native=await makeNativePreset('meeting'),p=await preset(),profiles=createFruitState().profiles;
  const lib={schema:2 as const,revision:3,selectedId:'a',defaults:{meeting:'a',theatre:'native'},entries:[{id:'native',kind:'native' as const,preset:native,profiles,enabled:true},{id:'a',kind:'st' as const,preset:p,profiles:structuredClone(profiles),enabled:true}]};

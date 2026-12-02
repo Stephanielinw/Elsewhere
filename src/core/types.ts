@@ -420,6 +420,7 @@ export interface RoleData {
   profile: string;
   relationship: string;
   canonNotes?: string;
+  canonIdentity?: import('./canonIdentity').RoleCanonIdentity;
   notes: string;
   userAlias?: string;
   demoSample?: boolean;
@@ -463,7 +464,11 @@ export interface RoleData {
   footprintsByDate?: Record<string, DailyFootprintsArchive>;
 }
 
+export type PlayerIdentityKind = 'self' | 'original' | 'canon';
+export type PlayerIdentity = {kind:'self'|'original'} | {kind:'canon';work:string;era:string};
+
 export interface UserProfileData {
+  playerIdentity?: PlayerIdentity;
   name: string;
   pronouns: string;
   identity: string;
@@ -620,7 +625,11 @@ export interface ApiSettings {
 
 export interface StickerItem {id:string;caption:string;mediaId?:string}
 export interface StickerPack {id:string;name:string;items:StickerItem[]}
+export type PortfolioWorld = Pick<AppData,'diaryWorldId'|'worldTimeZone'|'draftWorldId'|'offset'|'roles'|'user'|'selected'|'sampleMigrated'|'focus'|'sharedTasks'|'logs'>;
+export type PortfolioEntry = {id:string;world:PortfolioWorld};
+
 export interface AppData {
+  portfolio?: {activeId:string;inactive:PortfolioEntry[]};
   stickerPacks?: StickerPack[];
   version: number;
   diaryWorldId?: string;

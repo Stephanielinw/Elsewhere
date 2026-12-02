@@ -1,3 +1,4 @@
+import {roleCanonBoundary} from './canonIdentity';
 import {phoneMessagesAt,sceneMessagesAt,scenePlaceAt} from './messageProvenance';
 import type {ChatMessage,EncounterPhase,MeetingPlan,RoleData,SceneData} from './types';
 import type {ConversationContext} from './conversationPrompt';
@@ -76,7 +77,7 @@ export function phoneEncounterPresence(o:SceneObservation,arrival:Source) {
 const decisions=new WeakSet<SceneDecision>();
 const genericPlaces=new Set(['咖啡馆','街区','工作地点','小餐馆','住处','书店','地点待确认','地点尚未确认']);
 export const needsScenePlaceEvidence=(scene:SceneObservation['scene'])=>Boolean(scene&&!scene.verified&&genericPlaces.has(scene.where));
-export const sceneStateKey=(r:RoleData)=>JSON.stringify([r.id,r.name,r.userAlias,r.chats,r.scene&&[r.scene.id,r.scene.startedAt,r.scene.endedAt,r.scene.where,r.scene.agreement,r.scene.locationEvidence,r.scene.messages,...(r.scene.entryPhase?[r.scene.entryPhase]:[])],r.play?.id,r.meetingPlan,r.events,r.messageRevisions,r.profile,r.canonNotes,r.relationship,r.place,r.traits,r.job,r.notes]);
+export const sceneStateKey=(r:RoleData)=>JSON.stringify([r.id,r.name,r.userAlias,r.chats,r.scene&&[r.scene.id,r.scene.startedAt,r.scene.endedAt,r.scene.where,r.scene.agreement,r.scene.locationEvidence,r.scene.messages,...(r.scene.entryPhase?[r.scene.entryPhase]:[])],r.play?.id,r.meetingPlan,r.events,r.messageRevisions,r.profile,r.canonIdentity?roleCanonBoundary(r):r.canonNotes,r.relationship,r.place,r.traits,r.job,r.notes]);
 function allowedPhone(r:RoleData,at:number){
  const consumed=Math.max(0,...(r.meetings||[]).map(s=>s.startedAt));
  const denied=new Set(getActiveEvents(r.events).filter(e=>e.messageId&&e.knownBy?.length&&!e.knownBy.includes(r.id)).map(e=>e.messageId));
@@ -102,7 +103,7 @@ export function createSceneObservation(r:RoleData,context:ConversationContext,ph
   sources.push({id:m.id,text:m.text,at:m.at,speaker:m.speaker,revisionCount:m.revisionCount||0,scope});
  }
  const facts=[...new Map(contexts.flatMap(c=>c.facts.filter(f=>f.active&&f.revisionValid&&f.at<=at&&f.knownBy.includes(r.id)&&f.scope==='real:'+r.id).map(f=>[f.id,{id:f.id,text:f.text,layer:f.layer,at:f.at}] as const))).values()];
- facts.unshift({id:'scene-world:'+r.id,layer:'identity',at,text:JSON.stringify({name:r.name,world:r.place,occupation:r.job,traits:r.traits,canon:r.canonNotes||'',profile:r.profile,relationship:r.relationship})});
+ facts.unshift({id:'scene-world:'+r.id,layer:'identity',at,text:JSON.stringify({name:r.name,world:r.place,occupation:r.job,traits:r.traits,canon:roleCanonBoundary(r),profile:r.profile,relationship:r.relationship})});
  if(persona)facts.push({id:'scene-persona:'+r.id,layer:'identity',at,text:persona});
  const agreement=r.scene?.agreement;
  const verifiedAgreement=agreement?.status==='confirmed'&&agreement.where===r.scene?.where&&agreement.sources.length>=2&&agreement.sources.every(s=>{const m=activePhone.get(s.id);return m?.text===s.text&&m.at===s.at&&(m.revisionCount||0)===s.revisionCount;})&&new Set(agreement.sources.map(s=>activePhone.get(s.id)!.speaker)).size===2;

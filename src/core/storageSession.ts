@@ -1,3 +1,4 @@
+import {capturePortfolioWorld,LEGACY_PORTFOLIO_ID,projectPortfolioWorld} from './portfolio';
 import {DEFAULT_API_SETTINGS,STORAGE_KEY,normalizeAndMigrateData} from './defaults';
 import {normalizeApiBase} from './modelDiscovery';
 import {validateStickerPacks} from './stickers';
@@ -18,7 +19,7 @@ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
 const finiteNumber=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value);
 const positiveNumber=(value:unknown)=>finiteNumber(value)&&value>0;
 
-export function validateStoredWorld(value:unknown):Record<string,unknown> {
+function validateSingleWorld(value:unknown):Record<string,unknown> {
   if(!object(value)||!Array.isArray(value.roles)||!object(value.settings))throw Error('不是有效的 Elsewhere 存档');
   const settings=value.settings,legacy=value.version===undefined||value.version===1||value.version===2;
   if(value.version===undefined&&!value.roles.length&&value.user===undefined&&
@@ -63,6 +64,10 @@ export function validateStoredWorld(value:unknown):Record<string,unknown> {
   }
   const user=value.user;
   if(user!==undefined&&(!object(user)||['name','pronouns','identity','background','notes','avatarMediaId','frameId','frameMediaId','frameData'].some(k=>user[k]!==undefined&&typeof user[k]!=='string')))throw Error('用户资料结构无效');
+  const player=object(user)?user.playerIdentity:undefined;
+  if(player!==undefined&&(!object(player)||typeof player.kind!=='string'||!['self','original','canon'].includes(player.kind)
+    ||(player.kind==='canon'&&(!['work','era'].every(k=>typeof player[k]==='string'&&player[k].trim().length>0&&player[k].length<=120)
+      ||!object(user)||typeof user.name!=='string'||!user.name.trim()))))throw Error('玩家身份结构无效');
   const histories=['chats','diaries','events','plays','meetings','messageRevisions','diaryTasks','pendingReplies','personalThreads','lifeTasks'];
   if(value.roles.some(r=>!object(r)||typeof r.id!=='string'||typeof r.name!=='string'||!arrays(r,histories)||r.footprintsByDate!==undefined&&!object(r.footprintsByDate)||['avatarMediaId','frameId','frameMediaId'].some(k=>r[k]!==undefined&&typeof r[k]!=='string')||['chats','diaries','events'].some(k=>Array.isArray(r[k])&&(r[k] as unknown[]).some(m=>!object(m)))))throw Error('角色资料或历史结构无效');
   if(value.roles.some(r=>r.diaries?.some((entry:Record<string,unknown>)=>entry.wordCount!==undefined
@@ -93,6 +98,28 @@ export function validateStoredWorld(value:unknown):Record<string,unknown> {
   return {...value,settings:{...settings,endpoint:base,mode,model,temperature,maxTokens}};
 }
 
+const portfolioId=(id:unknown):id is string=>typeof id==='string'&&(id===LEGACY_PORTFOLIO_ID||/^[0-9a-f-]{36}$/.test(id));
+export function validateStoredWorld(value:unknown):Record<string,unknown> {
+ const record=validateSingleWorld(value);
+ const portfolio=record.portfolio;
+ if(portfolio===undefined)return record;
+ if(!object(portfolio)||!portfolioId(portfolio.activeId)||!Array.isArray(portfolio.inactive))throw Error('身份档案结构无效');
+ const identities=new Set([portfolio.activeId]),roles=new Set<string>(),drafts=new Set<string>(),diaries=new Set<string>();
+ const claim=(set:Set<string>,id:unknown)=>{if(id===undefined)return;if(typeof id!=='string'||set.has(id))throw Error('身份档案存在重复记录');set.add(id);};
+ const rememberScope=(world:Record<string,unknown>)=>{
+   claim(drafts,world.draftWorldId);claim(diaries,world.diaryWorldId);
+   for(const r of world.roles as {id:string}[])claim(roles,r.id);
+ };
+ rememberScope(record);
+ for(const item of portfolio.inactive){
+   if(!object(item)||!portfolioId(item.id)||!object(item.world)||!object(item.world.user))throw Error('身份档案结构无效');
+   claim(identities,item.id);
+   const world=validateSingleWorld({...item.world,version:record.version,settings:record.settings});
+   rememberScope(world);
+ }
+ return record;
+}
+
 export function normalizeStoredWorld(value:unknown) {
  const input=value as {customFonts?:unknown[];bubblePresets?:unknown[]};
  const fonts=input?.customFonts?.length||0,bubbles=input?.bubblePresets?.length||0;
@@ -100,6 +127,11 @@ export function normalizeStoredWorld(value:unknown) {
  if((data.customFonts?.length||0)<fonts||(data.bubblePresets?.length||0)<bubbles){
   traceStorage('normalization-rejected',{reason:'appearance-list-loss'});
   throw Error('存档中的外观记录无法完整恢复');
+ }
+ if(data.portfolio){
+  data.portfolio={...data.portfolio,inactive:data.portfolio.inactive.map(({id,world})=>({
+    id,world:capturePortfolioWorld(normalizeAndMigrateData(projectPortfolioWorld(data,world)))
+  }))};
  }
  return data;
 }
@@ -127,7 +159,7 @@ export function readStoredSave(store:Pick<Storage,'getItem'>):SaveSnapshot {
  }catch{traceStorage('read-invalid');return {state:'invalid',raw};}
 }
 export class SaveSession {
- private confirmed:string|null;private uncertain=false;
+ private confirmed:string|null;private uncertain=false;private sealed=false;
  error:'changed'|'unavailable'|'write-failed'|'uncertain'|'read-only'|null=null;
  readonly storage:Store;
  constructor(private store:Store,readonly initial:{raw:string|null;value:unknown},readonly hasWriter:()=>boolean){
@@ -136,11 +168,16 @@ export class SaveSession {
  }
  get raw():string|null{return this.confirmed;}
  current():boolean {
+  if(this.sealed){this.error='read-only';return false;}
   if(this.uncertain){this.error='uncertain';return false;}
   try{if(this.store.getItem(STORAGE_KEY)!==this.confirmed){this.error='changed';traceStorage('write-blocked',{reason:'changed'});return false;}}
   catch{this.error='unavailable';traceStorage('write-blocked',{reason:'unavailable'});return false;}
   if(!this.hasWriter()){this.error='read-only';traceStorage('write-blocked',{reason:'read-only'});return false;}
   return true;
+ }
+ writeAndSeal(raw:string):boolean {
+  if(!this.write(raw))return false;
+  this.sealed=true;return true;
  }
  write(raw:string):boolean {
   if(!this.current())return false;

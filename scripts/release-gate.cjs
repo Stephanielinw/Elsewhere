@@ -150,6 +150,7 @@ async function main() {
       ['chat-photos',pages,1,2],
       ['role-freeze',pages,3,2],
       ['role-remote',pages,1,3],
+      ['align18-identity-roundtrip',pages,1,2],
     ]) {
       const output = await run(process.execPath,['--import','tsx','scripts/test-'+suite+'.cjs'],{TEST_URL:url,TEST_LABEL:'release-gate',CHROME_PATH:chromiumPath},path.join(out,suite+'.log'));
       results.push({suite,...validateSuite(output,expected,posts)});

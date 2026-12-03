@@ -31,7 +31,7 @@ const server=http.createServer((req,res)=>{
    wires.push(req.postDataJSON().messages.map(m=>m.content).join('\n'));
    if(wires.length===1)await held;
    const text=wires.length===1?'不得归档的迟到回复':'这是手动重试的回复';
-   await route.fulfill({status:responseStatus,headers,json:{choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]})},finish_reason:'stop'}]}}).catch(()=>{});
+   await route.fulfill({status:responseStatus,headers,json:{usage:{prompt_tokens:31,completion_tokens:7,total_tokens:38},choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]})},finish_reason:'stop'}]}}).catch(()=>{});
   });
   // Provider and test browser deliberately ignore local abort for the first
   // phone request. Local deadline/state still must not archive its late data.
@@ -86,6 +86,27 @@ const server=http.createServer((req,res)=>{
   for(const wire of wires)assert.match(wire,/REOPEN_TEST/);
   assert.equal((await snapshot())[0].chats.filter(m=>m.speaker==='me').length,1);
   assert.equal((await snapshot())[1].chats.length,0);assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+  await page.reload();await ready();
+  const enter=page.locator('[data-action=enter][data-id=owner-a]');
+  if(await enter.count())await enter.click();
+  if(await page.locator('#message-input').count())await page.locator('[data-action=view][data-view=home]:visible').first().click();
+  await page.locator('.dock [data-view=terminal]').click();
+  await page.locator('details.terminal-other-settings > summary').click();
+  const usageRows=page.locator('#system-log-root .log-row').filter({hasText:'手机聊天 ·'});
+  assert.equal(await usageRows.count(),3);
+  const usageText=await usageRows.allTextContents();
+  assert.match(usageText[0],/输入 31（服务商实报）.*输出 7（服务商实报）.*合计 38（服务商实报）/);
+  assert.match(usageText[1],/HTTP 503.*输出 未知.*合计 未知/);
+  assert.match(usageText[2],/超时.*本地估算.*输出 未知/);
+  const exported=page.waitForEvent('download');
+  await page.locator('[data-action=exportlogs]').click();
+  const contents=fs.readFileSync(await (await exported).path(),'utf8');
+  const diagnostics=JSON.parse(contents).filter(row=>row.type==='api-usage');
+  assert.deepEqual(diagnostics.map(row=>row.outcome),['timeout','http-error','received']);
+  assert.deepEqual(diagnostics[2].usage.total,{source:'reported',tokens:38});
+  assert.doesNotMatch(JSON.stringify(diagnostics),/REOPEN_TEST|不得归档|手动重试的回复|phone-reopen-fixture|fixture|Authorization/);
+  await page.locator('[data-action=clearlogs]').click();
+  assert.equal(await usageRows.count(),0);
   console.log('PASS 390px phone: late response discarded, reopen one attempt, continued failure stopped, original message reused on explicit retry.');
   console.log(JSON.stringify({passed:1,posts:wires.length}));
  }finally{await browser.close();}

@@ -30,9 +30,9 @@ export function phoneReopenRecovery(error:unknown,dispatched:boolean,now:number)
   }
   if(error instanceof TypeError||error instanceof DOMException&&error.name==='TimeoutError')return {};
 }
-export async function readChatResponseBody(response:Response):Promise<unknown> {
+export async function readChatResponseBody(response:Response,readJson:(response:Response)=>Promise<unknown>=response=>response.json()):Promise<unknown> {
   if(!response.ok)throw new PhoneHttpError(response.status,response.headers?.get?.('Retry-After')||null);
-  try{return await response.json();}catch{throw new Error('回复不是有效 JSON');}
+  try{return await readJson(response);}catch{throw new Error('回复不是有效 JSON');}
 }
 export function parseChatResponse(body:unknown,allowOptionalTruncation=false):string {
   if(!body||typeof body!=='object')throw new Error('回复格式无效');

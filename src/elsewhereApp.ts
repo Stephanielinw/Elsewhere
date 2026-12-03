@@ -20,6 +20,7 @@ import {frameDraft,frameStyle,saveFrameOnly,DEFAULT_FRAME_SCALE,type FrameDraft,
 import {archiveMeeting} from './core/meetingHistory';
 import {meetingCardHtml,meetingRecordHtml} from './meetingHistoryView';
 import {logsForDay,logDays,logTimestamp} from './core/systemLogs';
+import {createModelDiagnostics,type ModelDiagnosticTask} from './core/modelDiagnostics';
 import {meetingPlan,createEncounter,isFarewell,encounterHistory,updateEncounterLocation,commitSceneDecision} from './core/encounter';
 import {createSceneObservation,sceneStateKey} from './core/sceneState';
 import {prepareSceneReply,splitSceneReply,sceneReplyMatches,resolveSceneReply} from './core/sceneReply';
@@ -36,7 +37,7 @@ import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
 import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
-import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
+import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
 import {preparePersonalReply,splitPersonalReply,applyPersonalReply,personalTicketValid,collectRoleLife} from './core/roleLife';
@@ -184,6 +185,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   document.head.append(document.createComment(doodleNotice));
   const doodleMotion=createDoodleMotion(doodleAnimation);
   const nativePresetManager = createNativePresetManager({currentRole:()=>{const r=role();return r?{id:r.id,name:r.name}:null;},roles:()=>data.roles.map(r=>({id:r.id,name:r.name})),leave:()=>go('home')});
+  const modelDiagnostics=createModelDiagnostics({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)});
+  const readObservedChatBody=(response:Response)=>readChatResponseBody(response,modelDiagnostics.json);
   const terminalApi = createTerminalApi({settings:()=>data.settings,key:()=>token,notify:message=>notify(message),save:(settings,key)=>{
     if(!saveSession.current())throw new Error(saveError());
     const previous=data.settings,previousKey=localStorage.getItem(DEVICE_API_KEY);
@@ -1453,10 +1456,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     notice.hidden=current;
     if(!current)notice.querySelector('span')!.textContent=saveError();
   }
-  function postModel(url:string,options:RequestInit,onDispatch?:()=>void):Promise<Response>{
+  function postModel(task:ModelDiagnosticTask,url:string,options:Omit<RequestInit,'body'>&{body:Record<string,unknown>},onDispatch?:()=>void):Promise<Response>{
     if(!saveSession.current())return Promise.reject(new Error('请求尚未发送。'+saveError()));
+    const body=JSON.stringify(options.body);
     onDispatch?.();
-    return fetch(url,options);
+    return modelDiagnostics.fetch(task,options.body,options.signal,()=>fetch(url,{...options,body}));
   }
   async function readModelBeforeDeadline<T>(read:(signal:AbortSignal)=>Promise<T>,parent?:AbortSignal,keepOnBFCache=false,timeoutMs=90_000):Promise<T>{
     if(modelPageHidden)throw new DOMException('页面已离开，未发送请求','AbortError');
@@ -1791,7 +1795,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
-  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true):Promise<string> {
+  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'|'proactive'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true):Promise<string> {
       const settings={...data.settings};
       const remote=remoteContext(r);
       const stickerRule=stickerPrompt(data)+bilingualChatContract+(remote?'\n'+remote:''),system=messages.findIndex(m=>m.role==='system');
@@ -1801,15 +1805,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const valid=()=>data===world&&world.roles.includes(r)&&r.remote?.revision===remoteRevision&&freezeRequestCurrent(r,revision)&&!signal.aborted&&sourceValid()&&apiConnectionVersion===connection&&saveSession.current()&&!modelPageHidden;
       const wire=await resolvePhotoInputs(messages,r,photoSources,async id=>blobPhotoData(await mediaGet(id)),valid);
       if(!valid())throw Error('请求来源已改变，未发送');
-      const pendingResponse=postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+      const pendingResponse=postModel(task,settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
         method:'POST',signal,
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
-        body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...(extra?increaseLimit(settings,'chat',extra):completionLimit(settings,task))}),
+        body:{model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...(extra?increaseLimit(settings,'chat',extra):completionLimit(settings,task==='proactive'?'chat':task))},
       },onDispatch);
       const trace=promptTraces.get(r.id);if(trace?.mode==='chat')trace.sentAt=now();
       chatTyping.add(r.id);
       if(view==='chat'&&role()?.id===r.id)patchDynamicRegionsOnTick();
-      const reply=extra?parseChatResponse(await readChatResponseBody(await pendingResponse),true):await readChatResponse(await pendingResponse);
+      const reply=parseChatResponse(await readObservedChatBody(await pendingResponse),Boolean(extra));
       if(!valid())throw Error('请求来源已改变，回复未归档');return reply;
   }
 
@@ -1955,8 +1959,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=[...messages,{role:'user',content:eventInstruction}];
       const raw=await readModelBeforeDeadline(async signal=>{
         if(!valid())throw Error('角色状态已变化');
-        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')})});
-        return parseChatResponse(await readChatResponseBody(response));
+        const response=await postModel('remote',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')}});
+        return parseChatResponse(await readObservedChatBody(response));
       },controller.signal);
       if(!valid())return;
       const parsed=parseRemoteEvent(raw),fields=bilingualFields(data,{original:parsed.original,zh:parsed.zh});
@@ -2008,7 +2012,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const messages=await compileRequest(r,'chat',options=>compileNativeConversation(data,r,'chat','',{...options,nowTs:now(),openingTask:proactiveInstruction(task)}),valid);
       if(!valid())return;
       const personal=preparePersonalReply(r,messages,now(),task.id);
-      const response=parseProactiveReply(await requestPhoneReply(r,personal.messages,controller.signal),task);
+      const response=parseProactiveReply(await requestPhoneReply(r,personal.messages,controller.signal,'proactive'),task);
       if(!valid())return;
       if(!response.send){
         const previous=structuredClone(r.proactive),privateBefore=r.personalThreads;
@@ -2107,8 +2111,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           if(modelPageHidden||roleFrozen(r)||controller.signal.aborted)throw Error('请求未派发');
           task.transport='unknown';task.dispatchedAt=now();if(!save())throw Error('生活领取未确认');
           const received=await readModelBeforeDeadline(async signal=>{
-            const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:JSON.stringify({model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:LIFE_MAX_OUTPUT,stream:false})});
-            const body=await readChatResponseBody(res) as {usage?:{prompt_tokens?:number;completion_tokens?:number}};
+            const res=await postModel('life',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:LIFE_MAX_OUTPUT,stream:false}});
+            const body=await readObservedChatBody(res) as {usage?:{prompt_tokens?:number;completion_tokens?:number}};
             return {raw:parseChatResponse(body),usage:body.usage};
           },controller.signal);
           maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
@@ -2202,13 +2206,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     try {
       if(!current()||connection!==apiConnectionVersion||settings!==world.settings||credential!==token||!saveSession.current())return;
       const json=await readModelBeforeDeadline(async signal=>{
-        const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+        const res=await postModel('focus-log',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
           method:'POST',signal,
           headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},
-          body:JSON.stringify({model:settings.model,messages:[{role:'user',content:promptText}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')}),
+          body:{model:settings.model,messages:[{role:'user',content:promptText}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')},
         });
         if(!res.ok)throw Error('Focus 实况请求未完成');
-        return res.json();
+        return modelDiagnostics.json(res);
       });
       const raw=String(json.choices?.[0]?.message?.content||'').trim();
       const match=raw.match(/\{[\s\S]*\}/);
@@ -2340,7 +2344,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           break;
         }
         const json=await readModelBeforeDeadline(async signal=>{
-          const res=await postModel(settings.endpoint + '/chat/completions', {
+          const res=await postModel('focus-summary',settings.endpoint + '/chat/completions', {
             method: 'POST',
             signal,
             redirect: 'error',
@@ -2348,15 +2352,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               'Content-Type': 'application/json',
               ...(connection.key ? {Authorization:'Bearer ' + connection.key} : {}),
             },
-            body: JSON.stringify({
+            body: {
               model:settings.model,
               messages:[{role:'user',content:prompt}],
               temperature:+settings.temperature || 0.7,
               ...completionLimit(settings,'focus-summary'),
-            }),
+            },
           });
           if(!res.ok){failure=`AI 小结请求未完成（HTTP ${res.status}）。`;throw Error(failure);}
-          return res.json();
+          return modelDiagnostics.json(res);
         });
         const text = String(json.choices?.[0]?.message?.content || '').trim();
         if (!text) {failure = '模型未返回有效小结。';break;}
@@ -2428,7 +2432,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     try{
       if(!valid())return;
       const prompt='你是'+r.name+'，职业/身份：'+r.job+'，性格：'+r.traits+'，与用户关系：'+r.relationship+'。用户正在自习，是否愿意按自己的作息申请一起做各自的工作？当前活动类别：'+currentPaceActivity(r,t).kind+'。你尚未加入，不知道其他参与者或现场情况。不必申请，可以拒绝。只输出 JSON：{"join":true或false,"reason":"对用户说的简短申请"}';
-      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:JSON.stringify({model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')})});if(!res.ok)throw Error('自习室申请未完成');return res.json();});
+      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel('study-join',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:{model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')}});if(!res.ok)throw Error('自习室申请未完成');return modelDiagnostics.json(res);});
       const raw=String(json.choices?.[0]?.message?.content||'').match(/\{[\s\S]*\}/);if(!raw||!valid())return;
       const parsed=JSON.parse(raw[0]);if(parsed.join!==true||typeof parsed.reason!=='string'||!parsed.reason.trim())return;
       room.pending={roleId:r.id,reason:parsed.reason.trim().slice(0,180),at:Date.now()};
@@ -3112,11 +3116,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     try{
       const body=await readModelBeforeDeadline(async signal=>{
         if(!valid())throw Error('角色资料已改变');
-        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+        const response=await postModel('canon',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
           method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
-          body:JSON.stringify({model:settings.model,messages:canonIdentityMessages(input),stream:false,temperature:0.1,...completionLimit(settings,'chat')}),
+          body:{model:settings.model,messages:canonIdentityMessages(input),stream:false,temperature:0.1,...completionLimit(settings,'chat')},
         });
-        return readChatResponseBody(response);
+        return readObservedChatBody(response);
       },op.signal,false,35_000);
       if(!valid()){
         if(stillCurrent()&&!op.signal.aborted){canonRoleReview={key,choices:[],message:'角色资料或 API 已改变，没有采用上次识别结果。请重新提交。'};updateCanonRoleResult(form);}
@@ -3429,8 +3433,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=[...(system<0?[{role:'system',content:contract},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+contract}:m)),{role:'system',content:'下列为本通电话已保存的真实发言（若和此前历史重叠，只是同一条消息）。'},...history,{role:'user',content:input}];
       const settings={...op.world.settings};
       const raw=await readModelBeforeDeadline(async signal=>{
-        const response=await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...completionLimit(settings,'chat')})});
-        return parseChatResponse(await readChatResponseBody(response));
+        const response=await postModel('call',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:{model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...completionLimit(settings,'chat')}});
+        return parseChatResponse(await readObservedChatBody(response));
       },op.controller.signal);
       if(!valid())return;
       const reply=parseCallReply(raw,c.kind,opening),prior={...c},oldText=op.card.text,chatLen=r.chats.length,eventLen=r.events.length,firstBefore=r.firstMessageState;
@@ -4974,7 +4978,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       claimed=p.intermissionAttempts;
       const body=await readModelBeforeDeadline(async signal=>{
         const response=requestSceneCompletion(prompt,'intermission',{},signal,{roleId:r.id,onDispatch:()=>{sent=true;}});
-        return readChatResponseBody(await response);
+        return readObservedChatBody(await response);
       },operation.signal);
       const reply=parseChatResponse(body);
       if(!current()||p.intermissionAttempts?.[attempt.id]!==attempt)return;
@@ -5145,13 +5149,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return shell(`${header('见面档案','chat')}${scene?meetingRecordHtml(r,scene):'<div class="viewport"><p class="sub">未找到本角色的已结束见面记录。</p></div>'}`,false);
   }
 
+  const diagnosticLogRows=()=>[...(data.logs||[]),...modelDiagnostics.rows()];
   function systemLogsHtml():string {
-    const date=systemLogDate||toLocalDateKey(now()),logs=data.logs||[];
-    return `<h3>系统 Log</h3><p>按本地日期查看连接与模式诊断；不记录 API Key、Prompt 或聊天全文。</p><div class="row"><button class="btn small secondary" data-action="exportlogs">导出日志 JSON</button><button class="btn small ghost" data-action="clearlogs">清空日志</button></div><details><summary>最近请求结构 · 当前角色</summary><pre>${esc(JSON.stringify(promptTraces.get(role()!.id)||{status:'当前会话尚无请求'},null,2))}</pre></details><div class="row between"><b>${esc(date)}${systemLogDate?'':' · 今日'}</b><button type="button" class="btn small ghost" data-action="logtoday">今日日志</button></div><details data-log-history><summary>历史日志</summary><label>选择日期<select class="field" data-log-date aria-label="日志日期">${logDays(logs,now()).map(day=>`<option value="${day}" ${date===day?'selected':''}>${day}</option>`).join('')}</select></label></details><div class="log-list">${logsForDay(logs,date).map(l=>`<details class="log-row" data-log-id="${esc(l.id)}"><summary>${esc(logTimestamp(l.at))} · ${esc(l.type)} · ${esc(l.detail.slice(0,75))}</summary><pre>${esc(JSON.stringify(l,null,2))}</pre></details>`).join('')||'<p class="sub">这一天暂无日志。</p>'}</div>`;
+    const date=systemLogDate||toLocalDateKey(now()),logs=diagnosticLogRows();
+    return `<h3>系统 Log</h3><p>按本地日期查看连接与模式诊断；不记录 API Key、Prompt 或聊天全文。Token 本地估算仅按可见文字，不是账单；未实报的图片和无法计量的用量标为未知。最近 100 次模型请求保存在当前浏览器，不进入备份。</p><div class="row"><button class="btn small secondary" data-action="exportlogs">导出日志 JSON</button><button class="btn small ghost" data-action="clearlogs">清空日志</button></div><details><summary>最近请求结构 · 当前角色</summary><pre>${esc(JSON.stringify(promptTraces.get(role()!.id)||{status:'当前会话尚无请求'},null,2))}</pre></details><div class="row between"><b>${esc(date)}${systemLogDate?'':' · 今日'}</b><button type="button" class="btn small ghost" data-action="logtoday">今日日志</button></div><details data-log-history><summary>历史日志</summary><label>选择日期<select class="field" data-log-date aria-label="日志日期">${logDays(logs,now()).map(day=>`<option value="${day}" ${date===day?'selected':''}>${day}</option>`).join('')}</select></label></details><div class="log-list">${logsForDay(logs,date).map(l=>`<details class="log-row" data-log-id="${esc(l.id)}"><summary>${esc(logTimestamp(l.at))} · ${esc(l.type)} · ${esc(l.type==='api-usage'?l.detail:l.detail.slice(0,75))}</summary><pre>${esc(JSON.stringify(l,null,2))}</pre></details>`).join('')||'<p class="sub">这一天暂无日志。</p>'}</div>`;
   }
   function refreshSystemLogs():void {
     const root=$('#system-log-root');if(!root)return;
-    const key=JSON.stringify([systemLogDate,toLocalDateKey(now()),data.logs?.length,data.logs?.at(-1)?.id,role()?.id,promptTraces.get(role()!.id)]);
+    const apiRows=modelDiagnostics.rows();
+    const key=JSON.stringify([apiRows.length,apiRows.at(-1)?.id,systemLogDate,toLocalDateKey(now()),data.logs?.length,data.logs?.at(-1)?.id,role()?.id,promptTraces.get(role()!.id)]);
     if(root.dataset.logKey===key)return;
     const opened=new Set([...root.querySelectorAll<HTMLDetailsElement>('details[open]')].map(el=>el.dataset.logId||el.querySelector('summary')?.textContent));
     root.innerHTML=systemLogsHtml();root.dataset.logKey=key;
@@ -5643,7 +5649,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const settings={...data.settings},requestToken=token,url=settings.endpoint.trim().replace(/\/+$/,'');
     if(!/^https?:\/\//.test(url)||!settings.model.trim()||!requestToken.trim())throw new Error('请先在终端连接 API、选择模型并保存 Key；原消息保留');
     syslog('api',`请求 ${kind}`,{messages:messages.length,...(owner?{roleId:owner.roleId}:{})});
-    return postModel(url+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify({model:settings.model,messages,stream:false,temperature:+settings.temperature,...sampling,...completionLimit(settings,kind)})},owner?.onDispatch);
+    return postModel(kind,url+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:{model:settings.model,messages,stream:false,temperature:+settings.temperature,...sampling,...completionLimit(settings,kind)}},owner?.onDispatch);
   }
 
   async function generateNovelReply(r:RoleData,kind:NovelKind,input:string,regenerateId?:string,opening?:{scene:SceneData;batch?:ChatBatch}):Promise<void> {
@@ -5712,7 +5718,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(signal.aborted)throw signal.reason;
         progress.httpStatus=response.status;update('reading');
         if(!response.ok){progress.code='provider';throw Error('服务商 HTTP 错误');}
-        try{const body=await response.json();if(signal.aborted)throw signal.reason;return body;}catch(error){if(signal.aborted)throw error;progress.code='format';throw Error('响应不是有效 JSON');}
+        try{const body=await modelDiagnostics.json(response);if(signal.aborted)throw signal.reason;return body;}catch(error){if(signal.aborted)throw error;progress.code='format';throw Error('响应不是有效 JSON');}
       },task.controller.signal,false,timeoutMs);
       progress.state='returned';update('parsing');
       const choice=body&&typeof body==='object'&&Array.isArray(body.choices)?body.choices[0]:undefined;
@@ -5977,10 +5983,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         task.status='generating';
         diagnose('dispatched');
         try{
-          const pending=readModelBeforeDeadline(async signal=>readChatResponseBody(await postModel(settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+          const pending=readModelBeforeDeadline(async signal=>readObservedChatBody(await postModel('diary',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
             method:'POST',signal,
             headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},
-            body:JSON.stringify({model:settings.model,messages:withTimeline(messages,timeline?.instruction),temperature:+settings.temperature||0.8,...(timeline?.limit||completionLimit(settings,'diary'))}),
+            body:{model:settings.model,messages:withTimeline(messages,timeline?.instruction),temperature:+settings.temperature||0.8,...(timeline?.limit||completionLimit(settings,'diary'))},
           })),undefined,true);
           safeRenderWhenNotTyping();
           const body=await pending;
@@ -7488,7 +7494,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
     if (act === 'exportlogs') {
-      const payload = JSON.stringify(data.logs || [], null, 2);
+      const payload = JSON.stringify(diagnosticLogRows(), null, 2);
       const a = document.createElement('a');
       const url = URL.createObjectURL(
         new Blob([payload], { type: 'application/json' })
@@ -7503,6 +7509,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const previous=data.logs;
       data.logs = [];
       if(!save()){data.logs=previous;return;}
+      if(!modelDiagnostics.clear())notify('Token 日志未能从本机移除。');
       render();
       return;
     }

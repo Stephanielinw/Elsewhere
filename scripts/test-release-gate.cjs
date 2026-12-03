@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {distManifest, validateUnit, validateSuite, assertFirstAttempt, run} = require('./release-gate.cjs');
+const {distManifest, validateUnit, validateSuite, assertFirstAttempt, run, releaseSuites} = require('./release-gate.cjs');
 
 test('gate rejects missing assets, private paths, extra files and changed final bytes', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-gate-test-'));
@@ -57,4 +57,9 @@ test('a failed or hanging check exits the gate before subsequent work', async t 
   }, /Required check failed/);
   assert.equal(reachedUpload, false);
   await assert.rejects(run(process.execPath, ['-e','setInterval(()=>{},1000)'], {}, path.join(dir,'hung.log'), 50), /timeout/);
+});
+
+test('the frozen Pages build must pass phone reopen and private logs with exactly three mock requests', () => {
+  const suites=releaseSuites('fixture-pages','fixture-standalone');
+  assert.deepEqual(suites.filter(([name])=>name==='phone-reopen'), [['phone-reopen','fixture-pages',1,3]]);
 });

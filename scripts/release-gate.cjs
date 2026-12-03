@@ -95,6 +95,25 @@ async function run(command, args, env, logfile, timeout = 240000) {
   }
 }
 
+function releaseSuites(pages, offline) {
+  return [
+    ['release-blockers',offline,16,10],
+    ['storage-recovery',offline,26,12],
+    ['request-timeout',pages,16,22],
+    ['phone-reopen',pages,1,3],
+    ['data-protection',pages,17,0],
+    ['life-history',pages,23,13],
+    ['phone-calls',pages,3,5],
+    ['bilingual-chat',pages,1,1],
+    ['chat-photos',pages,1,2],
+    ['role-freeze',pages,3,2],
+    ['role-remote',pages,1,3],
+    ['align18-identity-roundtrip',pages,1,2],
+    ['native-text-preset',pages,1,2],
+    ['relevant-recall',pages,1,5],
+  ];
+}
+
 async function main() {
   if (process.env.GITHUB_ACTIONS) assertFirstAttempt(process.env.GITHUB_RUN_ATTEMPT);
   if (process.argv[2] === '--units') {
@@ -137,21 +156,7 @@ async function main() {
     // Full Chromium supports BFCache; the default headless shell does not.
     const chromiumPath = require('playwright').chromium.executablePath();
     const results = [];
-    for (const [suite,url,expected,posts] of [
-      ['release-blockers',offline,16,10],
-      ['storage-recovery',offline,26,12],
-      ['request-timeout',pages,16,22],
-      ['data-protection',pages,17,0],
-      ['life-history',pages,23,13],
-      ['phone-calls',pages,3,5],
-      ['bilingual-chat',pages,1,1],
-      ['chat-photos',pages,1,2],
-      ['role-freeze',pages,3,2],
-      ['role-remote',pages,1,3],
-      ['align18-identity-roundtrip',pages,1,2],
-      ['native-text-preset',pages,1,2],
-      ['relevant-recall',pages,1,5],
-    ]) {
+    for (const [suite,url,expected,posts] of releaseSuites(pages,offline)) {
       const output = await run(process.execPath,['--import','tsx','scripts/test-'+suite+'.cjs'],{TEST_URL:url,TEST_LABEL:'release-gate',CHROME_PATH:chromiumPath},path.join(out,suite+'.log'));
       results.push({suite,...validateSuite(output,expected,posts)});
       assert.deepEqual(distManifest(dir), frozen, 'A test modified final deployment files');
@@ -164,5 +169,5 @@ async function main() {
   }
 }
 
-module.exports = {assertFirstAttempt,distManifest,validateUnit,validateSuite,run};
+module.exports = {assertFirstAttempt,distManifest,validateUnit,validateSuite,run,releaseSuites};
 if (require.main === module) main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -6,24 +6,26 @@ const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.
 const endpoint='https://phone-reopen-fixture.invalid/v1',store='elsewhere-v01';
 const server=http.createServer((req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
- if(pathname==='/seed')return res.end('<!doctype html><title>Local fixture state</title>');
  const served=pathname.startsWith('/Elsewhere/')?pathname.slice('/Elsewhere'.length):pathname;
  const source=path.join(dist,served==='/'?'index.html':served);
  if(!source.startsWith(dist+path.sep)||!fs.existsSync(source)||!fs.statSync(source).isFile()){res.writeHead(404);return res.end();}
  res.setHeader('Content-Type',mime[path.extname(source)]||'application/octet-stream');fs.createReadStream(source).pipe(res);
 });
 (async()=>{
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port;
+ if(!process.env.TEST_URL)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const app=new URL(process.env.TEST_URL||'http://127.0.0.1:'+server.address().port+'/Elsewhere/');
+ assert.ok(['http:','https:'].includes(app.protocol)&&app.hostname==='127.0.0.1','Phone fixture requires a loopback HTTP(S) build');
+ const origin=app.origin,seedUrl=new URL('./__phone-reopen-seed',app).href;
  const {defaults,createRole}=await import('../src/core/defaults.ts');
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
  try{
-  const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  const ctx=await browser.newContext({viewport:{width:390,height:844},ignoreHTTPSErrors:true,serviceWorkers:'block'});
   const wires=[],errors=[],outside=[];
   let releaseFirst,responseStatus=503;
   const held=new Promise(resolve=>{releaseFirst=resolve;});
   await ctx.route('**/*',async route=>{
    const req=route.request();
+   if(req.url()===seedUrl)return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Local fixture state</title>'});
    if(req.url().startsWith(origin+'/'))return route.continue();
    if(req.url()!==endpoint+'/chat/completions'){outside.push(req.url());return route.abort();}
    const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST','access-control-allow-headers':'*'};
@@ -41,7 +43,7 @@ const server=http.createServer((req,res)=>{
     ?original(url,{...init,signal:undefined}):original(url,init);
   },endpoint);
   const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(origin+'/seed');await page.clock.install();
+  await page.goto(seedUrl);await page.clock.install();
   const seed=defaults(),now=Date.now();
   const role=(id)=>{const r=createRole(id,'','职业','谨慎','旧城');r.id=id;r.firstMessageState={status:'ready',updatedAt:now};r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};r.diaryMode='off';r.events=[];r.chats=[];r.diaries=[];return r;};
   seed.roles=[role('owner-a'),role('owner-b')];seed.selected=null;
@@ -59,7 +61,7 @@ const server=http.createServer((req,res)=>{
    if(await card.count())await card.click();
    await page.locator('[data-action=openconversation]').click();
   };
-  await page.goto(origin+'/Elsewhere/');await ready();await chat();
+  await page.goto(app.href);await ready();await chat();
   await page.locator('#message-input').fill('REOPEN_TEST 这条原话只发送一次');
   await page.locator('#message-form .send-btn').click();
   await page.clock.fastForward(65000);

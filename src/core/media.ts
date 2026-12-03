@@ -54,20 +54,39 @@ export function mediaDB(): Promise<IDBDatabase> {
   });
 }
 
+function mediaStageFailure(cause:unknown): Error {
+  const full=cause instanceof DOMException && cause.name==='QuotaExceededError';
+  return Error(full
+    ? '媒体暂存失败：浏览器存储空间不足。请先备份，不要清理本站数据。'
+    : '媒体暂存失败');
+}
+
 export async function mediaAddMany(items: {id:string;blob:Blob}[]): Promise<void> {
   if (!items.length) return;
-  const db = await mediaDB();
+  let db:IDBDatabase;
+  try {
+    db=await mediaDB();
+  } catch (error) {
+    if(error instanceof DOMException&&error.name==='QuotaExceededError')throw mediaStageFailure(error);
+    throw error;
+  }
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(MEDIA_STORE, 'readwrite', {durability:'strict'});
+      let cause:unknown;
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(new Error('媒体暂存失败'));
-      const store = tx.objectStore(MEDIA_STORE);
+      tx.onerror = event => {
+        const error=(event.target as IDBRequest|null)?.error;
+        if(error?.name!=='AbortError')cause||=error;
+      };
+      tx.onabort = () => reject(mediaStageFailure(cause||tx.error));
       try {
         // Only add new IDs. A collision aborts the entire stage.
+        const store = tx.objectStore(MEDIA_STORE);
         for (const {id,blob} of items) store.add(blob,id);
-      } catch {
-        tx.abort();
+      } catch (error) {
+        cause=error;
+        try {tx.abort();} catch {reject(mediaStageFailure(error));}
       }
     });
   } finally {

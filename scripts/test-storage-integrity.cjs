@@ -357,6 +357,7 @@ async function main() {
     const submitRole = p=>p.getByTestId('save-role-form-btn').click();
     const uploadAvatar=async p=>{
       await p.locator('#role-avatar-input').setInputFiles(file(incomingPhoto));
+      await p.locator('[data-avatar-confirm]').click();
       await toast(p,'已预览新角色头像');
     };
     await run('avatar media failure and world failure keep draft and old shared blob, retry commits fresh ID',async p=>{

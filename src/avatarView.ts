@@ -1,9 +1,10 @@
 import type {AvatarFrameFields} from './core/avatarAppearance';
+import {avatarCropStyle,type AvatarCrop} from './core/avatarCrop';
 import {frameStyle} from './core/avatarAppearance';
 import {findPresetFrameByIdOrUrl,isAllowedFrameSource} from './core/avatarFrames';
 import {escHtml as esc} from './core/footprints';
 
-type AvatarOwner=AvatarFrameFields&{id?:string;name?:string;avatarMediaId?:string};
+type AvatarOwner=AvatarFrameFields&{id?:string;name?:string;avatarMediaId?:string;avatarCrop?:AvatarCrop};
 export interface AvatarOptions {previewUrl?:string;removed?:boolean;fallbackName?:string;framePreviewUrl?:string;loadedUrl?:string}
 
 export function renderAvatarFrameHtml(owner?:AvatarFrameFields|null,previewUrl=''):string {
@@ -18,15 +19,16 @@ export function avatarView(owner:AvatarOwner|null|undefined,kind:'role'|'user',c
  const name=opts.fallbackName??owner?.name??(kind==='user'?'我':'?'),fallback=Array.from(name.trim()||(kind==='user'?'我':'?'))[0];
  const mediaId=opts.removed?'':owner?.avatarMediaId,src=opts.previewUrl||opts.loadedUrl;
  const frame=renderAvatarFrameHtml(owner,opts.framePreviewUrl);
- const photo=src||mediaId?`<img class="avatar-img" ${src?`src="${esc(src)}"`:""} ${mediaId&&!opts.previewUrl?`data-media-id="${esc(mediaId)}" ${src?`data-hydrated-key="${esc(mediaId)}"`:""}`:""} alt="${esc(name)}">`:'';
- const key=JSON.stringify([kind,owner?.id,classes,name,mediaId,src,opts.framePreviewUrl,frame]);
+ const crop=avatarCropStyle(owner?.avatarCrop);
+ const photo=src||mediaId?`${crop?'<span class="avatar-crop-mask">':''}<img class="avatar-img${crop?' avatar-img-cropped':''}" ${crop?`style="${crop}"`:''} ${src?`src="${esc(src)}"`:""} ${mediaId&&!opts.previewUrl?`data-media-id="${esc(mediaId)}" ${src?`data-hydrated-key="${esc(mediaId)}"`:""}`:""} alt="${esc(name)}">${crop?'</span>':''}`:'';
+ const key=JSON.stringify([kind,owner?.id,classes,name,mediaId,src,opts.framePreviewUrl,frame,crop]);
  return `<span class="${classes}${photo?' has-avatar-img':''}${src?' avatar-loaded':''}${frame?' has-avatar-frame':''}" data-avatar-box="${kind}" ${kind==='role'?`data-role-id="${esc(owner?.id||'')}"`:''} data-avatar-render-key="${esc(key)}"><span class="avatar-fallback">${esc(fallback)}</span>${photo}${frame}</span>`;
 }
 
 /** Retain avatar branches and, when requested, the live chat subtree. */
 export function renderWithAvatars(root:HTMLElement,html:string,preserveChat=false):void {
  const template=document.createElement('template');template.innerHTML=html;
- const retainedSelector=preserveChat?'[data-avatar-box],.chat-conversation':'[data-avatar-box]';
+ const retainedSelector=preserveChat?'[data-avatar-box],.avatar-crop-mask,.chat-conversation':'[data-avatar-box],.avatar-crop-mask';
  const hasAvatar=(node:Node)=>node instanceof Element&&(node.matches(retainedSelector)||Boolean(node.querySelector(retainedSelector)));
  const key=(node:Node)=>{
   if(!(node instanceof Element))return node.nodeName;

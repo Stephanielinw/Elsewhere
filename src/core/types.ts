@@ -1,3 +1,4 @@
+import type {AvatarCrop} from './avatarCrop';
 import type {DiaryEvidence} from './diaryEvidence';
 import type {ThoughtRecord,TimelineTicket} from './worldTimeline';
 import type {NovelDocument} from './novelDocument';
@@ -409,6 +410,7 @@ export interface RoleData {
   wallpaperMediaId?: string;
   bubbleCSS?: string;
   avatarMediaId?: string;
+  avatarCrop?: AvatarCrop;
   frameId?: string;
   frameMediaId?: string;
   frameData?: string;
@@ -454,6 +456,7 @@ export interface UserProfileData {
   background: string;
   notes: string;
   avatarMediaId?: string;
+  avatarCrop?: AvatarCrop;
   frameId?: string;
   frameMediaId?: string;
   frameData?: string;

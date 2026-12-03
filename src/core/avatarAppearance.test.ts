@@ -76,3 +76,7 @@ test('failed image decoding does not mark the source ready and can retry without
   fail=false;const source=await cache.getDecoded('photo');assert.ok(source);assert.equal(cache.peek('photo'),source);assert.equal(reads,1);
  }finally{cache.clear();globalThis.Image=original;}
 });
+
+test('three newly measured stable openings use alignment only for opted-in defaults',()=>{
+ for(const id of ['preset_frame_010','preset_frame_041','preset_frame_132']){assert.ok(FRAME_APERTURES[id]);assert.ok(frameGeometry({frameId:id,frameLayoutVersion:1}).yPercent<0);assert.equal(frameGeometry({frameId:id}).yPercent,0);}
+});

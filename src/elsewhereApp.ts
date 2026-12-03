@@ -15,6 +15,7 @@ import {callLabel,callStatusLabel,callCard,callTurns,createCallCard,callCardText
 import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,validateStoredWorld,type SaveSession} from './core/storageSession';
 import {backupImpact,downloadBackup,prepareBackup,readBackupFile} from './core/backup';
+import {openAvatarCrop,type AvatarCrop} from './core/avatarCrop';
 import {avatarView,renderWithAvatars} from './avatarView';
 import {createChatHistory} from './chatHistoryView';
 import {frameDraft,frameStyle,saveFrameOnly,DEFAULT_FRAME_SCALE,type FrameDraft,type AvatarFrameFields} from './core/avatarAppearance';
@@ -285,6 +286,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   const avatarLoadingIds=new Set<string>();
   const avatarPreviewURLs=new Map<string,boolean>();
   let roleAvatarUploadVersion=0,userAvatarUploadVersion=0;
+  let draftUserAvatarCrop:AvatarCrop|undefined,draftRoleAvatarCrop:AvatarCrop|undefined;
 
   async function makeAvatarPreview(blob:Blob):Promise<string>{
     const url=URL.createObjectURL(blob);avatarPreviewURLs.set(url,true);
@@ -456,6 +458,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function resetUserAvatarDraft(): void {
     userAvatarUploadVersion++;
+    draftUserAvatarCrop=undefined;
     draftUserAvatarBlob = null;
     draftUserAvatarPreviewUrl = '';
     draftUserAvatarRemove = false;
@@ -469,6 +472,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function resetRoleAvatarDraft(): void {
     canonRoleOperation?.abort();canonRoleOperation=null;canonRoleReview=null;
     roleAvatarUploadVersion++;
+    draftRoleAvatarCrop=undefined;
     draftRoleAvatarBlob = null;
     draftRoleAvatarPreviewUrl = '';
     draftRoleAvatarRemove = false;
@@ -701,7 +705,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               )}" title="${esc(item.label)} (${esc(item.fileHint)})">
                 <div class="frame-thumb-box">
                   <span class="frame-thumb-base">${esc(baseChar)}</span>
-                  <img class="frame-thumb-img" src="${esc(
+                  <img class="frame-thumb-img frame-thumb-fitted" style="${esc(frameStyle({frameId:item.id,frameLayoutVersion:1}))}" src="${esc(
                     item.url
                   )}" alt="${esc(item.label)}" loading="lazy">
                 </div>
@@ -1195,6 +1199,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const mergedOwner = {
       ...(baseOwner || {}),
       name: displayName,
+      avatarCrop:baseOwner?.avatarCrop||(ownerType==='role'?draftRoleAvatarCrop:draftUserAvatarCrop),
       frameId: staged.frameId,
       frameMediaId: staged.frameMediaId,
       frameData: staged.frameData,
@@ -2989,6 +2994,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const stagedFrame = getOrInitUserFrameDraft();
     const previewUser: UserProfileData = {
       ...u,
+      avatarCrop:draftUserAvatarPreviewUrl?draftUserAvatarCrop:u.avatarCrop,
       frameId: stagedFrame.frameId,
       frameMediaId: stagedFrame.frameMediaId,
       frameData: stagedFrame.frameData,
@@ -3156,6 +3162,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const previewRole = r
       ? ({
           ...r,
+          avatarCrop:draftRoleAvatarPreviewUrl?draftRoleAvatarCrop:r.avatarCrop,
           frameId: stagedFrame.frameId,
           frameMediaId: stagedFrame.frameMediaId,
           frameData: stagedFrame.frameData,
@@ -3166,6 +3173,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         } as RoleData)
       : ({
           id: 'new_role_preview',
+          avatarCrop:draftRoleAvatarCrop,
           name: draftRoleFormValues?.name || '新',
           frameId: stagedFrame.frameId,
           frameMediaId: stagedFrame.frameMediaId,
@@ -7970,7 +7978,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
       const previous=data.user;
       data.user={...previous,playerIdentity};
-      if(avatarId!==undefined)data.user.avatarMediaId=avatarId;
+      if(avatarId!==undefined){data.user.avatarMediaId=avatarId;data.user.avatarCrop=avatarId?draftUserAvatarCrop:undefined;}
       for (const k of [
         'name',
         'pronouns',
@@ -8058,7 +8066,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           .slice(0, 20000);
       }
       if(canonIdentity){r.canonIdentity=canonIdentity;r.name=name;if(!r.relationship)r.relationship=DEFAULT_CANON_RELATIONSHIP;}
-      if(avatarId!==undefined)r.avatarMediaId=avatarId;
+      if(avatarId!==undefined){r.avatarMediaId=avatarId;r.avatarCrop=avatarId?draftRoleAvatarCrop:undefined;}
       if (draftRoleFrame) {
         const wrap = document.getElementById('frame-adjust-role');
         if (wrap) {
@@ -8287,6 +8295,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       let preview:string;
       try{preview=await makeAvatarPreview(f);}catch{notify('图片无法解码，请选择有效的头像图片');return;}
       if(version!==userAvatarUploadVersion||view!=='userprofile'){avatarPreviewURLs.set(preview,false);clearMediaURLs();return;}
+      let crop:AvatarCrop|null=null;
+      try{crop=await openAvatarCrop(preview);}catch{notify('头像裁切预览未能打开');}
+      if(!crop||version!==userAvatarUploadVersion||view!=='userprofile'){avatarPreviewURLs.set(preview,false);clearMediaURLs();el.value='';return;}
+      draftUserAvatarCrop=crop;
       draftUserFormValues = captureFormValues('user-profile-form');
       draftUserAvatarBlob = f;
       draftUserAvatarPreviewUrl = preview;
@@ -8307,6 +8319,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       let preview:string;
       try{preview=await makeAvatarPreview(f);}catch{notify('图片无法解码，请选择有效的头像图片');return;}
       if(version!==roleAvatarUploadVersion||view!=='roleform'||editingRoleId!==targetRole){avatarPreviewURLs.set(preview,false);clearMediaURLs();return;}
+      let crop:AvatarCrop|null=null;
+      try{crop=await openAvatarCrop(preview);}catch{notify('头像裁切预览未能打开');}
+      if(!crop||version!==roleAvatarUploadVersion||view!=='roleform'||editingRoleId!==targetRole){avatarPreviewURLs.set(preview,false);clearMediaURLs();el.value='';return;}
+      draftRoleAvatarCrop=crop;
       draftRoleFormValues = captureFormValues('role-form');
       draftRoleAvatarBlob = f;
       draftRoleAvatarPreviewUrl = preview;

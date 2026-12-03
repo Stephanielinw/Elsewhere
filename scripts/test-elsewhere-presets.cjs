@@ -1,8 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {main} = require('./test-fruit-novel-output.cjs');
+const {main} = require('./test-native-novel-output.cjs');
 const roleId = 'novel-role';
+let database;
 const list = p => p.locator('[data-terminal-list]');
 const rows = p => list(p).locator('[data-prompt-row]');
 const editor = p => p.locator('dialog[open]');
@@ -11,8 +12,8 @@ const tools = async p => {const d = p.locator('[data-preset-tools]'); if (!await
 const backups = async p => {const d = p.locator('[data-preset-backups]'); if (!await d.evaluate(el => el.open)) await d.locator('summary').click();};
 const saved = p => p.locator('[data-preset-status]').filter({hasText:'保存成功'}).waitFor();
 const save = async p => {await button(p,'保存预设').click();await saved(p);};
-const read = (p, key = 'current', store = 'elsewhere-presets') => p.evaluate(({key,store}) => new Promise((resolve,reject) => {
- const q = indexedDB.open('elsewhere-fruit-private-v1');
+const read = (p, key = 'current', store = 'elsewhere-presets') => p.evaluate(({key,store,database}) => new Promise((resolve,reject) => {
+ const q = indexedDB.open(database);
  q.onerror = () => reject(q.error);
  q.onsuccess = () => {
   const db = q.result;
@@ -21,12 +22,12 @@ const read = (p, key = 'current', store = 'elsewhere-presets') => p.evaluate(({k
   tx.oncomplete = () => {db.close();resolve(r.result);};
   tx.onabort = () => {db.close();reject(tx.error);};
  };
-}),{key,store});
-const put = (p, key, value, store = 'elsewhere-presets') => p.evaluate(({key,value,store}) => new Promise((resolve,reject) => {
- const q=indexedDB.open('elsewhere-fruit-private-v1');
+}),{key,store,database});
+const put = (p, key, value, store = 'elsewhere-presets') => p.evaluate(({key,value,store,database}) => new Promise((resolve,reject) => {
+ const q=indexedDB.open(database);
  q.onsuccess=()=>{const db=q.result,tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};};
  q.onerror=()=>reject(q.error);
-}),{key,value,store});
+}),{key,value,store,database});
 async function fromHome(p) {
  await p.locator('[data-home-page="1"]').click();
  await button(p,'打开预设').click();
@@ -58,6 +59,7 @@ async function importFile(p, bytes, selector = '[data-native-import]') {
 
 async function cases(run) {
  const core=await import('../src/core/elsewherePreset.ts');
+ ({PRESET_DATABASE_COMPATIBILITY_ID:database}=await import('../src/core/presetLibrary.ts'));
  const native=core.emptyPresetLibrary();native.revision=1;
  const rule=(id,name,content,extra={})=>({id,name,role:'system',enabled:true,content,...extra});
  const sample={...core.builtinPreset(),id:'sample',name:'合成小说预设',description:'隔离验收',entries:[rule('first','人物演绎','SHARED_FIRST {{literal}}'),rule('second','叙事规则','SHARED_SECOND',{role:'assistant'})]};
@@ -96,10 +98,12 @@ async function cases(run) {
   assert.equal(effective.entries[0].role,'assistant');assert.equal(effective.entries[1].content,'\n\n手工编辑的正文。\n\n第二段。');
   assert.equal(effective.entries.find(e=>e.name==='时间感').enabled,false);
   await tools(p);const bytes=await download(p,'导出 JSON');
-  assert.deepEqual(core.parseElsewherePreset(bytes).entries,effective.entries);
+  const {readTextPresetPack,selectTextPreset}=await import('../src/core/textPresetExchange.ts');
+  const portable=items=>items.map(({id,...entry})=>entry);
+  assert.deepEqual(portable(selectTextPreset(readTextPresetPack(bytes),'meeting').preset.entries),portable(effective.entries));
   await importFile(p,bytes);await button(editor(p),'确认导入').click();await saved(p);
   const imported=core.resolvePreset(await read(p),roleId);
-  assert.notEqual(imported.id,effective.id);assert.deepEqual(imported.entries,effective.entries);
+  assert.notEqual(imported.id,effective.id);assert.deepEqual(portable(imported.entries),portable(effective.entries));
   await p.reload();await t.ready();await p.locator('[data-action=enter][data-id=novel-role]').click();await fromHome(p);
   await rows(p).first().waitFor();assert.equal(await rows(p).count(),10);assert.equal(t.posts.length,0);
  });
@@ -132,7 +136,7 @@ async function cases(run) {
  });
  await run('invalid, third-party and oversized imports leave the library untouched; markup stays inert',{phoneFirst:true},async t=>{
   const {p}=t;await presets(p);await tools(p);const before=await read(p);
-  for(const [bytes,message] of [['{"prompts":[],"prompt_order":[]}','Elsewhere'],['{oops','JSON'],[Buffer.alloc(core.PRESET_MAX_BYTES+1),'大小限制']]){
+  for(const [bytes,message] of [['{"unsupportedSchema":"opaque","items":[]}','Elsewhere'],['{oops','JSON'],[Buffer.alloc(core.PRESET_MAX_BYTES+1),'大小限制']]){
    await importFile(p,bytes);await p.locator('[data-preset-status]').filter({hasText:message}).waitFor();
    assert.deepEqual(await read(p),before);assert.equal(await editor(p).count(),0);
   }
@@ -140,42 +144,26 @@ async function cases(run) {
   await importFile(p,JSON.stringify(inert));await button(editor(p),'确认导入').click();await saved(p);
   assert.equal(await p.evaluate(()=>window.__presetExecuted),undefined);assert.equal(core.resolvePreset(await read(p),roleId).entries[0].content,inert.entries[0].content);assert.equal(t.posts.length,0);
  });
- await run('V1 upgrade preserves the complete dual config and previous snapshot, including after explicit theatre recovery',{phoneFirst:true,nativeLibrary:dual,fruit:true},async t=>{
-  const {p}=t;const previous={library:{...dual,revision:6},archive:{marker:'previous fixture'}};
-  await put(p,'previous',previous);
-  const original=await read(p,'current','preset-library');
-  const before=await p.evaluate(()=>JSON.parse(localStorage.getItem('elsewhere-v01')).roles[0].chats);
-  await presets(p);const l=await read(p);assert.equal(l.schemaVersion,2);assert.equal(l.defaultPresetId,'sample');
-  assert.deepEqual(core.resolvePreset(l,roleId).entries.map(e=>e.content),['OLD_MEETING_OVERRIDE','SHARED_FIRST {{literal}}','目标 440–880 字，按剧情自然取舍，不凑字数。','文风：MEETING_STYLE']);
-  assert.deepEqual(await read(p,'before-shared-novel'),{library:dual,previous});
-  assert.deepEqual(await read(p,'current','preset-library'),original);
-  await backups(p);const old=JSON.parse(await download(p,'导出合并前备份'));assert.deepEqual(old.library,dual);
+ await run('V1 inspection writes nothing; explicit theatre recovery retains both versions',{phoneFirst:true,nativeLibrary:dual},async t=>{
+  const {p}=t;const before=await read(p);
+  await presets(p);await backups(p);
+  assert.deepEqual(await read(p),before);
+  assert.equal(await read(p,'before-shared-novel'),undefined);
+  const old=JSON.parse(await download(p,'导出合并前备份'));
+  assert.deepEqual(old.beforeSharedNovel.library,dual);
   await button(p,'恢复合并前配置').click();await button(editor(p),'沿用原戏中戏').click();await saved(p);
   assert.ok(core.resolvePreset(await read(p),roleId).entries.some(e=>e.content==='OLD_THEATRE_OVERRIDE'));
-  assert.deepEqual(await read(p,'before-shared-novel'),{library:dual,previous});
-  assert.deepEqual((await read(p,'previous')).library,l);
-  assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('elsewhere-v01')).roles[0].chats),before);assert.equal(t.posts.length,0);
+  assert.deepEqual(await read(p,'before-shared-novel'),{library:dual});assert.equal(t.posts.length,0);
  });
- await run('an upgrade write refusal leaves the V1 library and previous version intact',{phoneFirst:true,nativeLibrary:dual},async t=>{
-  const {p}=t;const previous={library:{...dual,revision:6},archive:{}};await put(p,'previous',previous);
-  await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){if(this.name==='elsewhere-presets'&&args[1]==='current')throw Error('synthetic write refusal after snapshot');return put.apply(this,args);};});
-  await p.locator('.chat-back').filter({visible:true}).first().click();await fromHome(p);
-  await p.locator('[data-preset-status]').filter({hasText:'未保存'}).waitFor();
-  assert.deepEqual(await read(p),dual);assert.deepEqual(await read(p,'previous'),previous);assert.equal(await read(p,'before-shared-novel'),undefined);assert.equal(t.posts.length,0);
- });
- await run('old fruit archive preserves original bytes and only native reaches formal requests',{phoneFirst:true,fruit:true,content:'原生回退普通正文。'},async t=>{
-  const {p}=t;const original=await read(p,'current','preset-library');
-  await p.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('elsewhere-fruit-private-v1');q.onsuccess=()=>{const db=q.result,tx=db.transaction(['documents','preset-library'],'readwrite'),r=tx.objectStore('preset-library').get('current');r.onsuccess=()=>{const recovery=structuredClone(r.result);recovery.entries[1].raw=new TextEncoder().encode('EXACT RECOVERY ORIGINAL');tx.objectStore('documents').put(recovery,'role-preset-before-restore');tx.objectStore('documents').put({schema:1,raw:new TextEncoder().encode('EXACT MIGRATION ORIGINAL'),fileName:'migration.json'},'terminal-ux-migration-backup');};tx.oncomplete=()=>{db.close();resolve();};};}));
-  await presets(p);await backups(p);
-  const pending=p.waitForEvent('download');await p.locator('[data-preset-action=legacy-raw][data-id=entry-1]').click();
-  assert.deepEqual([...fs.readFileSync(await (await pending).path())],Object.values(original.entries[1].raw));
-  const archive=await read(p,'legacy');assert.equal(Buffer.from(Object.values(archive.recovery.entries[1].raw)).toString(),'EXACT RECOVERY ORIGINAL');assert.equal(Buffer.from(Object.values(archive.migration.raw)).toString(),'EXACT MIGRATION ORIGINAL');
-  assert.deepEqual(await read(p,'current','preset-library'),original);assert.equal(t.posts.length,0);
-  await p.locator('[data-action=view][data-view=home]').first().click();await p.locator('.dock [data-view=chat]').click();await p.locator('[data-action=chatpanel][data-panel=more]').click();await p.locator('[data-action=meet]').click();await t.send();
-  await p.locator('.passage.theirs').filter({hasText:'原生回退普通正文。'}).waitFor();assert.equal(t.posts.length,1);assert.ok(!JSON.stringify(t.posts[0]).includes('合成规则 99'));
+ await run('retired stored bytes remain untouched but cannot be downloaded',{phoneFirst:true,retiredMarker:true},async t=>{
+  const {p}=t,before=await read(p,'current','preset-library');await presets(p);await backups(p);
+  assert.equal(await p.locator('[data-preset-action=legacy-raw]').count(),0);
+  const bytes=await download(p,'导出私有库备份');assert.doesNotMatch(bytes.toString(),/archive|base64|RETIRED_ORIGINAL/);
+  assert.deepEqual(await read(p,'current','preset-library'),before);
+  assert.equal(await read(p),undefined);assert.equal(t.posts.length,0);
  });
  await run('previous native length and style become ordinary entries',{phoneFirst:true,libraryAlter:l=>{l.entries[0].profiles.meeting.style='OLD_NATIVE_STYLE';l.entries[0].profiles.meeting.length.max=1700;l.entries[0].profiles.theatre.style='OLD_THEATRE_STYLE';}},async t=>{
-  await presets(t.p);const effective=core.resolvePreset(await read(t.p),roleId);
+  await presets(t.p);await backups(t.p);const pack=JSON.parse(await download(t.p,'导出私有库备份'));const effective=core.resolvePreset(pack.library,roleId);
   assert.ok(effective.entries.some(e=>e.content==='文风：OLD_NATIVE_STYLE'));assert.ok(effective.entries.some(e=>e.content.includes('600–1700')));assert.ok(!effective.entries.some(e=>e.content==='文风：OLD_THEATRE_STYLE'));assert.equal(t.posts.length,0);
  });
  for(const options of [{},{opening:true},{regen:true},{play:true}]) await run('shared role prompt and native plain prose '+JSON.stringify(options),{nativeLibrary:library,content:'合成普通小说第一段。\n\n「这是无需标签的正文。」',...options,alter(r){
@@ -236,24 +224,18 @@ async function cases(run) {
   await button(second,'保存预设').click();await button(editor(second),'继续核对').click();
   assert.equal(core.resolvePreset(await read(p),roleId).entries[0].content,'FIRST_CONFIRMED');await second.close();assert.equal(t.posts.length,0);
  });
- await run('blocked database upgrade leaves the old library in place',{phoneFirst:true,fruit:true},async t=>{
-  const {p}=t;await p.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('elsewhere-fruit-private-v1');q.onsuccess=()=>{window.presetBlockingHandle=q.result;q.result.onversionchange=()=>{};resolve();};}));
-  await p.locator('.chat-back').filter({visible:true}).first().click();await fromHome(p);await p.locator('[data-preset-status]').filter({hasText:'其他标签页'}).waitFor();
-  assert.equal(await p.evaluate(()=>window.presetBlockingHandle.objectStoreNames.contains('elsewhere-presets')),false);assert.equal(t.posts.length,0);await p.evaluate(()=>window.presetBlockingHandle.close());
+ await run('blocked explicit database upgrade leaves old library in place',{phoneFirst:true,retiredMarker:true},async t=>{
+  const {p}=t;await p.evaluate(database=>new Promise(resolve=>{const q=indexedDB.open(database);q.onsuccess=()=>{window.presetBlockingHandle=q.result;q.result.onversionchange=()=>{};resolve();};}),database);
+  await presets(p);await tools(p);await button(p,'新建空白预设').click();
+  await p.locator('[data-preset-status]').filter({hasText:'其他标签页'}).waitFor();
+  assert.equal(await p.evaluate(()=>window.presetBlockingHandle.objectStoreNames.contains('elsewhere-presets')),false);
+  assert.equal(t.posts.length,0);await p.evaluate(()=>window.presetBlockingHandle.close());
  });
- await run('old-format library backup restores original bytes as archive',{phoneFirst:true,fruit:true},async t=>{
-  const {p}=t;
-  const legacy=await p.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('elsewhere-fruit-private-v1');q.onsuccess=()=>{const db=q.result,tx=db.transaction('preset-library'),r=tx.objectStore('preset-library').get('current');tx.oncomplete=()=>{db.close();resolve(JSON.stringify({kind:'Elsewhere private preset library',version:1,library:r.result},(_k,v)=>v instanceof Uint8Array?{encoding:'base64',value:btoa(String.fromCharCode(...v))}:v));};};}));
-  await presets(p);await tools(p);await button(p,'新建空白预设').click();await saved(p);const before=await read(p);
-  await backups(p);await importFile(p,legacy,'[data-preset-restore]');await button(editor(p),'确认恢复').click();await saved(p);
-  assert.equal(core.resolvePreset(await read(p),roleId).id,'native');assert.deepEqual((await read(p,'previous')).library,before);
-  const archive=await read(p,'legacy');assert.equal(Buffer.from(Object.values(archive.library.entries[1].raw)).toString('base64'),JSON.parse(legacy).library.entries[1].raw.value);assert.equal(t.posts.length,0);
- });
- await run('private library backup and undo preserve role overrides and archives',{phoneFirst:true,nativeLibrary:dual},async t=>{
-  const {p}=t;await presets(p);await backups(p);const before=await read(p),old=await read(p,'before-shared-novel');const bytes=await download(p,'导出私有库备份');
+ await run('native library backup and undo preserve role overrides',{phoneFirst:true,nativeLibrary:dual},async t=>{
+  const {p}=t;await presets(p);await backups(p);const before=core.validatePresetLibrary(await read(p));const bytes=await download(p,'导出私有库备份');
   await tools(p);await button(p,'新建空白预设').click();await saved(p);
   await backups(p);await importFile(p,bytes,'[data-preset-restore]');await button(editor(p),'确认恢复').click();await saved(p);
-  const restored=await read(p);assert.deepEqual(restored.presets,before.presets);assert.deepEqual(restored.bindings,before.bindings);assert.deepEqual(await read(p,'before-shared-novel'),old);
+  const restored=await read(p);assert.deepEqual(restored.presets,before.presets);assert.deepEqual(restored.bindings,before.bindings);assert.deepEqual(await read(p,'before-shared-novel'),{library:dual});
   await backups(p);await button(p,'恢复上次修改前版本').click();await button(editor(p),'确认恢复').click();await saved(p);assert.equal((await read(p)).presets.length,before.presets.length+1);assert.equal(t.posts.length,0);
  });
  for(const [width,theme] of [[320,'blue'],[390,'blue'],[390,'green'],[390,'pink'],[390,'coffee'],[430,'night']]) await run(`mobile layout ${width} ${theme}`,{phoneFirst:true,width,theme,nativeLibrary:tenLibrary},async t=>{

@@ -1,19 +1,19 @@
 import {validateProfile} from './preset';
-import type {FruitMode,FruitPreset,FruitProfile,FruitPrompt} from './types';
+import type {NativeMode,NativePreset,NativeProfile,NativePrompt} from './types';
 
 export type ConversationMode='chat'|'meeting'|'theatre'|'intermission';
-const owned=new WeakSet<FruitPreset>();
-const catalogs=new Map<FruitMode,FruitPreset>();
-export const isNativePreset=(preset:FruitPreset)=>owned.has(preset);
+const owned=new WeakSet<NativePreset>();
+const catalogs=new Map<NativeMode,NativePreset>();
+export const isNativePreset=(preset:NativePreset)=>owned.has(preset);
 export function nativeEntryApplies(id:string,mode:ConversationMode):boolean {
   if(id.startsWith('native.chat.'))return mode==='chat';
   if(id.startsWith('native.intermission.'))return mode==='intermission';
   if(id==='native-base'||id==='native-format'||id.startsWith('custom:'))return mode==='meeting'||mode==='theatre';
   return true;
 }
-export function nativePreset(mode:FruitMode):FruitPreset {
+export function nativePreset(mode:NativeMode):NativePreset {
   const existing=catalogs.get(mode);if(existing)return existing;
-  const prompts:FruitPrompt[]=[];
+  const prompts:NativePrompt[]=[];
   function add(identifier:string,name:string,content:string,group:string,marker=false){prompts.push({identifier,name,content,group,marker,role:'system',originalEnabled:true,position:0,depth:4,injectionOrder:100,styleEntry:false});}
   add('nativeContext','人物事实与授权上下文','','系统提供 · 不可关闭',true);
   if(mode==='meeting'){
@@ -25,17 +25,17 @@ export function nativePreset(mode:FruitMode):FruitPreset {
   add('native-base','小说 · 叙事与互动','{{native_novel_rule}}','小说 · 仅本小说模式');
   add('chatHistory','有效近期对话','','系统提供 · 不可关闭',true);
   add('native-format','小说 · 输出形式','{{native_output_rule}}','小说 · 仅本小说模式');
-  const document={name:'Elsewhere 原生预设',prompts,prompt_order:[{order:prompts.map(p=>({identifier:p.identifier,enabled:true}))}]};
-  const preset:FruitPreset={raw:new TextEncoder().encode(JSON.stringify(document)),sha256:'',fileName:'Elsewhere-native.json',name:document.name,version:'统一引擎第一阶段',importedAt:0,prompts,order:document.prompt_order[0].order,orderGroup:0,regex:[],extensions:[],modelParameters:{},outputTags:[],diagnostics:[]};
+  const document={name:'Elsewhere 原生预设',prompts,order:prompts.map(p=>({identifier:p.identifier,enabled:true}))};
+  const preset:NativePreset={raw:new TextEncoder().encode(JSON.stringify(document)),sha256:'',name:document.name,prompts,order:document.order,diagnostics:[]};
   owned.add(preset);catalogs.set(mode,preset);return preset;
 }
-export async function makeNativePreset(mode:FruitMode):Promise<FruitPreset>{
+export async function makeNativePreset(mode:NativeMode):Promise<NativePreset>{
   const preset=nativePreset(mode);
   if(!preset.sha256){const digest=await crypto.subtle.digest('SHA-256',Uint8Array.from(preset.raw));preset.sha256=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');}
   return preset;
 }
 /** Complete new built-in slots in memory; never rewrite the saved Profile. */
-export function projectNativeProfile(preset:FruitPreset,input:FruitProfile):FruitProfile {
+export function projectNativeProfile(preset:NativePreset,input:NativeProfile):NativeProfile {
   const profile=validateProfile(input);if(!profile.order)return profile;
   const order=[...profile.order],defaults=[...preset.order.map(e=>e.identifier),...(profile.customPrompts||[]).map(p=>p.identifier)];
   for(let i=0;i<defaults.length;i++)if(!order.includes(defaults[i])){const next=defaults.slice(i+1).find(id=>order.includes(id));order.splice(next?order.indexOf(next):order.length,0,defaults[i]);}

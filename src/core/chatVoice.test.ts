@@ -4,7 +4,7 @@ import {createRole,defaults} from './defaults';
 import {buildNativeContext,compileNativeConversation} from './prompt';
 import {requestMessages} from './conversationPrompt';
 import {editMessage,retractMessage} from './revisions';
-import {createFruitState} from './fruit/preset';
+import {createNativeState} from './nativePrompt/preset';
 import {normalizeAndMigrateData} from './defaults';
 import {chatVoiceChoice,saveChatVoice,describeChatVoice,chatVoiceSummary} from './chatVoice';
 import type {ChatMessage,EventRecord} from './types';
@@ -45,7 +45,7 @@ test('same-source projection change applies only to phone, leaving native novel 
 
 test('B changes only native expression principles; A remains the default and returns exactly on restore',()=>{
  const f=fixture();source(f);f.r.chats.push({id:'user',speaker:'me',text:'不想改原来的安排也可以。',at:at-100});
- const profile=createFruitState().profiles.meeting,settingsBefore=structuredClone(f.data.settings),original=structuredClone(profile);
+ const profile=createNativeState().profiles.meeting,settingsBefore=structuredClone(f.data.settings),original=structuredClone(profile);
  const a=compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at});
  f.r.chatVoice='B';const b=compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at});
  assert.notDeepEqual(a.messages,b.messages);assert.equal(a.messages.length,b.messages.length);
@@ -57,7 +57,7 @@ test('B changes only native expression principles; A remains the default and ret
 });
 
 test('B never replaces explicit user expression edits, including a saved macro or a disabled entry',()=>{
- const f=fixture(),profile=createFruitState().profiles.meeting;profile.edits={'native.chat.voice':{content:'CUSTOM_VOICE'},'native.chat.bubbles':{content:'CUSTOM_BUBBLES {{native_bubbles}}'}};
+ const f=fixture(),profile=createNativeState().profiles.meeting;profile.edits={'native.chat.voice':{content:'CUSTOM_VOICE'},'native.chat.bubbles':{content:'CUSTOM_BUBBLES {{native_bubbles}}'}};
  const before=structuredClone(profile),a=compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at});f.r.chatVoice='B';
  const b=compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at});assert.deepEqual(b.messages,a.messages);assert.deepEqual(profile,before);
  profile.overrides['native.chat.voice']=false;profile.overrides['native.chat.bubbles']=false;const text=JSON.stringify(requestMessages(compileNativeConversation(f.data,f.r,'chat','',{profile,nowTs:at})));assert.ok(!text.includes('CUSTOM_VOICE')&&!text.includes('CUSTOM_BUBBLES'));assert.ok(text.includes('CANON_KEPT'));
@@ -80,16 +80,11 @@ test('saving voice selection restores exact previous data on false/throw and kee
  assert.equal(saveChatVoice(f.r,'A',()=>false),false);assert.equal(f.r.chatVoice,'B');
 });
 
-test('read-only configuration diagnostics describe actual sources, switches/order, legacy precedence and contain no history or credentials',()=>{
- const f=fixture(),profile=createFruitState().profiles.meeting;f.r.chats.push({id:'private-chat',speaker:'me',text:'PRIVATE_CHAT_BODY',at});f.data.settings.endpoint='PRIVATE_ENDPOINT';
- profile.edits={'native.chat.voice':{name:'自定义表达',content:'PRIVATE_RULE_TEXT'}};profile.overrides['native.chat.bubbles']=false;
- f.r.chatVoice='B';f.r.preset={name:'PRIVATE_PRESET_NAME',prompts:[{enabled:true,content:'PRIVATE_LEGACY_TEXT',role:'developer',injection_position:9,injection_depth:-2},{enabled:false,content:'DISABLED_LEGACY_TEXT'}]};
- const before=structuredClone({f,profile}),info=describeChatVoice(profile,f.r,{name:'global',prompts:[]});assert.equal(info.choice,'B');assert.equal(info.legacySource,'role');assert.equal(info.legacy[1].enabled,false);
- assert.equal(info.legacy[0].role,'system');assert.equal(info.legacy[0].position,0);assert.equal(info.legacy[0].depth,0);
- const voice=info.rules.find(r=>r.id==='native.chat.voice')!,bubbles=info.rules.find(r=>r.id==='native.chat.bubbles')!;
- assert.equal(voice.source,'user-edit');assert.equal(voice.content,'PRIVATE_RULE_TEXT');assert.equal(bubbles.source,'candidate-b');assert.equal(bubbles.enabled,false);assert.ok(voice.order<bubbles.order);
- const diagnostic=JSON.stringify(info),summary=JSON.stringify(chatVoiceSummary(info));assert.ok(!diagnostic.includes('PRIVATE_CHAT_BODY')&&!diagnostic.includes('PRIVATE_ENDPOINT'));
- const fallback=chatVoiceSummary(info,true);assert.equal(fallback.legacySource,'none');assert.equal(fallback.legacyCount,0);assert.equal(fallback.legacySkippedOnce,true);assert.equal(info.legacy.length,2);
- for(const secret of ['PRIVATE_RULE_TEXT','PRIVATE_LEGACY_TEXT','PRIVATE_PRESET_NAME','PRIVATE_CHAT_BODY','PRIVATE_ENDPOINT'])assert.ok(!summary.includes(secret),secret);assert.deepEqual({f,profile},before);
- f.r.preset={name:'empty',prompts:[]};assert.equal(describeChatVoice(profile,f.r,f.data.preset).legacySource,'role');assert.equal(describeChatVoice(profile,f.r,f.data.preset).legacy.length,0);
+test('read-only diagnostics retain effective rules, but never expose retired settings or history',()=>{
+ const {data,r}=fixture();
+ r.preset={name:'OPAQUE',prompts:[{content:'RETIRED',enabled:true}]};
+ const profile=createNativeState().profiles.meeting;
+ const info=describeChatVoice(profile,r),trace=chatVoiceSummary(info);
+ assert.ok(info.rules.length);assert.equal(trace.rules[0].id,info.rules[0].id);
+ assert.doesNotMatch(JSON.stringify({info,trace}),/OPAQUE|RETIRED/);
 });

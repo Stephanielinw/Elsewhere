@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {main}=require('./test-fruit-novel-output.cjs');
+const {main}=require('./test-native-novel-output.cjs');
 const minute=60000,midnight=Date.parse('2026-11-06T08:00:00Z'),place='旧城的咖啡馆';
 const saved=t=>t.p.evaluate(()=>JSON.parse(localStorage.getItem('elsewhere-v01')));
 const records=r=>r.events.filter(e=>e.lifeRecord?.version===3);

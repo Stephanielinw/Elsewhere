@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict');const {main}=require('./test-fruit-novel-output.cjs');
+const assert=require('node:assert/strict');const {main}=require('./test-native-novel-output.cjs');
 const at=Date.parse('2026-11-06T22:00:00Z'),key='elsewhere-v01';
 const read=t=>t.p.evaluate(key=>JSON.parse(localStorage.getItem(key)).roles[0],key);
 const readyPlan=t=>t.p.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).roles[0].lifePlans?.length,key);

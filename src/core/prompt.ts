@@ -3,15 +3,14 @@ import {validWorldZone,worldDate,worldHour} from './worldClock';
 import {matchesMessageSource,phoneMessagesAt,scenePlaceAt,stageMessagesAt} from './messageProvenance';
 import {meetingPlan,encounterHistory,encounterEntryContext} from './encounter';
 import {compileConversationPrompt,requestMessages,type ConversationCompilation,type ConversationContext} from './conversationPrompt';
-import {nativePreset,isNativePreset} from './fruit/nativePreset';
+import {nativePreset} from './nativePrompt/nativePreset';
 import {nativeBubbleRule,projectChatVoiceProfile,chatVoiceChoice} from './chatVoice';
 import {personalContext,collectRoleLife,personalDiaries} from './roleLife';
 import {projectRoleMemory,projectedUserFields,memoryFactText,eventSourceValid,relationshipContext,memoryMessageIndex,memoryRuleConflicts,compactRoleMemory} from './memory';
 import {readRoleMemory,roleMemoryText,roleCurrentState} from './roleMemoryView';
 import {asksPastExperience,memoryRelevance,memoryExcerpt,selectMemoryItems} from './contextBudget';
-import {createLiveNovelContext} from './novelContext';
-import {createFruitState} from './fruit/preset';
-import type {FruitContext,FruitProfile,FruitPreset} from './fruit/types';
+import {createNativeState} from './nativePrompt/preset';
+import type {NativeContext,NativeProfile,NativePreset} from './nativePrompt/types';
 import type { AppData, EventRecord, RoleData, ChatMessage } from './types';
 import { formatMessageContentForModel } from './revisions';
 import { getRoleKnownEvents, getSharedUserDiariesForRole } from './diary';
@@ -233,7 +232,7 @@ export function buildNativeContext(
     native_novel_rule:kind==='play'?'使用中文进行自然的沉浸式叙事。推进场景、表现人物心理与自身动作，不代替用户做出选择。':'你正在和用户面对面相处，采用文字小说式描写场景与自己的言语动作。回复使用自然中文。只写你自己的回应，不替用户行动。',
     native_output_rule:kind==='play'?'这是独立戏剧世界，严格遵守本剧角色人设；不要透露戏外知识。':'这是面对面的文字小说，仅描述自己和环境，不替用户行动。'};
   if(options.profile&&!options.elsewherePreset&&(kind==='scene'||kind==='play'))values.native_output_rule+=`目标 ${options.profile.length.min}–${options.profile.length.max} 字，按剧情自然取舍，不凑字数。${options.profile.style?`文风：${options.profile.style}。`:''}`;
-  const factsForContext:FruitContext['facts']=[
+  const factsForContext:NativeContext['facts']=[
     ...(kind!=='play'?[{id:'role-memory:'+r.id,text:sharedText,layer:'currentState' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true}]:[]),
     {id:'identity:'+r.id,text:kind==='play'?`你在剧内的身份：${r.play!.char}`:kind==='intermission'?`你的身份:${r.job}，性格:${r.traits}，完整人设:${r.profile}${r.canonIdentity?'；'+roleCanonBoundary(r):''}`:`身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}`,layer:'identity',marker:'charDescription',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
     {id:'relationship:'+r.id,text:kind==='play'?'剧内角色之间的关系仅以剧本及本场对白为准。':relationshipContext(memoryRole,nowTs,memory),layer:'relationship',at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},
@@ -262,22 +261,20 @@ export function buildNativeContext(
     const life=collectRoleLife(memoryRole,nowTs);
     memoryTrace.push({id:'personal-state:'+r.id,layer:'currentState',sourceIds:[...new Set([...life.events.filter(e=>ownContext.includes('[生活记录 '+e.id+' ·')).map(e=>e.id),...life.threads.filter(t=>ownContext.includes('['+t.id+' ·')).flatMap(t=>[t.id,...t.sources.map(s=>s.id)]),...personalDiaries(memoryRole,nowTs).filter(d=>ownContext.includes('['+d.id+' ·')).map(d=>d.id)])],reason:'current-state-projection'});
   }
-  const context:ConversationContext={source:'native-live',mode,memoryDenied:kind!=='play'?memory.denied.map(f=>({id:f.id,value:f.value})):[],actorId:r.id,scope,now:nowTs,user:values.user,char:values.char,facts:factsForContext,history,examples:[],capabilities:{keywordRetrieval:true,semanticRetrieval:false,completeRevisionChain:false},native:{factFragments,memoryTrace,protectedText:options.openingTask?base+'\n'+options.openingTask:base,values,legacy:options.skipLegacyOnce?null:(r.preset||data.preset),currentInputs,suffix:kind==='intermission'?'你一直是同一个戏外角色本人，刚才只是在和对方玩角色扮演。你记得已经演过的内容。现在直接用普通消息聊天，可以吐槽、开玩笑、表示不满、聊共同的现实经历或换话题。无需解释幕间、出戏、恢复意识或人格转换。不要写小说旁白、舞台动作或固定开场。戏内剧情继续冻结，不替用户决定。':undefined}};
+  const context:ConversationContext={source:'native-live',mode,memoryDenied:kind!=='play'?memory.denied.map(f=>({id:f.id,value:f.value})):[],actorId:r.id,scope,now:nowTs,user:values.user,char:values.char,facts:factsForContext,history,examples:[],capabilities:{keywordRetrieval:true,semanticRetrieval:false,completeRevisionChain:false},native:{factFragments,memoryTrace,protectedText:options.openingTask?base+'\n'+options.openingTask:base,values,currentInputs,suffix:kind==='intermission'?'你一直是同一个戏外角色本人，刚才只是在和对方玩角色扮演。你记得已经演过的内容。现在直接用普通消息聊天，可以吐槽、开玩笑、表示不满、聊共同的现实经历或换话题。无需解释幕间、出戏、恢复意识或人格转换。不要写小说旁白、舞台动作或固定开场。戏内剧情继续冻结，不替用户决定。':undefined}};
   return context;
 }
 export function compileNativeConversation(data:AppData,r:RoleData,kind:'chat'|'scene'|'play'|'intermission',input:string,options:NativePromptOptions={}):ConversationCompilation {
-  const profile=options.profile||createFruitState().profiles.meeting;
-  return compileConversationPrompt(nativePreset(kind==='play'||kind==='intermission'?'theatre':'meeting'),kind==='chat'?projectChatVoiceProfile(profile,chatVoiceChoice(r.chatVoice)):profile,buildNativeContext(data,r,kind,input,options),{purpose:'request',elsewherePreset:options.elsewherePreset});
+  const profile=options.profile||createNativeState().profiles.meeting;
+  return compileConversationPrompt(nativePreset(kind==='play'||kind==='intermission'?'theatre':'meeting'),kind==='chat'?projectChatVoiceProfile(profile,chatVoiceChoice(r.chatVoice)):profile,buildNativeContext(data,r,kind,input,options),{purpose:'request',elsewherePreset:options.elsewherePreset,phoneTextPreset:kind==='chat'&&options.usePhoneTextPreset?data.phoneTextPreset:undefined});
 }
-export function compileNovelConversation(data:AppData,r:RoleData,kind:'scene'|'play',input:string,options:NativePromptOptions&{preset:FruitPreset}):ConversationCompilation {
-  if(isNativePreset(options.preset))return compileNativeConversation(data,r,kind,input,options);
-  const context=createLiveNovelContext(data,r,kind,buildNativeContext(data,r,kind,input,options),input);
-  return compileConversationPrompt(options.preset,options.profile||createFruitState().profiles.meeting,context,{purpose:'request'});
+export function compileNovelConversation(data:AppData,r:RoleData,kind:'scene'|'play',input:string,options:NativePromptOptions&{preset:NativePreset}):ConversationCompilation {
+  return compileNativeConversation(data,r,kind,input,options);
 }
-export interface NativePromptOptions {elsewherePreset?:import('./elsewherePreset').ElsewherePreset;isFocused?:boolean;nowTs?:number;profile?:FruitProfile;currentInputs?:ChatMessage[];skipLegacyOnce?:boolean;openingTask?:string;preferredPlayId?:string}
+export interface NativePromptOptions {usePhoneTextPreset?:boolean;elsewherePreset?:import('./elsewherePreset').ElsewherePreset;isFocused?:boolean;nowTs?:number;profile?:NativeProfile;currentInputs?:ChatMessage[];openingTask?:string;preferredPlayId?:string}
 export function compileOpeningPrompt(data:AppData,r:RoleData,at:number,options:NativePromptOptions={}){
  const copy={...r,chats:[],events:[]};
- return compileNativeConversation(data,copy,'chat','',{...options,nowTs:at,openingTask:`所在区域/世界观：${r.place||'以角色设定为准'}。\n向对方发送第一条手机消息，由你主动发出。必须严格符合性格、关系起点和已有前史，不假装已经有过未发生的对话。采用自然的纯手机消息格式，按本人的打字习惯决定是否分条，不写环境旁白或动作括号，不使用千篇一律的客服寒暄。`});
+ return compileNativeConversation(data,copy,'chat','',{...options,usePhoneTextPreset:true,nowTs:at,openingTask:`所在区域/世界观：${r.place||'以角色设定为准'}。\n向对方发送第一条手机消息，由你主动发出。必须严格符合性格、关系起点和已有前史，不假装已经有过未发生的对话。采用自然的纯手机消息格式，按本人的打字习惯决定是否分条，不写环境旁白或动作括号，不使用千篇一律的客服寒暄。`});
 }
 export function buildMessagesForModel(data:AppData,r:RoleData,kind:'chat'|'scene'|'play'|'intermission',input:string,options:NativePromptOptions={}):{role:string;content:string}[]{
  return requestMessages(compileNativeConversation(data,r,kind,input,options));

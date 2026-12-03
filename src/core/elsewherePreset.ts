@@ -34,8 +34,8 @@ export interface ElsewherePresetLibrary {
   legacyNotice?: boolean;
 }
 
-// A full V1 preset can gain two entries when its saved style and length become editable prompts.
-export const PRESET_MAX_ENTRIES = 130;
+// Preserve the full first-party text exchange range, including disabled rows.
+export const PRESET_MAX_ENTRIES = 200;
 export const PRESET_MAX_BYTES = 8 * 1024 * 1024 + 16 * 1024;
 const modes: PresetMode[] = ['meeting', 'theatre'];
 const itemFields = ['name', 'role', 'enabled', 'content', 'group'] as const;

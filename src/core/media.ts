@@ -120,6 +120,14 @@ export async function buildBackupPayload(data: AppData) {
   const pack = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
   delete pack._media;
   delete pack._backupIntegrity;
+  const stripRetired = (world: Record<string,unknown>) => {
+    delete world.preset;
+    if(Array.isArray(world.roles))for(const role of world.roles)if(role&&typeof role==='object')delete role.preset;
+  };
+  stripRetired(pack);
+  const portfolios=pack.portfolio as AppData['portfolio'];
+  for(const entry of portfolios?.inactive||[])stripRetired(entry.world as unknown as Record<string,unknown>);
+
   const mediaArr: { id: string; data: string }[] = [];
   const ids = [...new Set(Array.from(mediaReferences(pack),ref=>ref.id))];
   let missingCount=0;

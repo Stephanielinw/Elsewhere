@@ -2,7 +2,6 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {createRole,defaults} from './defaults';import {meetingPlan,isArrival,commitSceneDecision} from './encounter';import {buildNativeContext,compileNativeConversation} from './prompt';import {createSceneObservation,parseSceneDecision} from './sceneState';import {prepareSceneReply,sceneReplyMatches,resolveSceneReply} from './sceneReply';import {editMessage,retractMessage,prepareRegenerateReply} from './revisions';
 import {encounterHistory} from './encounter';
 import {resolvePhoneSceneReply} from './sceneReply';
-import {createLiveNovelContext} from './novelContext';
 const at=new Date(2026,10,4,14).getTime();
 function fixture(){const data=defaults(),r=createRole('合成岛民','','海岛守望者','谨慎','虚构海岛');r.id='island';r.chats=[];r.events=[];r.diaries=[];r.meetings=[];data.roles=[r];data.selected=r.id;return {r,data};}
 function say(r:ReturnType<typeof fixture>['r'],speaker:'me'|'char',text:string,offset:number){const m={id:'m'+r.chats.length,speaker,text,at:at+offset,status:'active' as const};r.chats.push(m);return m;}
@@ -43,8 +42,7 @@ test('the reported sighting and immediate approach starts a scene from the origi
  assert.doesNotMatch(f.r.scene!.messages[0].text,/开始当面交谈|握手|拥抱/);
  assert.throws(()=>commitSceneDecision(f.r,result.decision!,at+10,'duplicate',()=>true,origin));
  const context=buildNativeContext(f.data,f.r,'scene','',{nowTs:at+10});
- const authorContext=createLiveNovelContext(f.data,f.r,'scene',context);
- for(const c of [context,authorContext])assert.match(JSON.stringify(c),/进入场景时：已互相确认相遇/);
+ assert.match(JSON.stringify(context),/进入场景时：已互相确认相遇/);
 });
 
 test('a previous appointment or remote sighting from days ago is not part of the new encounter',async()=>{

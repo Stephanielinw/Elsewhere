@@ -1,3 +1,4 @@
+import {PRESET_DATABASE_COMPATIBILITY_ID} from './core/presetLibrary';
 import {makeUid} from './core/revisions';
 import {STORAGE_KEY,defaults} from './core/defaults';
 import {SAVE_ACCESS_EVENT,SaveSession,normalizeStoredWorld,readRecoveryBaseline,readStoredSave,savePresence,traceStorage} from './core/storageSession';
@@ -229,7 +230,7 @@ export async function startStoredApp(start:(session:SaveSession)=>void):Promise<
  try{
   const known=(await savePresence())!=='none';
   const names=typeof indexedDB.databases==='function'?(await indexedDB.databases()).map(d=>d.name):[];
-  const other=names.some(n=>['elsewhere-media-v1','elsewhere-fruit-private-v1','elsewhere-life-budget-v1',DIARY_REQUEST_DB].includes(n||''));
+  const other=names.some(n=>['elsewhere-media-v1',PRESET_DATABASE_COMPATIBILITY_ID,'elsewhere-life-budget-v1',DIARY_REQUEST_DB].includes(n||''));
   const otherLocal=Array.from({length:store.length},(_,i)=>store.key(i)).some(k=>['elsewhere-device-api-key-v1','elsewhere-life-budget-v1'].includes(k||''));
   if(known||other||otherLocal){session=undefined;relinquish();show('missing-known','发现此来源已有存档或初始化记录，但当前未读到主存档。已暂停初始化，避免覆盖。请重新读取。');return;}
   const initialize=async()=>{

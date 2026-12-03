@@ -57,12 +57,12 @@ test('active assistant claims remain in history and distinct summaries, while re
  const after=buildMessagesForModel(data,r,'chat','格式规范',{nowTs:at+3000});
  assert.ok(after.every(m=>!m.content.includes(claim)));
 });
-test('explicit legacy tail system keeps its role and source data; scene controls remain unchanged',()=>{
+test('retired presets cannot inject a system tail; native scene controls remain unchanged',()=>{
  const {data,r}=fixture();r.chats=[{id:'u1',speaker:'me',text:'真实测试输入',at}];
- data.preset={name:'合成旧预设',prompts:[{identifier:'tail',role:'system',enabled:true,content:'显式旧预设控制',injection_position:1,injection_depth:0}]};
+ data.preset={name:'合成旧预设',prompts:[{identifier:'tail',role:'system',enabled:true,content:'显式旧预设控制'}]};
  const original=structuredClone(data.preset);
  const messages=buildMessagesForModel(data,r,'chat','真实测试输入',{nowTs:at+1000});
- assert.deepEqual(messages.at(-1),{role:'system',content:'显式旧预设控制'});
+ assert.ok(!messages.some(m=>m.content.includes('显式旧预设控制')));
  assert.equal(messages.find(m=>m.content==='真实测试输入')?.role,'user');
  assert.deepEqual(data.preset,original);
  data.preset=null;r.scene={id:'scene',where:'合成场景',startedAt:at,messages:[]};

@@ -42,14 +42,14 @@ test('native output accepts ordinary paragraphs without third-party tags and exc
 
 import {defaults,createRole} from './defaults';
 import {compileNovelConversation,compileNativeConversation} from './prompt';
-import {nativePreset} from './fruit/nativePreset';
+import {nativePreset} from './nativePrompt/nativePreset';
 import {requestMessages} from './conversationPrompt';
-import {createFruitState} from './fruit/preset';
+import {createNativeState} from './nativePrompt/preset';
 test('actual native request orders literal preset entries without turning them into history',()=>{
  const data=defaults(),r=createRole('合成角色','','工作','谨慎','旧城'),at=Date.parse('2026-11-10T20:00:00Z');
  r.chats=[];r.events=[];r.scene={id:'s',where:'旧城',startedAt:at-1000,messages:[{id:'u',speaker:'me',text:'合成本轮输入',at}]};data.roles=[r];
  const preset={...builtinPreset(),id:'custom',entries:[{id:'b',name:'乙',role:'assistant' as const,content:'LITERAL_B {{do_not_resolve}}',enabled:true},{id:'a',name:'甲',role:'system' as const,content:'LITERAL_A',enabled:true}]};
- const result=compileNovelConversation(data,r,'scene','合成本轮输入',{nowTs:at,preset:nativePreset('meeting'),profile:createFruitState().profiles.meeting,elsewherePreset:preset,skipLegacyOnce:true});
+ const result=compileNovelConversation(data,r,'scene','合成本轮输入',{nowTs:at,preset:nativePreset('meeting'),profile:createNativeState().profiles.meeting,elsewherePreset:preset});
  const messages=requestMessages(result),b=messages.findIndex(m=>m.content.includes('LITERAL_B')),a=messages.findIndex(m=>m.content==='LITERAL_A');
  assert.ok(b>=0&&a>b);assert.equal(messages[b].role,'assistant');assert.match(messages[b].content,/\{\{do_not_resolve\}\}/);
  assert.ok(!result.memorySources.some(s=>s.id.includes('preset:')));
@@ -86,24 +86,17 @@ test('a maximum-size valid preset still exports a reimportable file',()=>{
 
 import {migrateElsewhereLibrary} from './presetLibrary';
 test('upgrade preserves identifiable native settings but retires explicit third-party role bindings',()=>{
- const profiles=createFruitState().profiles;profiles.meeting.style='旧原生文风';profiles.meeting.length.max=1900;
+ const profiles=createNativeState().profiles;profiles.meeting.style='旧原生文风';profiles.meeting.length.max=1900;
  const personal={...profiles.meeting,style:'角色原生文风'};
- const old={entries:[{kind:'native',profiles}],defaults:{meeting:'native',theatre:'native'},roleNovel:{A:{presetId:'native',profiles:{native:{profile:personal}}},B:{presetId:'old-fruit'}}};
- const before=structuredClone(old),l=migrateElsewhereLibrary({library:old});
+ const old={entries:[{kind:'native',profiles}],defaults:{meeting:'native',theatre:'native'},roleNovel:{A:{presetId:'native',profiles:{native:{profile:personal}}},B:{presetId:'retired'}}};
+ const before=structuredClone(old),l=migrateElsewhereLibrary(old);
  assert.ok(resolvePreset(l,'C').entries.some(e=>e.content==='文风：旧原生文风'));
  assert.ok(resolvePreset(l,'C').entries.some(e=>e.content.includes('600–1900')));
  assert.ok(resolvePreset(l,'A').entries.some(e=>e.content==='文风：角色原生文风'));
- assert.equal(resolvePreset(l,'B').id,'native');assert.deepEqual(old,before);
+ assert.equal(l.bindings.B,undefined);assert.deepEqual(old,before);
 });
 
 import {decodeNativeLibraryBackup} from './presetLibrary';
-import {encodePresetLibraryBackup} from './fruit/library';
-test('existing private library backups restore into native settings and a retained legacy archive',async()=>{
- const p=nativePreset('meeting'),old={schema:2 as const,revision:1,selectedId:'native',defaults:{meeting:'native',theatre:'native'},entries:[{id:'native',kind:'native' as const,preset:p,profiles:createFruitState().profiles,enabled:true}]};
- const backup=encodePresetLibraryBackup(old),restored=await decodeNativeLibraryBackup(backup);
- assert.equal(restored.library.schemaVersion,2);assert.ok(restored.archive.library);
- assert.equal(resolvePreset(restored.library,'A').id,'native');
-});
 
 test('dual-mode libraries use the meeting selection and retain the theatre configuration for explicit recovery',()=>{
  const prefs={length:{min:600,max:1200},style:''};

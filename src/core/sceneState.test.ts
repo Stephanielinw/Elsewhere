@@ -3,7 +3,7 @@ import {createRole,defaults} from './defaults';
 import {buildNativeContext,compileNovelConversation} from './prompt';
 import {createSceneObservation,sceneUnderstandingMessages,parseSceneDecision,sceneDecisionStillValid} from './sceneState';
 import {commitSceneDecision,meetingPlan} from './encounter';
-import {makeNativePreset} from './fruit/nativePreset';import {createFruitState} from './fruit/preset';
+import {makeNativePreset} from './nativePrompt/nativePreset';import {createNativeState} from './nativePrompt/preset';
 const at=new Date(2026,9,31,15).getTime();
 function fixture(world='在浮空海生活的航行者',place='第七星港的回声阶梯'){
  const r=createRole('新角色','','航行者','独立而谨慎',world),data=defaults();r.chats=[{id:'offer',speaker:'char',text:`现在，在${place}见面，可以吗？`,at:at-5000},{id:'accept',speaker:'me',text:'可以，现在在那里见。',at:at-4000},{id:'arrival',speaker:'me',text:'我已经站在约好的地方了，你认出我了吗？',at}];r.events=[];r.diaries=[];r.meetings=[];data.roles=[r];data.selected=r.id;return {r,data,place};
@@ -31,7 +31,7 @@ test('unknown stays neutral or uses an explicitly labelled contextual initial se
 test('movement is source-linked, atomic and propagated into novel Prompt; auxiliary state bars have no authority',async()=>{
  const f=fixture();commitSceneDecision(f.r,parseSceneDecision(JSON.stringify(arrival(f)),observe(f)),at,'live',()=>true);f.r.scene!.messages.push({id:'move',speaker:'char',text:'他陪你离开阶梯，走进船上的观星室。',at});const o=observe(f),raw={action:'move',location:{name:'船上的观星室',basis:'movement',evidence:[evidence('move',f.r.scene!.messages.at(-1)!.text,'movement')]}};
  const before=JSON.stringify(f.r);assert.throws(()=>commitSceneDecision(f.r,parseSceneDecision(JSON.stringify(raw),o),at,'unused',()=>false));assert.equal(JSON.stringify(f.r),before);commitSceneDecision(f.r,parseSceneDecision(JSON.stringify(raw),observe(f)),at,'unused',()=>true);assert.equal(f.r.scene?.where,'船上的观星室');assert.equal(f.r.scene?.id,'live');
- const compilation=compileNovelConversation(f.data,f.r,'scene','继续',{nowTs:at,preset:await makeNativePreset('meeting'),profile:createFruitState().profiles.meeting});assert.ok(compilation.messages.some(m=>m.content.includes('船上的观星室')));assert.throws(()=>parseSceneDecision(JSON.stringify({...raw,location:{...raw.location,evidence:[evidence('status_bar','模型装饰状态栏','movement')]}}),observe(f)));
+ const compilation=compileNovelConversation(f.data,f.r,'scene','继续',{nowTs:at,preset:await makeNativePreset('meeting'),profile:createNativeState().profiles.meeting});assert.ok(compilation.messages.some(m=>m.content.includes('船上的观星室')));assert.throws(()=>parseSceneDecision(JSON.stringify({...raw,location:{...raw.location,evidence:[evidence('status_bar','模型装饰状态栏','movement')]}}),observe(f)));
 });
 test('only a traceable pre-Scene agreement can reconcile an unverified legacy default; archives and original prose remain',()=>{
  const f=fixture();f.r.scene={id:'old',where:'咖啡馆',startedAt:at,messages:[{id:'old-story',speaker:'char',text:'旧小说原文',at}]};f.r.meetings=[{id:'past',where:'咖啡馆',startedAt:at-20000,endedAt:at-19000,messages:[]}];const raw={action:'reconcile',plan:plan(f),location:{name:f.place,basis:'agreement',evidence:[]}};const past=JSON.stringify(f.r.meetings);commitSceneDecision(f.r,parseSceneDecision(JSON.stringify(raw),observe(f)),at,'unused',()=>true);assert.equal(f.r.scene.where,f.place);assert.equal(f.r.scene.messages[0].text,'旧小说原文');assert.equal(JSON.stringify(f.r.meetings),past);assert.throws(()=>parseSceneDecision(JSON.stringify({...raw,location:{name:'没有来源的咖啡馆',basis:'contextual',evidence:[]}}),observe(f)));

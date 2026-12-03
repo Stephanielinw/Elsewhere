@@ -3,7 +3,7 @@ import {phoneMessagesAt,sceneMessagesAt,scenePlaceAt} from './messageProvenance'
 import type {ChatMessage,EncounterPhase,MeetingPlan,RoleData,SceneData} from './types';
 import type {ConversationContext} from './conversationPrompt';
 import {getActiveEvents} from './revisions';
-import {parseFruitOutput} from './fruit/output';
+import {recoverNativeNovelText} from './nativeNovelOutput';
 
 export const scenePhoneWords=(text:string)=>text.replace(/```[\s\S]*?```/g,'').replace(/^\s*>.*$/gm,'').replace(/[“「『"][\s\S]*?[”」』"]/g,'').trim();
 export function explicitArrivalPlace(text:string):string|undefined {
@@ -124,7 +124,7 @@ leave 仅限本Scene中用户确实离开的原话，arrival字段purpose=depart
 }
 const object=(value:unknown):Record<string,unknown>=>{if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('场景状态不是有效对象');return value as Record<string,unknown>;};
 const place=(value:unknown,empty=false)=>{if(typeof value!=='string'||value.trim().length>120||(!empty&&!value.trim())||/[\u0000-\u001f\u007f<>]/.test(value))throw new Error('场景地点格式无效');return value.trim();};
-export const sceneNarrativeText=(text:string)=>parseFruitOutput(text).content||parseFruitOutput('<content>'+text+'</content>').content;
+export const sceneNarrativeText=(text:string)=>recoverNativeNovelText(text);
 function evidence(value:unknown,o:SceneObservation,purposes:Purpose[],scope?:Source['scope']):{source:Source;purpose:Purpose}[]{
  if(!Array.isArray(value)||value.length>12)throw new Error('场景证据列表无效');
  return value.map(v=>{const e=object(v),source=o.sources.find(s=>s.id===e.id&&(!scope||s.scope===scope));

@@ -48,7 +48,7 @@ test('novel modes retain the existing source-rich representation',()=>{
  const scene=buildNativeContext(data,r,'scene','',{nowTs:at});assert.ok(scene.native!.protectedText.includes('来源消息 job，2026-'));assert.ok(scene.native!.protectedText.includes('[记忆 memory:job:0:0]'));
 });
 
-import {estimateTextTokens,memoryExcerpt,selectMemoryItems} from './contextBudget';import {createFruitState} from './fruit/preset';import {retractMessage} from './revisions';
+import {estimateTextTokens,memoryExcerpt,selectMemoryItems} from './contextBudget';import {createNativeState} from './nativePrompt/preset';import {retractMessage} from './revisions';
 test('local budget is approximate, Unicode-safe and excerpts are explicitly incomplete original data',()=>{
  const text='第一句说明。'+'🌊潮汐变化并未确认。'.repeat(60),snippet=memoryExcerpt(text,'潮汐',30);assert.ok(snippet.startsWith('〔原文节选〕'));assert.ok(snippet.endsWith('〔节选结束〕'));assert.ok(!snippet.includes('\ufffd'));assert.ok(estimateTextTokens(text)>estimateTextTokens(snippet));
  assert.deepEqual(selectMemoryItems(['长'.repeat(200),'甲','乙'],x=>x,5,2),['甲','乙']);
@@ -67,7 +67,7 @@ test('unselected candidates are not counted injected even when a different sourc
 
 test('compaction retains custom rules, quotations, source invalidation and role isolation',()=>{
  const {data,r}=fixture();const fact=message(r,'job','me','我的职业不是导演而是剪辑师。',at-200000);syncRoleMemory(r,at);oldHistory(r);const quoted=message(r,'quote','me','这是引用',at-1000);Object.assign(quoted,{quote:{id:'filler44',speaker:'me',text:'看云 44',at:at-99956}});
- const profile=createFruitState().profiles.meeting;profile.edits={'native.chat.voice':{content:'CUSTOM_KEEP {{char}}：你可以有自己的意见。'}};
+ const profile=createNativeState().profiles.meeting;profile.edits={'native.chat.voice':{content:'CUSTOM_KEEP {{char}}：你可以有自己的意见。'}};
  const wire=JSON.stringify(requestMessages(compileNativeConversation(data,r,'chat','今晚',{profile,nowTs:at})));assert.ok(wire.includes('CUSTOM_KEEP 合成角色'));assert.ok(wire.includes('看云 44'));assert.ok(wire.includes('剪辑师'));
  const other=fixture().r;other.id='other';other.memory=structuredClone(r.memory);data.roles.push(other);assert.ok(!JSON.stringify(requestMessages(compileNativeConversation(data,other,'chat','今晚',{nowTs:at}))).includes('剪辑师'));
  retractMessage(r,'chat',fact.id,at+1);assert.ok(!JSON.stringify(requestMessages(compileNativeConversation(data,r,'chat','今晚',{nowTs:at+2}))).includes('当前陈述：剪辑师'));

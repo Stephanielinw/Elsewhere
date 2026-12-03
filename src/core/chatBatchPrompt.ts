@@ -12,7 +12,7 @@ export function compileChatBatchPrompt(data:AppData,r:RoleData,batch:ChatBatch,a
   copy.events=r.events.filter(e=>!e.messageId||!excluded.has(e.messageId));
   const input=batch.sources.map(m=>m.text).join('\n');
   // Mode changes timing only; character voice and native control rules stay the same.
-  return compileNativeConversation(data,copy,'chat',input,{...options,isFocused:false,nowTs:at,currentInputs:batch.sources});
+  return compileNativeConversation(data,copy,'chat',input,{...options,usePhoneTextPreset:true,isFocused:false,nowTs:at,currentInputs:batch.sources});
 }
 export function buildChatBatchMessages(data:AppData,r:RoleData,batch:ChatBatch,at:number,options:NativePromptOptions={}):{role:string;content:string}[]{return requestMessages(compileChatBatchPrompt(data,r,batch,at,options));}
 export async function readChatResponseBody(response:Response):Promise<unknown> {

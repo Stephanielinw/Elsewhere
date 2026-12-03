@@ -186,7 +186,7 @@ export interface NovelAttempt {
   id:string;inputId?:string;regenerateId?:string;at:number;
   state:'not-sent'|'unknown'|'returned'|'archived';warning?:boolean;
   code?:'preset'|'compile'|'timeout'|'cancelled'|'provider'|'format'|'save'|'stale'|'connection';
-  presetIssue?:import('./fruit/presetIssue').PresetIssue;
+  presetIssue?:import('./nativePrompt/presetIssue').PresetIssue;
   httpStatus?:number;finishReason?:string;presetId?:string;timeoutMs:number;
 }
 export interface SceneData {
@@ -278,30 +278,6 @@ export interface PendingReplyJob {
 export interface ChatInviteState {
   status: 'later' | 'declined' | 'offered';
   dueAt: number | null;
-}
-
-export interface PresetPromptItem {
-  identifier?: string;
-  name?: string;
-  role?: string;
-  content?: string;
-  enabled?: boolean;
-  marker?: boolean;
-  injection_position?: number;
-  injection_depth?: number;
-  [key: string]: unknown;
-}
-
-export interface PresetData {
-  name: string;
-  prompts: PresetPromptItem[];
-  sourceOptions?: {
-    temperature?: number;
-    top_p?: number;
-    top_k?: number;
-    min_p?: number;
-    max_tokens?: number;
-  };
 }
 
 export interface FirstMessageState {
@@ -438,7 +414,8 @@ export interface RoleData {
   frameX?: number;
   frameY?: number;
   frameLayoutVersion?: 1;
-  preset: PresetData | null;
+  /** Retired input configuration: preserved on the device without interpretation. */
+  preset: unknown;
   chats: ChatMessage[];
   diaries: DiaryEntry[];
   events: EventRecord[];
@@ -643,7 +620,9 @@ export interface AppData {
   user: UserProfileData;
   selected: string | null;
   settings: ApiSettings;
-  preset: PresetData | null;
+  /** Retired input configuration: preserved on the device without interpretation. */
+  preset: unknown;
+  phoneTextPreset?: import('./elsewherePreset').ElsewherePreset;
   sampleMigrated?: boolean;
   focus?: FocusState;
   sharedTasks?: SharedTasksState;

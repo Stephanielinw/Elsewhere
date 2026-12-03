@@ -34,11 +34,11 @@ test('a nonempty complete suite is required, including actual POST totals', () =
   assert.deepEqual(validateSuite(lines, 2, 1), {passed:2,posts:1});
 });
 
-test('unit gate permits only the existing explicitly private fixture skip', () => {
-  const log = 'ok 69 - Fruit actual private V6.4X fixture (opt in; never bundled) # SKIP\n# tests 411\n# pass 410\n# fail 0\n# skipped 1\n# cancelled 0\n';
+test('unit gate requires all current unit tests without skips', () => {
+  const log = 'ok 410 - native preset cleanup\n# tests 410\n# pass 410\n# fail 0\n# skipped 0\n# cancelled 0\n';
   assert.equal(validateUnit(log).passed, 410);
   assert.throws(() => validateUnit(log.replace('# fail 0', '# fail 1')));
-  assert.throws(() => validateUnit(log.replace('Fruit actual private V6.4X fixture (opt in; never bundled)', 'required browser test')));
+  assert.throws(() => validateUnit(log.replace('# skipped 0', '# skipped 1')));
   assert.throws(() => validateUnit(''));
 });
 

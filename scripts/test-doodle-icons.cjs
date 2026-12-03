@@ -13,6 +13,7 @@ const boil = '#elsewhere-doodle-boil';
 const filtered = 'svg[data-doodle-app] g[filter="url(#elsewhere-doodle-boil)"]';
 
 async function main(){
+ const {PRESET_DATABASE_COMPATIBILITY_ID:database}=await import('../src/core/presetLibrary.ts');
  const {defaults,createRole} = await import('../src/core/defaults.ts');
  const {emptyPresetLibrary,builtinPreset,importElsewherePreset}=await import('../src/core/elsewherePreset.ts');
  const library=importElsewherePreset(emptyPresetLibrary(),{...builtinPreset(),id:'doodle-example',name:'合成见面预设',entries:
@@ -61,10 +62,10 @@ async function main(){
    if(theme||invalid)world.iconTheme=invalid?'<invalid>':theme;
    const p=await ctx.newPage();p.setDefaultTimeout(6500);p.setDefaultNavigationTimeout(6500);
    p.on('pageerror',e=>errors.push(e.message));
-   await p.goto(app);await p.evaluate(async({key,world,library})=>{
+   await p.goto(app);await p.evaluate(async({key,world,library,database})=>{
     localStorage.setItem(key,JSON.stringify(world));
     if(library)await new Promise((resolve,reject)=>{
-     const q=indexedDB.open('elsewhere-fruit-private-v1',3);
+     const q=indexedDB.open(database,3);
      q.onupgradeneeded=()=>['documents','preset-library','elsewhere-presets'].forEach(name=>q.result.createObjectStore(name));
      q.onerror=()=>reject(q.error);
      q.onsuccess=()=>{
@@ -73,7 +74,7 @@ async function main(){
       tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};
      };
     });
-   },{key,world,library:visual?library:undefined});
+   },{key,world,library:visual?library:undefined,database});
    await p.reload();await p.locator('#app[data-storage-state=ready][data-write-access=writer]').waitFor();
    const enter=async(i=0)=>{await p.locator('[data-action=enter][data-id=doodle-'+i+']').click();await p.locator('.home-view .dock').waitFor();};
    const home=async()=>{
@@ -104,7 +105,7 @@ async function main(){
     await enter();await appPage(1);await capture('home');
     await open('聊天');await capture('chat');await home();
     await terminal();await capture('terminal');await home();
-    await open('预设');await p.locator('#fruit-preset-root .native-prompt-name').first().waitFor();await capture('presets');
+    await open('预设');await p.locator('#native-preset-root .native-prompt-name').first().waitFor();await capture('presets');
    },{theme});
    await run('dynamic recording',async({p,enter,appPage,open})=>{
     await enter();await p.locator(boil).waitFor({state:'attached'});

@@ -1,5 +1,5 @@
 import type {NovelAttempt} from './core/types';
-import {presetIssueText} from './core/fruit/presetIssue';
+import {presetIssueText} from './core/nativePrompt/presetIssue';
 
 export type NovelPhase='preparing'|'compiling'|'checking'|'requesting'|'reading'|'parsing'|'saving'|'archived'|'failed';
 

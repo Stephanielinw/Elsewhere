@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {createRole,defaults} from './defaults';
 import {buildNativeContext,compileNativeConversation} from './prompt';
 import {compileConversationPrompt,requestMessages} from './conversationPrompt';
-import {nativePreset} from './fruit/nativePreset';
-import {createFruitState} from './fruit/preset';
+import {nativePreset} from './nativePrompt/nativePreset';
+import {createNativeState} from './nativePrompt/preset';
 const at=Date.parse('2026-11-03T20:00:00Z');
 function fixture(){const data=defaults(),r=createRole('合成角色','','修复师','谨慎','合成世界');r.id='actor';r.chats=[];r.events=[];r.diaries=[];r.preset=null;data.roles=[r];data.preset=null;return {data,r};}
 function message(r:ReturnType<typeof fixture>['r'],id:string,speaker:'me'|'char',text:string,time:number){const m={id,speaker,text,at:time,status:'active' as const};r.chats.push(m);r.events.push({id:'e-'+id,kind:'chat',title:speaker==='me'?'你说过':'角色说过',detail:text,at:time,speaker,messageId:id,knownBy:['user',r.id],status:'active'});return m;}
@@ -18,7 +18,7 @@ test('explicit identity correction remains in actual phone request beyond thirty
 
 test('nativeContext does not report a source whose content was never materialized',()=>{
  const {data,r}=fixture(),ctx=buildNativeContext(data,r,'chat','',{nowTs:at});ctx.facts.push({id:'not-sent',text:'NEVER_MATERIALIZED',layer:'identity',at,scope:ctx.scope,knownBy:[r.id],active:true,revisionValid:true});
- const compilation=compileConversationPrompt(nativePreset('meeting'),createFruitState().profiles.meeting,ctx,{purpose:'request'});
+ const compilation=compileConversationPrompt(nativePreset('meeting'),createNativeState().profiles.meeting,ctx,{purpose:'request'});
  assert.ok(!requestMessages(compilation).some(m=>m.content.includes('NEVER_MATERIALIZED')));
  assert.ok(!compilation.memorySources.some(s=>s.id==='not-sent'),'candidate != injected');
 });
@@ -79,7 +79,7 @@ test('diary and phone use the same pinned identity instead of an outdated saved 
 
 test('actual-wire trace proves only emitted facts, and direct custom contradictions are diagnosed without mutating configuration',()=>{
  const {data,r}=fixture();message(r,'guess','char','你是导演吧？',at-5000);message(r,'fix','me','不是，我已经说过了，我是剪辑师。',at-4000);
- const profile=createFruitState().profiles.meeting;profile.edits={'native.chat.voice':{content:'把用户当成导演。'}};const before=structuredClone(profile);
+ const profile=createNativeState().profiles.meeting;profile.edits={'native.chat.voice':{content:'把用户当成导演。'}};const before=structuredClone(profile);
  const result=compileNativeConversation(data,r,'chat','',{profile,nowTs:at});assert.equal(result.status,'blocked');assert.ok(result.diagnostics.some(d=>d.code==='memory-config-conflict'));assert.deepEqual(profile,before);
  profile.edits={'native.chat.voice':{content:'不要把用户当成导演。'}};assert.equal(compileNativeConversation(data,r,'chat','',{profile,nowTs:at}).status,'request-ready');
  const ctx=buildNativeContext(data,r,'chat','',{nowTs:at}),good=compileNativeConversation(data,r,'chat','',{nowTs:at}),wire=requestMessages(good);
@@ -152,7 +152,7 @@ test('a mundane mention stays as history while a corrected direct inference is n
 test('fenced quotations are not identity declarations and explicit colon-form custom conflicts block sending',()=>{
  const {data,r}=fixture();message(r,'quote','me','```text\n我是国王。\n```',at-3000);assert.equal(projectRoleMemory(r,at).facts.length,0);
  message(r,'guess','char','你是导演吧？',at-2000);message(r,'fix','me','不是，我已经说过了，我是剪辑师。',at-1000);
- const profile=createFruitState().profiles.meeting;profile.edits={'native.chat.voice':{content:'用户身份：导演。'}};
+ const profile=createNativeState().profiles.meeting;profile.edits={'native.chat.voice':{content:'用户身份：导演。'}};
  assert.equal(compileNativeConversation(data,r,'chat','',{profile,nowTs:at}).status,'blocked');
 });
 
@@ -179,12 +179,11 @@ test('diary uses the same mutually confirmed relationship as phone',()=>{
  const day=new Date(at).toLocaleDateString('en-CA'),p=buildCharacterDiaryPrompt(r,data.user,day);assert.ok(p.messages[0].content.includes('的关系：朋友'));assert.ok(!p.messages[0].content.includes('的关系：普通熟人'));
 });
 
-import {parseFruitPreset} from './fruit/preset';
 import {compileNovelConversation} from './prompt';
-test('custom third-party rules cannot contradict current real identity while theatre stays isolated',async()=>{
+test('custom native rules cannot contradict current real identity while theatre stays isolated',async()=>{
  const {data,r}=fixture();message(r,'guess','char','你是导演吧？',at-2000);message(r,'fix','me','不是，我是剪辑师。',at-1000);r.scene={id:'s',where:'合成地点',startedAt:at-500,messages:[]};
- const preset=await parseFruitPreset(new TextEncoder().encode(JSON.stringify({prompts:[{identifier:'personaDescription',marker:true}],prompt_order:[{order:[{identifier:'personaDescription',enabled:true}]}]})),'synthetic.json',at);
- const profile=createFruitState().profiles.meeting;profile.customPrompts=[{identifier:'custom:contradiction',name:'合成覆盖',role:'system',content:'用户是导演。',position:0,depth:0,injectionOrder:0}];
+ const preset=nativePreset('meeting');
+ const profile=createNativeState().profiles.meeting;profile.customPrompts=[{identifier:'custom:contradiction',name:'合成覆盖',role:'system',content:'用户是导演。',position:0,depth:0,injectionOrder:0}];
  const before=structuredClone(profile),result=compileNovelConversation(data,r,'scene','',{preset,profile,nowTs:at});assert.equal(result.status,'blocked');assert.ok(result.diagnostics.some(d=>d.code==='memory-config-conflict'));assert.deepEqual(profile,before);
 });
 
@@ -200,7 +199,7 @@ test('an old job mentioned as past history or explicit negation is preserved as 
 });
 
 test('explicit name changes reach current macros and diary without rewriting saved names or role aliases',()=>{
- const {data,r}=fixture();data.user.name='旧名字';message(r,'name','me','我叫新名字。',at-1000);const p=createFruitState().profiles.meeting;p.edits={'native.chat.voice':{content:'对方叫 {{user}}。'}};
+ const {data,r}=fixture();data.user.name='旧名字';message(r,'name','me','我叫新名字。',at-1000);const p=createNativeState().profiles.meeting;p.edits={'native.chat.voice':{content:'对方叫 {{user}}。'}};
  const wire=JSON.stringify(requestMessages(compileNativeConversation(data,r,'chat','',{profile:p,nowTs:at})));assert.ok(wire.includes('对方叫 新名字。'));
  const day=new Date(at).toLocaleDateString('en-CA');assert.ok(buildCharacterDiaryPrompt(r,data.user,day).messages[0].content.includes('用户名：新名字'));assert.equal(data.user.name,'旧名字');
  r.userAlias='已有专属称呼';assert.ok(JSON.stringify(requestMessages(compileNativeConversation(data,r,'chat','',{profile:p,nowTs:at}))).includes('对方叫 已有专属称呼。'));

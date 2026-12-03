@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {main}=require('./test-fruit-novel-output.cjs');
+const {main}=require('./test-native-novel-output.cjs');
 const action=(t,name)=>t.p.locator(`[data-action="${name}"]`);
 const saved=t=>t.p.evaluate(()=>JSON.parse(localStorage.getItem('elsewhere-v01')).roles[0]);
 const wire=(t,i=-1)=>t.posts.at(i).messages.map(m=>m.content).join('\n');

@@ -1,16 +1,14 @@
 import {roleCanonBoundary} from './canonIdentity';
-import {parseNativeNovelText} from './nativeNovelOutput';
-import {permittedNovelSections} from './novelDocument';
+import {parseNativeNovelText,recoverNativeNovelText} from './nativeNovelOutput';
 import type {ChatMessage,RoleData,SceneData,PlayData} from './types';
-import type {FruitPreset,FruitProfile} from './fruit/types';
+import type {NativeProfile} from './nativePrompt/types';
 import {getActiveMessages,makeUid,prepareRegenerateReply} from './revisions';
-import {parseFruitOutput} from './fruit/output';
 import {readChatResponse} from './chatBatchPrompt';
 import {splitSceneReply} from './sceneReply';
 
 export type NovelKind='scene'|'play';
 // Ten characters/second with queue allowance; this is a client wait bound, not a provider SLA.
-export function novelRequestTimeout(profile:FruitProfile){return Math.min(600_000,Math.max(180_000,profile.length.max*100));}
+export function novelRequestTimeout(profile:NativeProfile){return Math.min(600_000,Math.max(180_000,profile.length.max*100));}
 const stage=(r:RoleData,kind:NovelKind)=>kind==='play'?r.play:r.scene;
 export function novelSourceKey(r:RoleData,kind:NovelKind){
  const p=stage(r,kind);
@@ -61,31 +59,13 @@ export function commitNovelReply(r:RoleData,task:NovelTask,item:ChatMessage,pers
   if(!persist())throw new Error('回复保存失败，原记录已保留，可重试');
  }catch(error){p.messages=before.messages;r.events=before.events;r.messageRevisions=before.revisions;if(r.scene&&before.scene){r.scene.where=before.scene.where;if(before.scene.agreement)r.scene.agreement=before.scene.agreement;else delete r.scene.agreement;if(before.scene.locationEvidence)r.scene.locationEvidence=before.scene.locationEvidence;else delete r.scene.locationEvidence;}throw error;}
 }
-/** Sampling only. Model, endpoint, credentials, stream and output limits belong to the connection/task. */
-export function novelSamplingParameters(preset:FruitPreset){
- const result:Record<string,number>={};
- for(const [key,min,max]of [['temperature',0,2],['top_p',0,1],['frequency_penalty',-2,2],['presence_penalty',-2,2]]as const){
-  const value=preset.modelParameters[key];if(value===undefined)continue;
-  if(typeof value!=='number'||!Number.isFinite(value)||value<min||value>max)throw new Error(`预设参数 ${key} 无效，应为 ${min}–${max}`);
-  result[key]=value;
- }
- return result;
-}
 export class NovelOutputError extends Error {constructor(public safeText:string){super('小说正文或完成状态无法接受；已接收的安全正文仅供复制，未归档');}}
-export function safeNovelText(text:string):string {try{return parseFruitOutput(text).safeText;}catch{return '';}}
-export async function readNovelResponse(response:Response,profile:FruitProfile,thirdParty:boolean){
- return parseNovelResponse(await readChatResponse(response),profile,thirdParty);
-}
-export function parseNovelResponse(text:string,profile:FruitProfile,thirdParty:boolean){
+export function safeNovelText(text:string):string{return recoverNativeNovelText(text);}
+export async function readNovelResponse(response:Response){return parseNovelResponse(await readChatResponse(response));}
+export function parseNovelResponse(text:string){
  const extracted=splitSceneReply(text),raw=extracted.text;
  if(!raw)throw new Error('小说正文为空，原记录保留');
- if(!thirdParty){let safe:string;try{safe=parseNativeNovelText(raw);}catch{throw new NovelOutputError(safeNovelText(raw));}return {text:safe,warnings:[] as string[],sections:undefined,auxiliary:undefined,...(extracted.payload?{sceneEvent:extracted.payload}:{})};}
- const parsed=parseFruitOutput(raw);
- if(!parsed.content||/<\/?[\p{L}][^>]*(?:>|$)/u.test(parsed.content))throw new NovelOutputError(parsed.safeText&&!/<\/?[\p{L}][^>]*(?:>|$)/u.test(parsed.safeText)?parsed.safeText:'');
- const auxiliary:Pick<NonNullable<ChatMessage['novelOutput']>,'scene'|'summary'|'characters'|'choices'|'generatedAuxiliary'>={};
- if(!parsed.diagnostics.length&&profile.output.scene&&parsed.scene)auxiliary.scene=parsed.scene;
- if(!parsed.diagnostics.length&&profile.output.summary&&parsed.summary)auxiliary.summary=parsed.summary;
- if(!parsed.diagnostics.length&&profile.output.characters){if(parsed.characters)auxiliary.characters=parsed.characters;if(parsed.choices)auxiliary.choices=parsed.choices;}
- if(!parsed.diagnostics.length&&profile.output.auxiliary&&parsed.generatedAuxiliary)auxiliary.generatedAuxiliary=parsed.generatedAuxiliary;
- return {text:parsed.content,warnings:parsed.diagnostics,sections:permittedNovelSections(parsed.sections,profile),auxiliary,...(extracted.payload?{sceneEvent:extracted.payload}:{})};
+ let safe:string;
+ try{safe=parseNativeNovelText(raw);}catch{throw new NovelOutputError(safeNovelText(raw));}
+ return {text:safe,warnings:[] as string[],...(extracted.payload?{sceneEvent:extracted.payload}:{})};
 }

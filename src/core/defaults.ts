@@ -3,6 +3,7 @@ import { makeUid } from './revisions';
 import { initNewRoleFirstMessageState } from './firstMessage';
 import {safeBubbleCSS,BUBBLE_CSS_LIMIT} from './bubbleCss';
 import {migrateLegacyStickers} from './stickers';
+import {validateElsewherePreset} from './elsewherePreset';
 
 export const STORAGE_KEY = 'elsewhere-v01';
 export const DEFAULT_API_SETTINGS: Readonly<ApiSettings> = {
@@ -129,6 +130,13 @@ export function normalizeAndMigrateData(raw: unknown): AppData {
   let data = raw as AppData;
   if (!data || typeof data !== 'object' || !Array.isArray(data.roles)) {
     data = defaults();
+  }
+  if (data.phoneTextPreset!==undefined) {
+    try {
+      const saved=validateElsewherePreset(data.phoneTextPreset);
+      if(saved.id!=='phone-standalone') throw Error();
+      data.phoneTextPreset=saved;
+    } catch { delete data.phoneTextPreset; }
   }
   if (!data.user || typeof data.user !== 'object') {
     data.user = {

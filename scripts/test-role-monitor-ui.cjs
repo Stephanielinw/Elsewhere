@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict'),fs=require('node:fs');const {main}=require('./test-fruit-novel-output.cjs');
+const assert=require('node:assert/strict'),fs=require('node:fs');const {main}=require('./test-native-novel-output.cjs');
 const key='elsewhere-v01',at=Date.parse('2026-11-06T22:00:00Z'),minute=60000;
 const first='他对你说：「先离开大厅，等我办完事情再回来。」',second='第二次见面，他把修好的航路笔记交给你。';
 const read=t=>t.p.evaluate(key=>JSON.parse(localStorage.getItem(key)).roles[0],key);

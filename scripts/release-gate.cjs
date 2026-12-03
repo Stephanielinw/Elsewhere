@@ -24,6 +24,7 @@ function distManifest(dir) {
     assert.ok(bytes.length > 0, 'Empty published file');
     const text = bytes.toString('utf8');
     assert.ok(!/(?:\/Users\/|\/home\/runner\/work\/|[A-Z]:\\Users\\|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|AIza[\w-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|sk-(?:proj-)?[A-Za-z0-9_-]{40,})/.test(text), 'Published privacy check failed');
+    assert.ok(!/(?:prompt_order|regex_scripts|fruitHeartSections|SillyTavern|下载原件|旧预设抢救备份)/i.test(text), 'Retired preset code or controls reached published output');
     manifest[name] = createHash('sha256').update(bytes).digest('hex');
   }
   for (const required of ['index.html', 'Elsewhere_Phase1_Standalone.html']) {
@@ -48,10 +49,7 @@ function validateUnit(output) {
   assert.equal(count('fail'), 0);
   assert.equal(count('cancelled'), 0);
   assert.equal(count('tests'), passed + skipped);
-  assert.equal(skipped, 1);
-  const skips = output.split('\n').filter(line => /^ok .*# SKIP/.test(line));
-  assert.equal(skips.length, 1);
-  assert.match(skips[0], /Fruit actual private V6\.4X fixture \(opt in; never bundled\)/);
+  assert.equal(skipped, 0);
   return {passed, skipped};
 }
 
@@ -151,6 +149,7 @@ async function main() {
       ['role-freeze',pages,3,2],
       ['role-remote',pages,1,3],
       ['align18-identity-roundtrip',pages,1,2],
+      ['native-text-preset',pages,1,2],
     ]) {
       const output = await run(process.execPath,['--import','tsx','scripts/test-'+suite+'.cjs'],{TEST_URL:url,TEST_LABEL:'release-gate',CHROME_PATH:chromiumPath},path.join(out,suite+'.log'));
       results.push({suite,...validateSuite(output,expected,posts)});

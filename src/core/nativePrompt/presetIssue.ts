@@ -1,6 +1,6 @@
 export type PresetIssue='storage-blocked'|'storage-failed'|'storage-timeout'|'library-invalid'|'selection-missing'|'preset-disabled'|'version-missing'|'overrides-incompatible';
 export const presetIssueText:Record<PresetIssue,string>={
- 'storage-blocked':'预设库被其他页面的更新阻塞，请关闭其他 Elsewhere 页面后重新读取。',
+ 'storage-blocked':'预设库被其他标签页的更新阻塞，请关闭其他 Elsewhere 页面后重新读取。',
  'storage-failed':'无法读取私有预设库，请在预设 App 重新读取并检查浏览器存储权限。',
  'storage-timeout':'预设读取超时，请在预设 App 重新读取；本次未发送模型请求。',
  'library-invalid':'预设库记录无法通过验证，请在预设 App 检查或选择有效的备份；原库未重置。',

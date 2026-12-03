@@ -5,7 +5,6 @@ import {editMessage,retractMessage} from './revisions';
 import {eventSourceValid,projectRoleMemory} from './memory';
 import {collectRoleLife,personalDiaries} from './roleLife';
 import {buildNativeContext,compileNativeConversation} from './prompt';
-import {createLiveNovelContext} from './novelContext';
 import {requestMessages} from './conversationPrompt';
 import {applyGeneratedCharacterDiary,collectDailyDiaryFacts,toLocalDateKey} from './diary';
 import {sceneMessagesAt,stageMessagesAt} from './messageProvenance';
@@ -58,15 +57,13 @@ test('revisions remove only linked facts; independent life and unlinked reply re
  assert.ok(wire.some(m=>m.content.includes(otherReply.text)));
 });
 
-test('an independent Scene edit remains after the phone original is withdrawn in native and fruit contexts',()=>{
+test('an independent Scene edit remains after the phone original is withdrawn in native contexts',()=>{
  const {r,data}=fixture();
  editMessage(r,'scene','bridge','独立现场新正文',at+500);
  retractMessage(r,'chat','source',at+1000);
  const context=buildNativeContext(data,r,'scene','',{nowTs:at+2000});
  assert.ok(context.history.some(m=>m.text==='独立现场新正文'));
- const fruit=createLiveNovelContext(data,r,'scene',context);
- assert.ok(fruit.history.some(m=>m.text.includes('独立现场新正文')));
- assert.ok(!JSON.stringify(fruit).includes('合成摄影师'));
+ assert.ok(!JSON.stringify(context).includes('合成摄影师'));
 });
 
 test('archived diary with real and rehearsal provenance is usable only while its sources are effective',()=>{

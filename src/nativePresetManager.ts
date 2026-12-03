@@ -1,18 +1,18 @@
+import {isTextPresetPack,novelToTextPreset,omittedTextPresetScopes,readTextPresetPack,selectTextPreset,textPresetBytes} from './core/textPresetExchange';
 import {escHtml as esc} from './core/footprints';
-import {builtinPreset, emptyPresetLibrary, readElsewherePresetFile, unifyElsewherePreset, exportElsewherePreset, validateElsewherePreset, validatePresetLibrary, resolvePreset, importElsewherePreset, replaceSharedPreset, deletePreset, presetOverride, presetFilename, PRESET_MAX_BYTES, presetObject, type ElsewherePreset, type ElsewherePresetLibrary, type PresetItem} from './core/elsewherePreset';
-import {ElsewherePresetRepository, encodeNativeLibraryBackup, decodeNativeLibraryBackup, legacyOriginals, type LegacyPresetArchive, type PresetUpgradeBackup} from './core/presetLibrary';
+import {builtinPreset, readElsewherePresetFile, unifyElsewherePreset, validateElsewherePreset, validatePresetLibrary, resolvePreset, importElsewherePreset, replaceSharedPreset, deletePreset, presetOverride, presetFilename, PRESET_MAX_BYTES, presetObject, type ElsewherePreset, type LegacyElsewherePreset, type ElsewherePresetLibrary, type PresetItem} from './core/elsewherePreset';
+import {ElsewherePresetRepository, encodeNativeLibraryBackup, decodeNativeLibraryBackup, type PresetUpgradeBackup} from './core/presetLibrary';
 import {renderNativePromptEditor, renderNativePromptList} from './terminalPresetView';
 import {uiIcon} from './uiIcons';
 
 type Actor = {id: string; name: string};
-export function createFruitManager(context: {currentRole: () => Actor | null; roles: () => Actor[]; leave: () => void; legacyExport?: () => unknown}) {
+export function createNativePresetManager(context: {currentRole: () => Actor | null; roles: () => Actor[]; leave: () => void}) {
   const repository = new ElsewherePresetRepository();
   const drafts = new Map<string, {original: ElsewherePreset; edited: ElsewherePreset}>();
   const collapsed = new Set<string>();
   let host: HTMLElement | null = null;
   let actor: Actor | null = null;
   let library: ElsewherePresetLibrary | null = null;
-  let archive: LegacyPresetArchive = {};
   let upgrade: PresetUpgradeBackup | undefined;
   let scope: 'role' | 'shared' = 'role';
   let busy = false, reload = true, status = '', search = '', onlyEnabled = false, dragId = '', fileRead = 0;
@@ -25,7 +25,7 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
   const edited = () => drafts.get(key())?.edited || original();
   const locked = () => scope === 'shared' && base().id === 'native';
   const error = (e: unknown) => e instanceof Error ? e.message : '操作未完成，原数据保留。';
-  const toolbar = (action: string, label: string, css = '') => `<button type="button" class="fruit-button ${css}" data-preset-action="${action}">${label}</button>`;
+  const toolbar = (action: string, label: string, css = '') => `<button type="button" class="preset-button ${css}" data-preset-action="${action}">${label}</button>`;
   const viewport = () => host?.closest<HTMLElement>('.viewport');
   const references = () => context.roles().filter(r => resolvePreset(library!, r.id).id === base().id).map(r => r.name);
 
@@ -76,22 +76,21 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     const toolsOpen = host.querySelector<HTMLDetailsElement>('[data-preset-tools]')?.open;
     const backupOpen = host.querySelector<HTMLDetailsElement>('[data-preset-backups]')?.open;
     if (!library || !actor) {
-      host.innerHTML = `<p class="terminal-library-status" role="status" data-preset-status></p>${toolbar('reload', '重新读取')}${toolbar('rescue', '导出旧预设归档备份')}`;
+      host.innerHTML = `<p class="terminal-library-status" role="status" data-preset-status></p>${toolbar('reload', '重新读取')}`;
       feedback();
       return;
     }
     const p = edited();
-    const originals = legacyOriginals(archive);
     host.innerHTML = `<div class="terminal-presets native-preset-panel"><section class="terminal-current">
       <div class="terminal-select-line"><label class="grow">${esc(actor.name)}的小说预设<select class="field" data-preset-select aria-label="角色小说预设">${options(library.bindings[actor.id]?.presetId || 'inherit', true)}</select></label></div>
       <h3 class="native-preset-title">${esc(p.name)}</h3>
       ${scope === 'shared' ? `<p class="terminal-caption" data-preset-scope-notice>正在修改共享本体。使用角色：${esc(references().join('、') || '无')}。</p>${toolbar('scope', '返回角色编辑')}` : ''}
       ${locked() ? `<p class="terminal-caption">内置预设可复制后编辑。</p>` : ''}
       <div class="terminal-list-toolbar">
-        <button type="button" class="fruit-button fruit-primary" data-preset-action="save" data-testid="preset-save" ${locked() ? 'disabled' : ''}>保存预设</button>
-        <button type="button" class="fruit-button" data-preset-action="add" ${locked() ? 'disabled' : ''}>${uiIcon('plus')} 添加 Prompt</button>
+        <button type="button" class="preset-button preset-primary" data-preset-action="save" data-testid="preset-save" ${locked() ? 'disabled' : ''}>保存预设</button>
+        <button type="button" class="preset-button" data-preset-action="add" ${locked() ? 'disabled' : ''}>${uiIcon('plus')} 添加 Prompt</button>
       </div>
-      <div class="terminal-profile-state"><span role="status" aria-live="polite" data-preset-status></span><button type="button" class="fruit-button" data-preset-action="reload" data-preset-conflict-reload hidden>重新读取</button></div>
+      <div class="terminal-profile-state"><span role="status" aria-live="polite" data-preset-status></span><button type="button" class="preset-button" data-preset-action="reload" data-preset-conflict-reload hidden>重新读取</button></div>
       <div class="terminal-list-filter"><input class="field" type="search" data-terminal-search placeholder="搜索 Prompt 名称" aria-label="搜索 Prompt" value="${esc(search)}"><label><input type="checkbox" data-terminal-only ${onlyEnabled ? 'checked' : ''}>只看已启用</label>${toolbar('fold', '折叠 / 展开全部')}</div>
       <div class="terminal-prompt-list" data-terminal-list></div>
       <details class="terminal-profile-settings" data-preset-tools ${toolsOpen ? 'open' : ''}><summary>预设管理</summary>
@@ -99,21 +98,19 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
           ${toolbar('new','新建空白预设')}${toolbar('copy','复制预设')}${toolbar('scope',scope === 'shared' ? '返回角色编辑' : '编辑共享本体')}
           ${scope === 'shared' && !locked() ? toolbar('metadata','名称与简介') : ''}
           ${scope === 'role' ? toolbar('inherit','恢复角色继承值') : ''}
-          <label class="fruit-button terminal-import">导入预设<input type="file" data-native-import aria-label="导入原生预设" accept=".json,application/json"></label>
-          ${toolbar('export','导出 JSON')}${p.id !== 'native' ? toolbar('delete','删除预设') : ''}
+          <label class="preset-button terminal-import">导入预设<input type="file" data-native-import aria-label="导入原生预设" accept=".json,application/json"></label>
+          ${p.entries.length?toolbar('export','导出 JSON'):''}${p.id !== 'native' ? toolbar('delete','删除预设') : ''}
         </div>
         <label class="terminal-label">全局默认预设<select class="field" data-preset-default>${options(library.defaultPresetId)}</select></label>
       </details>
-      <details class="terminal-profile-settings" data-preset-backups ${backupOpen ? 'open' : ''}><summary>备份、恢复与旧预设归档</summary>
+      <details class="terminal-profile-settings" data-preset-backups ${backupOpen ? 'open' : ''}><summary>原生预设备份与恢复</summary>
         ${upgrade ? '<p class="terminal-caption">已沿用选定的旧配置。升级前的面对面和戏中戏设置均可恢复。</p>' : ''}
-        ${library.legacyNotice ? '<p class="terminal-caption">旧第三方原件与绑定保留在归档中。小说生成使用原生预设。</p>' : ''}
+        ${library.legacyNotice ? '<p class="terminal-caption">旧来源未改动，不在此处显示、运行或导出。</p>' : ''}
         <div class="terminal-preset-tools">${toolbar('export-library','导出私有库备份')}
-          <label class="fruit-button terminal-import">恢复私有库备份<input type="file" data-preset-restore aria-label="恢复私有库备份" accept=".json,application/json"></label>
+          <label class="preset-button terminal-import">恢复私有库备份<input type="file" data-preset-restore aria-label="恢复私有库备份" accept=".json,application/json"></label>
           ${toolbar('restore-previous','恢复上次修改前版本')}
-          ${upgrade ? toolbar('export-upgrade','导出合并前备份') + toolbar('restore-upgrade','恢复合并前配置') + (upgrade.previous ? toolbar('export-upgrade-previous','导出升级前上一版本') : '') : ''}
-          ${context.legacyExport ? toolbar('export-world-legacy','导出存档旧附加预设') : ''}
+          ${upgrade ? toolbar('export-upgrade','导出合并前备份') + toolbar('restore-upgrade','恢复合并前配置') : ''}
         </div>
-        ${originals.map(a => `<p class="terminal-caption">${esc(a.name)} <button type="button" class="fruit-button" data-preset-action="legacy-raw" data-id="${esc(a.id)}">下载原件</button></p>`).join('')}
       </details>
     </section></div>`;
     renderList();
@@ -125,9 +122,9 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     dialog?.close();
     const focus = document.activeElement;
     const d = document.createElement('dialog');
-    d.className = 'fruit-dialog native-preset-dialog';
-    d.setAttribute('aria-labelledby', 'fruit-dialog-title');
-    d.innerHTML = `<div class="fruit-dialog-top"><span>ELSEWHERE · 预设管理</span><button type="button" class="fruit-close" data-dialog-close aria-label="关闭弹窗">×</button></div><div class="fruit-dialog-body"><h2 id="fruit-dialog-title">${esc(title)}</h2>${content}</div>`;
+    d.className = 'preset-dialog native-preset-dialog';
+    d.setAttribute('aria-labelledby', 'preset-dialog-title');
+    d.innerHTML = `<div class="preset-dialog-top"><span>ELSEWHERE · 预设管理</span><button type="button" class="preset-close" data-dialog-close aria-label="关闭弹窗">×</button></div><div class="preset-dialog-body"><h2 id="preset-dialog-title">${esc(title)}</h2>${content}</div>`;
     d.addEventListener('click', e => {
       if (e.target instanceof Element && e.target.closest('[data-dialog-close]')) d.close('cancel');
       else if (e.target === d) {
@@ -146,7 +143,7 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     return d;
   }
   function choose(title: string, body: string, choices: [string, string][]) {
-    const d = openDialog(title, `<p class="fruit-dialog-lead">${esc(body)}</p><form method="dialog" class="terminal-editor-actions">${choices.map(([value, label]) => `<button class="fruit-button" value="${esc(value)}">${esc(label)}</button>`).join('')}</form>`);
+    const d = openDialog(title, `<p class="preset-dialog-lead">${esc(body)}</p><form method="dialog" class="terminal-editor-actions">${choices.map(([value, label]) => `<button class="preset-button" value="${esc(value)}">${esc(label)}</button>`).join('')}</form>`);
     return new Promise<string>(resolve => d.addEventListener('close', () => resolve(d.returnValue || 'cancel'), {once: true}));
   }
   function download(bytes: Uint8Array, name: string) {
@@ -210,24 +207,20 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     status = '';
     feedback();
     try {
-      let next = await repository.load();
-      const migrated = repository.upgradePending;
-      if (migrated || !next.revision) next = await repository.save(next, next.revision);
-      archive = await repository.archive();
+      const next = await repository.load();
       upgrade = await repository.upgradeBackup();
       library = next;
-      if (migrated) status = '已沿用原面对面配置。两套旧设置可在备份区恢复。';
+      if (upgrade) status = '已读取原生配置。升级前的模式配置可在备份区查看。';
       reload = false;
     } catch (e) { status = error(e); }
     finally { busy = false; render(); }
   }
-  async function commit(candidate: ElsewherePresetLibrary, incomingArchive?: LegacyPresetArchive, importedBackup?: PresetUpgradeBackup) {
+  async function commit(candidate: ElsewherePresetLibrary, importedBackup?: PresetUpgradeBackup) {
     if (!library || busy) return false;
     busy = true;
     feedback();
     try {
-      library = await repository.save(candidate, library.revision, incomingArchive, importedBackup);
-      if (incomingArchive) archive = incomingArchive;
+      library = await repository.save(candidate, library.revision, importedBackup);
       if (importedBackup && !upgrade) upgrade = importedBackup;
       status = '保存成功';
       return true;
@@ -271,11 +264,6 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
   }
   async function act(action: string, id?: string) {
     if (action === 'reload') { await load(); return; }
-    if (action === 'rescue') {
-      download(encodeNativeLibraryBackup(emptyPresetLibrary(), await repository.archive()), 'Elsewhere-旧预设抢救备份');
-      return;
-    }
-    if (!library || !actor) return;
     if (action === 'add') { editEntry(); return; }
     if (action === 'save') { await save(); return; }
     if (action === 'scope') { scope = scope === 'role' ? 'shared' : 'role'; status = ''; render(); return; }
@@ -289,6 +277,7 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
       } else filter();
       return;
     }
+    if (!library || !actor) return;
     if (action === 'new' || action === 'copy') {
       const preset = action === 'new' ? {...builtinPreset(), name: '未命名预设', description: ''} : {...edited(), name: edited().name.slice(0, 198) + '副本'};
       await addPreset({...preset, id: crypto.randomUUID()});
@@ -296,7 +285,7 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     }
     if (action === 'metadata' && !locked()) {
       const p = edited();
-      const d = openDialog('名称与简介', `<form><label class="terminal-label">预设名称<input class="field" name="name" required maxlength="200" value="${esc(p.name)}"></label><label class="terminal-label">简介<textarea class="field" name="description" maxlength="2000">${esc(p.description)}</textarea></label><button class="fruit-button fruit-primary">保存到草稿</button></form>`);
+      const d = openDialog('名称与简介', `<form><label class="terminal-label">预设名称<input class="field" name="name" required maxlength="200" value="${esc(p.name)}"></label><label class="terminal-label">简介<textarea class="field" name="description" maxlength="2000">${esc(p.description)}</textarea></label><button class="preset-button preset-primary">保存到草稿</button></form>`);
       d.querySelector('form')!.addEventListener('submit', e => {
         e.preventDefault();
         const values = new FormData(e.currentTarget as HTMLFormElement);
@@ -326,15 +315,11 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
         const option = await choose('还有未保存的修改', '导出当前编辑范围的 Prompt 条目。', [['save', '保存后导出'], ['saved', '导出已保存版本'], ['cancel', '取消']]);
         if (option === 'cancel' || option === 'save' && !await save()) return;
       }
-      download(exportElsewherePreset(original()), original().name);
+      download(textPresetBytes(novelToTextPreset(original())), original().name);
       return;
     }
-    if (action === 'export-library') { download(encodeNativeLibraryBackup(library, archive, upgrade), 'Elsewhere-私有预设库备份'); return; }
-    if (action === 'export-upgrade' && upgrade) { download(encodeNativeLibraryBackup(upgrade.library, archive), 'Elsewhere-合并前预设备份'); return; }
-    if (action === 'export-upgrade-previous' && presetObject(upgrade?.previous)) {
-      download(encodeNativeLibraryBackup(upgrade.previous.library, presetObject(upgrade.previous.archive) ? upgrade.previous.archive : archive), 'Elsewhere-升级前上一版本');
-      return;
-    }
+    if (action === 'export-library') { download(encodeNativeLibraryBackup(library, upgrade), 'Elsewhere-私有预设库备份'); return; }
+    if (action === 'export-upgrade' && upgrade) { download(encodeNativeLibraryBackup(upgrade.library), 'Elsewhere-合并前预设备份'); return; }
     if (action === 'restore-upgrade' && upgrade) {
       const source = await choose('恢复合并前配置', '将按选定的旧配置重建整个共用预设库。当前库会保存为恢复点。', [['meeting','沿用原面对面'], ['theatre','沿用原戏中戏'], ['cancel','取消']]);
       if (source !== 'cancel' && await commit(validatePresetLibrary(upgrade.library, source === 'theatre' ? 'theatre' : 'meeting'))) { scope = 'role'; render(); }
@@ -343,14 +328,9 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
     if (action === 'restore-previous') {
       const previous = await repository.previous();
       if (!previous) throw Error('还没有修改前版本。');
-      if (await choose('恢复上次修改前版本', '将恢复整个预设库与角色覆盖，当前库会保留为下一份恢复前版本。', [['restore','确认恢复'], ['cancel','取消']]) === 'restore' && await commit(previous.library, previous.archive)) { scope = 'role'; render(); }
+      if (await choose('恢复上次修改前版本', '将恢复整个预设库与角色覆盖，当前库会保留为下一份恢复前版本。', [['restore','确认恢复'], ['cancel','取消']]) === 'restore' && await commit(previous.library)) { scope = 'role'; render(); }
       return;
     }
-    if (action === 'legacy-raw') {
-      const original = legacyOriginals(archive).find(a => a.id === id);
-      if (original) download(original.raw, original.name);
-    }
-    if (action === 'export-world-legacy') download(new TextEncoder().encode(JSON.stringify(context.legacyExport?.(), null, 2)), 'Elsewhere-存档旧附加预设');
   }
   async function importFile(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -367,15 +347,17 @@ export function createFruitManager(context: {currentRole: () => Actor | null; ro
       let incoming = await decodeNativeLibraryBackup(bytes);
       if (!host || request !== fileRead || library!.revision !== revision) return;
       const choices: [string, string][] = incoming.upgradeBackup ? [['meeting','沿用原面对面'], ['theatre','沿用原戏中戏']] : [];
-      const option = await choose('恢复私有预设库', '将替换整个预设库与角色覆盖，保留当前库作为恢复点。旧第三方原件恢复到归档。', [['restore','确认恢复'], ...choices, ['cancel','取消']]);
+      const option = await choose('恢复私有预设库', '将替换整个预设库与角色覆盖，保留当前原生库作为恢复点。', [['restore','确认恢复'], ...choices, ['cancel','取消']]);
       if (option === 'cancel') return;
       if (option === 'theatre' || option === 'meeting') incoming = {...incoming, library: validatePresetLibrary(incoming.upgradeBackup!.library, option)};
-      if (await commit(incoming.library, incoming.archive, incoming.upgradeBackup)) { scope = 'role'; render(); }
+      if (await commit(incoming.library, incoming.upgradeBackup)) { scope = 'role'; render(); }
       return;
     }
-    const imported = readElsewherePresetFile(bytes);
-    const differs = 'settings' in imported && JSON.stringify(imported.settings.meeting) !== JSON.stringify(imported.settings.theatre);
-    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。`;
+    const exchange=isTextPresetPack(bytes)?selectTextPreset(readTextPresetPack(bytes),'meeting'):null;
+    const imported:ElsewherePreset|LegacyElsewherePreset = exchange?.preset || readElsewherePresetFile(bytes);
+    const previous = 'settings' in imported ? (imported as LegacyElsewherePreset).settings : undefined;
+    const differs = previous && JSON.stringify(previous.meeting) !== JSON.stringify(previous.theatre);
+    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。${exchange?'见面条目将用作 Elsewhere 共用小说预设，不会影响普通聊天。'+omittedTextPresetScopes(exchange.omitted):''}`;
     const choices: [string, string][] = [['meeting','确认导入']];
     if (differs) choices.push(['theatre','沿用原戏中戏']);
     const option = await choose('导入原生预设', description, [...choices, ['cancel','取消']]);

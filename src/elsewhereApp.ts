@@ -1,3 +1,4 @@
+import {mountPhoneTextPresetEditor} from './phoneTextPresetEditor';
 import {canonIdentityMessages,captureCanonCandidate,DEFAULT_CANON_RELATIONSHIP,normalizeCanonInput,readCanonIdentityResult,sameCanonScope,type CanonInput,type RoleCanonIdentity} from './core/canonIdentity';
 import {makePortfolioEntry,PLAYER_IDENTITY_LABELS,playerIdentityFromForm,portfolioRows,switchPortfolio} from './core/portfolio';
 import type {PlayerIdentityKind,PortfolioEntry} from './core/types';
@@ -26,9 +27,9 @@ import {phoneMessagesAt,messageSourceIndex,stageMessagesAt,scenePlaceAt} from '.
 import {identityName,identityContext,buildNativeContext,compileNativeConversation,compileNovelConversation,compileOpeningPrompt,type NativePromptOptions} from './core/prompt';
 import {ConversationCompileError,requestMessages,promptStructure,type ConversationCompilation} from './core/conversationPrompt';
 import {loadElsewhereRequestPreset as loadRequestPreset} from './core/presetLibrary';
-import {PresetPreparationError} from './core/fruit/presetIssue';
-import type {FruitPreset} from './core/fruit/types';
-import {createNovelTasks,commitNovelReply,prepareNovelRegeneration,parseNovelResponse,NovelOutputError,safeNovelText,novelRequestTimeout,novelSamplingParameters,novelSourceKey,type NovelKind} from './core/novelGeneration';
+import {PresetPreparationError} from './core/nativePrompt/presetIssue';
+import type {NativePreset} from './core/nativePrompt/types';
+import {createNovelTasks,commitNovelReply,prepareNovelRegeneration,parseNovelResponse,NovelOutputError,safeNovelText,novelRequestTimeout,novelSourceKey,type NovelKind} from './core/novelGeneration';
 import {monitorItemsForDisplay} from './core/monitorPresentation';
 import {uiIcon,plainUiLabel,normalizeIconTheme,setUiIconTheme,installDoodleIcons} from './uiIcons';
 import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
@@ -58,8 +59,6 @@ import {createHomeTasks} from './homeTasksView';
 import {createHomePager} from './homePager';
 import {novelMessageHtml} from './novelOutputView';
 import {novelControl,novelFailureDetails,type NovelPhase} from './novelRequestView';
-import {bindNovelDocument} from './core/novelDocument';
-import {createNovelDisplay} from './novelDisplay';
 import {safeBubbleCSS} from './core/bubbleCss';
 import {DEVICE_API_KEY,readDeviceApiKey,saveDeviceApiKey} from './core/deviceApiKey';
 import {normalizeApiBase} from './core/modelDiscovery';
@@ -71,7 +70,7 @@ import {stickerPacks,stickerById,stickerPrompt,splitStickerBubbles,stickerMessag
 import {dogStickerCover,dogStickerImage} from './stickerAssets';
 import {migrateUntouchedNainDemo,resetNainStart,NAIN_BACKUP_PREFIX} from './core/nainStart';
 import { createTerminalApi } from './terminalApi';
-import { createFruitManager } from './fruitManager';
+import { createNativePresetManager } from './nativePresetManager';
 import type {
   ActiveFocusSession,
   ChatBatch,
@@ -184,14 +183,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   installDoodleIcons(doodleIcons);
   document.head.append(document.createComment(doodleNotice));
   const doodleMotion=createDoodleMotion(doodleAnimation);
-  const novelDisplay=createNovelDisplay((roleId,stageId,mode,messageId)=>{
-    const r=data.roles.find(r=>r.id===roleId);if(!r||data.selected!==roleId)return null;
-    const stages=mode==='meeting'?[r.scene,...(r.meetings||[])]:[r.play,...(r.plays||[])];
-    const stage=stages.find(s=>s?.id===stageId);if(!stage)return null;
-    const messages=mode==='meeting'?encounterHistory(r,stage.messages):getActiveMessages(stage.messages),index=messages.findIndex(m=>m.id===messageId);if(index<0)return null;
-    return {roleId,stageId,mode,message:messages[index],depth:messages.slice(index+1).filter(m=>m.speaker!=='note').length,names:mode==='theatre'&&'char'in stage?{char:stage.char,user:stage.user}:{char:r.name,user:identityName(data,r)}};
-  });
-  const fruitManager = createFruitManager({currentRole:()=>{const r=role();return r?{id:r.id,name:r.name}:null;},roles:()=>data.roles.map(r=>({id:r.id,name:r.name})),leave:()=>go('home'),legacyExport:()=>({global:data.preset,roles:data.roles.filter(r=>r.preset).map(r=>({roleId:r.id,preset:r.preset}))})});
+  const nativePresetManager = createNativePresetManager({currentRole:()=>{const r=role();return r?{id:r.id,name:r.name}:null;},roles:()=>data.roles.map(r=>({id:r.id,name:r.name})),leave:()=>go('home')});
   const terminalApi = createTerminalApi({settings:()=>data.settings,key:()=>token,notify:message=>notify(message),save:(settings,key)=>{
     if(!saveSession.current())throw new Error(saveError());
     const previous=data.settings,previousKey=localStorage.getItem(DEVICE_API_KEY);
@@ -1538,8 +1530,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   };
   function offerUnstoredReply(text:string):void{
     const dialog=document.createElement('dialog');
-    dialog.className='fruit-dialog';
-    dialog.innerHTML='<form method="dialog" class="fruit-dialog-body"><h2>回复已返回，保存未确认</h2><p>可以先复制这次的回复，再重新读取存档核对。应用不会因保存失败自动重发这条请求。</p><textarea class="field" aria-label="可复制的未确认回复" readonly rows="5"></textarea><button class="btn">关闭</button></form>';
+    dialog.className='preset-dialog';
+    dialog.innerHTML='<form method="dialog" class="preset-dialog-body"><h2>回复已返回，保存未确认</h2><p>可以先复制这次的回复，再重新读取存档核对。应用不会因保存失败自动重发这条请求。</p><textarea class="field" aria-label="可复制的未确认回复" readonly rows="5"></textarea><button class="btn">关闭</button></form>';
     dialog.querySelector('textarea')!.value=text;
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);
@@ -1549,9 +1541,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function offerDiaryResult(text:string,reason:string,retry?:()=>void):void{
     document.querySelector<HTMLDialogElement>('.diary-result-dialog[open]')?.close();
     const dialog=document.createElement('dialog');
-    dialog.className='fruit-dialog diary-result-dialog';
+    dialog.className='preset-dialog diary-result-dialog';
     dialog.setAttribute('aria-labelledby','diary-result-heading');
-    dialog.innerHTML='<form method="dialog" class="fruit-dialog-body"><h2 id="diary-result-heading">日记正文已生成，尚未归档</h2><p class="fruit-dialog-lead"></p><textarea class="field" aria-label="可复制的未确认回复" readonly></textarea><div class="diary-task-actions"><button type="button" class="btn small secondary" data-select>全选</button><button type="button" class="btn small secondary" data-copy>复制全文</button><button type="button" class="btn small" data-save>保存已有结果</button><button class="btn small ghost" autofocus>关闭</button></div></form>';
+    dialog.innerHTML='<form method="dialog" class="preset-dialog-body"><h2 id="diary-result-heading">日记正文已生成，尚未归档</h2><p class="preset-dialog-lead"></p><textarea class="field" aria-label="可复制的未确认回复" readonly></textarea><div class="diary-task-actions"><button type="button" class="btn small secondary" data-select>全选</button><button type="button" class="btn small secondary" data-copy>复制全文</button><button type="button" class="btn small" data-save>保存已有结果</button><button class="btn small ghost" autofocus>关闭</button></div></form>';
     dialog.querySelector('p')!.textContent=reason;
     const field=dialog.querySelector('textarea')!;
     field.value=text;
@@ -1683,8 +1675,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       Object.assign(details,novelFailureDetails({state:attempt?.state||'unknown',code:'stale'}));
     }
     const dialog=document.createElement('dialog'),focus=document.activeElement;
-    dialog.className='fruit-dialog novel-failure-dialog';dialog.setAttribute('aria-labelledby','novel-failure-title');
-    dialog.innerHTML=`<div class="fruit-dialog-body"><h2 id="novel-failure-title">本次生成未完成</h2><p>${esc(details.description)}</p>${details.detail?`<p>${esc(details.detail)}</p>`:''}<p class="novel-recovery-help">${esc(details.recovery)}</p><small class="novel-error-code">${esc(details.code)}</small>${progress?.text?'<button type="button" class="btn secondary" data-novel-recovery="copy" data-action="copy-novel-reply">查看／复制已有正文</button>':''}${attempt?.code==='preset'||attempt?.presetIssue?'<button type="button" class="btn secondary" data-novel-recovery="preset">检查当前角色预设</button>':''}<div class="novel-failure-actions"><button type="button" class="btn secondary" data-novel-recovery="close" autofocus>取消本次</button><button type="button" class="btn" data-novel-recovery="retry" data-action="retry-novel" ${novelRetrySource(r,p)?'':'disabled'}>重新调用</button></div></div>`;
+    dialog.className='preset-dialog novel-failure-dialog';dialog.setAttribute('aria-labelledby','novel-failure-title');
+    dialog.innerHTML=`<div class="preset-dialog-body"><h2 id="novel-failure-title">本次生成未完成</h2><p>${esc(details.description)}</p>${details.detail?`<p>${esc(details.detail)}</p>`:''}<p class="novel-recovery-help">${esc(details.recovery)}</p><small class="novel-error-code">${esc(details.code)}</small>${progress?.text?'<button type="button" class="btn secondary" data-novel-recovery="copy" data-action="copy-novel-reply">查看／复制已有正文</button>':''}${attempt?.code==='preset'||attempt?.presetIssue?'<button type="button" class="btn secondary" data-novel-recovery="preset">检查当前角色预设</button>':''}<div class="novel-failure-actions"><button type="button" class="btn secondary" data-novel-recovery="close" autofocus>取消本次</button><button type="button" class="btn" data-novel-recovery="retry" data-action="retry-novel" ${novelRetrySource(r,p)?'':'disabled'}>重新调用</button></div></div>`;
     dialog.addEventListener('click',event=>{
       const action=event.target instanceof Element?event.target.closest<HTMLElement>('[data-novel-recovery]')?.dataset.novelRecovery:undefined;
       if(action==='close'){dialog.close();return;}
@@ -1756,30 +1748,28 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(!saveSession.current()||roleFrozen(r))return;
     for(const item of [...r.chats,...(r.scene?.messages||[])])if(item.sceneReply)void applySavedSceneReply(r,item);
   }
-  type RequestPromptOptions=NativePromptOptions&{preset:FruitPreset;presetId:string};
+  type RequestPromptOptions=NativePromptOptions&{preset:NativePreset;presetId:string};
   const promptTraces=new Map<string,ReturnType<typeof promptStructure>&{profileRevision:number;requestedPresetId:string;actualPresetId:string;profileOwnerRoleId:string;profileSource:string;actualPresetHash:string;profileBaseHash:string;sentAt?:number;voice?:ReturnType<typeof chatVoiceSummary>}>();
-  const chatVoiceDialog=createChatVoiceDialog({role,globalPreset:()=>data.preset,load:id=>loadRequestPreset('chat',id),save,trace:id=>{const t=promptTraces.get(id);return t?.mode==='chat'&&t.sentAt?t:undefined;}});
+  const chatVoiceDialog=createChatVoiceDialog({role,load:id=>loadRequestPreset('chat',id),save,trace:id=>{const t=promptTraces.get(id);return t?.mode==='chat'&&t.sentAt?t:undefined;}});
   function includeScenePromptTrace(r:RoleData):void {
     const trace=promptTraces.get(r.id);
     if(trace)trace.messages=[{order:1,role:'system',source:'同次场景事件控制'},...trace.messages.map(m=>({...m,order:m.order+1}))];
   }
-  async function promptRecovery(r:RoleData,error:ConversationCompileError):Promise<'retry'|'native'|'cancel'>{
+  async function promptRecovery(error:ConversationCompileError):Promise<'retry'|'cancel'>{
     return new Promise(resolve=>{
-      const dialog=document.createElement('dialog');dialog.className='fruit-dialog';
-      const problems=error.compilation.diagnostics.filter(d=>d.severity==='error'),legacyOnly=problems.length>0&&problems.every(d=>d.sourceId?.startsWith('legacy:'));
-      dialog.innerHTML=`<div class="fruit-dialog-body"><h2>这次请求尚未发送</h2><p>配置和已发送消息均已保留。请检查下列条目；不会自动换用其他预设。</p><ul>${problems.map(d=>`<li>${esc(d.sourceId||'配置')} · ${esc(d.code)}：${esc(d.message)}</li>`).join('')}</ul><div class="row"><button class="btn" data-prompt-recover="retry">重试</button>${legacyOnly?'<button class="btn secondary" data-prompt-recover="native">本次仅使用原生</button><button class="btn secondary" data-prompt-recover="export">导出旧配置</button>':''}<button class="btn ghost" data-prompt-recover="cancel">取消</button></div></div>`;
-      const finish=(choice:'retry'|'native'|'cancel')=>{dialog.close();dialog.remove();resolve(choice);};
+      const dialog=document.createElement('dialog');dialog.className='preset-dialog';
+      const problems=error.compilation.diagnostics.filter(d=>d.severity==='error');
+      dialog.innerHTML=`<div class="preset-dialog-body"><h2>这次请求尚未发送</h2><p>配置和已发送消息均已保留。请检查下列条目；不会自动换用其他预设。</p><ul>${problems.map(d=>`<li>${esc(d.sourceId||'配置')} · ${esc(d.code)}：${esc(d.message)}</li>`).join('')}</ul><div class="row"><button class="btn" data-prompt-recover="retry">重试</button><button class="btn ghost" data-prompt-recover="cancel">取消</button></div></div>`;
+      const finish=(choice:'retry'|'cancel')=>{dialog.close();dialog.remove();resolve(choice);};
       dialog.addEventListener('cancel',e=>{e.preventDefault();finish('cancel');});
       dialog.addEventListener('click',event=>{const action=event.target instanceof Element?event.target.closest<HTMLElement>('[data-prompt-recover]')?.dataset.promptRecover:'';
-        if(action==='export'){const legacy=r.preset||data.preset;if(!legacy){notify('当前没有旧附加预设');return;}const url=URL.createObjectURL(new Blob([JSON.stringify(legacy,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='Elsewhere-legacy-preset.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
-        if(action==='retry'||action==='native'||action==='cancel')finish(action);
+        if(action==='retry'||action==='cancel')finish(action);
       });document.body.append(dialog);dialog.showModal();
     });
   }
   async function compileRequest(r:RoleData,kind:'chat'|'scene'|'play'|'intermission',build:(options:RequestPromptOptions)=>ConversationCompilation,valid:()=>boolean,novel?:{signal:AbortSignal;stage?:(phase:NovelPhase)=>void}){
     if(roleFrozen(r))throw Error('角色休眠中，请先解除冻结');
     if(kind==='scene'&&remoteOnly(r))throw Error('当前仅限线上互动');
-    let skipLegacyOnce=true;
     while(true){
       const mode=kind==='scene'?'meeting':kind==='play'?'theatre':kind;
       novel?.stage?.('preparing');
@@ -1788,16 +1778,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
       try{
         const compileStarted=performance.now();
-        const compilation=build({profile:snapshot.profile,skipLegacyOnce:true,preset:snapshot.preset,presetId:snapshot.actualPresetId,elsewherePreset:snapshot.elsewherePreset});
+        const compilation=build({profile:snapshot.profile,preset:snapshot.preset,presetId:snapshot.actualPresetId,elsewherePreset:snapshot.elsewherePreset});
         if(novel?.stage)syslog('novel-lifecycle','预设编译完成',{roleId:null,mode:kind,compileMs:Math.round(performance.now()-compileStarted),promptMessages:compilation.messages.length,estimatedInputTokens:estimateTextTokens(compilation.messages.map(m=>m.content).join('\n')),requestedCharacters:snapshot.profile.length.max,presetId:snapshot.actualPresetId});
-        promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r,data.preset),skipLegacyOnce)}:{})});
+        promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r))}:{})});
         const messages=requestMessages(compilation);
         if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
         return messages;
       }catch(error){
         if(novel||!(error instanceof ConversationCompileError))throw error;
-        const action=await promptRecovery(r,error);if(action==='cancel')throw new Error('Prompt 编译未完成，请在预设 App 检查配置；原消息保留');
-        if(action==='native')skipLegacyOnce=true;
+        const action=await promptRecovery(error);if(action==='cancel')throw new Error('Prompt 编译未完成，请在预设 App 检查配置；原消息保留');
       }
     }
   }
@@ -4137,12 +4126,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function openMonitorDetail(id:string):void {
     const r=role(),world=data;if(!r||view!=='monitor')return;
     const at=now(),date=resolveSafeMonitorDateKey(monitorDateKey,at,activeWorldZone()),item=monitorItemsForDisplay(r,data.user,getOrBuildDailyFootprints(r,date,at,activeWorldZone()).items,at,activeWorldZone()).find(i=>i.id===id);if(!item)return;
-    const dialog=document.createElement('dialog'),focus=document.activeElement;dialog.className='fruit-dialog monitor-detail';
+    const dialog=document.createElement('dialog'),focus=document.activeElement;dialog.className='preset-dialog monitor-detail';
     const scene=item.category==='scene'?r.meetings?.find(s=>item.id==='fp_scene_'+s.id):undefined;
     const full=scene?meetingRecordHtml(r,scene).replace('id="scroll-area"','data-monitor-record-area'):((item.rawTranscript||[]).map(t=>`<p class="life-detail-text"><span class="tiny muted">${esc(t.speakerLabel)} · ${esc(worldHour(t.at,activeWorldZone()))}</span><br>${esc(t.text)}</p>`).join('')||`<p class="life-detail-text">${esc(item.summary)}</p>`);
     const event=item.category==='life'?collectRoleLife(r,at).events.find(e=>e.id===item.sourceEventIds[0]):undefined;
     const thoughts=event?.lifeRecord?collectRoleLife(r,at).threads.filter(t=>t.requestId===event.lifeRecord!.taskId&&t.at<=event.at):[];
-    dialog.innerHTML=`<form method="dialog" class="fruit-dialog-body"><div class="row between"><h2>${esc(item.title)}</h2><button class="btn small ghost" aria-label="关闭记录">关闭</button></div><p class="tiny muted">${esc(roleTime(item.timestamp))}${item.where?' · '+esc(item.where):''}</p>${item.artifact?renderSafeFootprintArtifact(item.artifact):''}${full}${thoughts.length?`<details><summary>那次计划时记下的话 · 主观想法</summary>${thoughts.map(t=>`<p class="life-detail-text">${esc(t.text)}<br><time class="tiny muted">${esc(roleTime(t.at))}</time></p>`).join('')}</details>`:''}<details class="life-provenance"><summary>记录依据</summary><p class="tiny muted">${esc(item.category==='drama'?'这是现实中的排演参与记录，剧内剧情不是现实事实。':item.category==='scene'?'按原发言与叙述保留，不将主张视为外部证实；结束交互不推断双方告别或谁离开。':'来自有效的已保存记录。')}${event?.lifeRecord&&collectRoleLife(r,at).historicalProfileEventIds.has(event.id)?' 旧档案仅解释当时，不能证明当前职业、地点或关系。':''}</p><p class="tiny muted">${[...item.sourceEventIds,...item.sourceMessageIds].map(esc).join(' · ')}</p>${event?.lifeRecord?`<button type="button" class="btn small ghost" data-action="retractlife" data-id="${esc(event.id)}">撤回此模拟记录</button>`:''}</details></form>`;
+    dialog.innerHTML=`<form method="dialog" class="preset-dialog-body"><div class="row between"><h2>${esc(item.title)}</h2><button class="btn small ghost" aria-label="关闭记录">关闭</button></div><p class="tiny muted">${esc(roleTime(item.timestamp))}${item.where?' · '+esc(item.where):''}</p>${item.artifact?renderSafeFootprintArtifact(item.artifact):''}${full}${thoughts.length?`<details><summary>那次计划时记下的话 · 主观想法</summary>${thoughts.map(t=>`<p class="life-detail-text">${esc(t.text)}<br><time class="tiny muted">${esc(roleTime(t.at))}</time></p>`).join('')}</details>`:''}<details class="life-provenance"><summary>记录依据</summary><p class="tiny muted">${esc(item.category==='drama'?'这是现实中的排演参与记录，剧内剧情不是现实事实。':item.category==='scene'?'按原发言与叙述保留，不将主张视为外部证实；结束交互不推断双方告别或谁离开。':'来自有效的已保存记录。')}${event?.lifeRecord&&collectRoleLife(r,at).historicalProfileEventIds.has(event.id)?' 旧档案仅解释当时，不能证明当前职业、地点或关系。':''}</p><p class="tiny muted">${[...item.sourceEventIds,...item.sourceMessageIds].map(esc).join(' · ')}</p>${event?.lifeRecord?`<button type="button" class="btn small ghost" data-action="retractlife" data-id="${esc(event.id)}">撤回此模拟记录</button>`:''}</details></form>`;
     dialog.addEventListener('click', event => {
       const target = (event.target as Element).closest<HTMLButtonElement>('[data-action=retractlife]');
       if (!target || data !== world || role() !== r || view !== 'monitor' || !checkWriteAccess()) return;
@@ -5161,10 +5150,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenTerminal(): string {
     const cards = phoneSettingsCards();
-    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
+    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details><details class="card terminal-settings"><summary><span>05｜普通手机聊天预设</span>${uiIcon('down')}</summary><div id="phone-preset-root"></div></details></div>`);
   }
   function screenPresets(): string {
-    return shell(`${header('预设','home')}<div class="viewport"><div id="fruit-preset-root"></div></div>`);
+    return shell(`${header('预设','home')}<div class="viewport"><div id="native-preset-root"></div></div>`);
   }
   function phoneSettingsCards() {
     const r=role()!;
@@ -5529,7 +5518,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const sameView = view === lastRenderedView;
     lastRenderedView = view;
 
-    fruitManager.detach();
+    nativePresetManager.detach();
     terminalApi.detach();
     terminalAppearance.detach();
     homePager.detach();
@@ -5537,9 +5526,17 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     bindDrafts();
     refreshSaveAccess();
     clearMediaURLs();
-    novelDisplay.mount(app);
     if(view==='terminal'){terminalApi.mount(document.getElementById('terminal-api-root'));terminalAppearance.mount(document.querySelector('.terminal-page'));}
-    if(view==='presets')fruitManager.mount(document.getElementById('fruit-preset-root'));
+    const phonePresetRoot=app.querySelector<HTMLElement>('#phone-preset-root');
+    if(phonePresetRoot)mountPhoneTextPresetEditor(phonePresetRoot,()=>data.phoneTextPreset,next=>{
+      if(!checkWriteAccess())return false;
+      const old=data.phoneTextPreset;
+      if(next)data.phoneTextPreset=next;else delete data.phoneTextPreset;
+      if(save())return true;
+      if(old)data.phoneTextPreset=old;else delete data.phoneTextPreset;
+      return false;
+    });
+    if(view==='presets')nativePresetManager.mount(document.getElementById('native-preset-root'));
     const launcher=view==='home'?app.querySelector<HTMLElement>('.home-view'):null;
     if(launcher)homePager.mount(launcher);
     restoreUIState(uiSnap, !scroll, document, sameView);
@@ -5566,7 +5563,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   let leavingPresets=false;
-  window.addEventListener('beforeunload',(event)=>{captureDrafts();if(fruitManager.hasUnsaved()){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',(event)=>{captureDrafts();if(nativePresetManager.hasUnsaved()){event.preventDefault();event.returnValue='';}});
   function go(v: string,kind?:NovelKind,persist=true,settlingScene=false): void {
     const freezeOwner=role();if(freezeOwner&&roleFrozen(freezeOwner)&&['novel','intermission','drama'].includes(v)){notify('角色休眠中，请先解除冻结');return;}
     const previousStage=(view==='novel'||view==='intermission')?(novelViewKind==='play'?role()?.play:role()?.scene):undefined;
@@ -5579,7 +5576,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(['memories','profile'].includes(v))v='home';
     if(view==='presets'&&v!==view){
       if(leavingPresets)return;
-      leavingPresets=true;void fruitManager.beforeLeave().then(ok=>{if(ok){view='home';go(v);}}).finally(()=>{leavingPresets=false;});return;
+      leavingPresets=true;void nativePresetManager.beforeLeave().then(ok=>{if(ok){view='home';go(v);}}).finally(()=>{leavingPresets=false;});return;
     }
     if(!settlingScene&&saveSession.hasWriter())completeFocusIfDue();
     if(activeFocus()?.studyRoom&&v!=='focus'){
@@ -5673,17 +5670,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const messages=await compileRequest(r,kind,options=>{
         selected.value=options;
         const result=compileNovelConversation(data,source,kind,input,{...options,nowTs:at});
-        if(!options.elsewherePreset&&options.presetId!=='native')try{novelSamplingParameters(options.preset);}catch(error){result.valid=false;result.status='blocked';result.diagnostics.push({code:'model-parameter-invalid',severity:'error',message:error instanceof Error?error.message:'预设采样参数无效'});}
         selected.compiled=result;return result;
       },valid,{signal:task.controller.signal,stage:update});
       const options=selected.value;if(!options?.profile||!valid())throw new Error('场景来源已变化，未发送');
-      const thirdParty=!options.elsewherePreset&&options.presetId!=='native';
       update('checking');
       let prepared:Awaited<ReturnType<typeof prepareSceneReply>>|undefined;
       if(kind==='scene'&&!regenerateId&&!source.play&&selected.compiled){const context=buildNativeContext(data,source,'scene',input,{nowTs:at});prepared=await readModelBeforeDeadline(()=>prepareSceneReply(source,data.user,createSceneObservation(source,context,buildNativeContext(data,source,'chat','',{nowTs:at}),identityContext(data,source)),selected.compiled!,{requestId:task.id,now:at}),task.controller.signal,false,30_000);}
       if(!valid())throw new Error('场景来源已变化，未发送');
       if(prepared)includeScenePromptTrace(r);
-      const sampling=thirdParty?novelSamplingParameters(options.preset):{};
       if(batch&&scene){
         const timing=structuredClone(r.chatTiming),events=r.events,previous=r.scene;
         if(!completeChatBatch(r,batch))throw Error('本轮已经变化，未创建见面');
@@ -5695,7 +5689,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         go('novel','scene',false,true);
       }
       if(!valid()||connection!==apiConnectionVersion||credential!==token||!saveSession.current())throw Error('请求前连接或写权已变化');
-      const timeoutMs=scene?.opening&&!thirdParty?90_000:novelRequestTimeout(options.profile);
+      const timeoutMs=scene?.opening?90_000:novelRequestTimeout(options.profile);
       const priorAttempt=task.stage.novelAttempt,priorOpening=scene?.opening;
       claim={id:task.id,at:now(),inputId:regeneration?.sourceId||getActiveMessages(task.stage.messages).filter(m=>m.speaker==='me').at(-1)?.id,...(regenerateId?{regenerateId}:{}),state:'unknown',presetId:options.presetId,timeoutMs};
       task.stage.novelAttempt=claim;
@@ -5704,7 +5698,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=prepared?.messages||messages;
       const body=await readModelBeforeDeadline(async signal=>{
         if(!valid()||connection!==apiConnectionVersion||credential!==token)throw Error('连接或场景已变化，未派发');
-        const response=await requestSceneCompletion(wire,kind,sampling,signal,{roleId:r.id,onDispatch:()=>{dispatched=true;progress.state='unknown';update('requesting');}});
+        const response=await requestSceneCompletion(wire,kind,{},signal,{roleId:r.id,onDispatch:()=>{dispatched=true;progress.state='unknown';update('requesting');}});
         if(signal.aborted)throw signal.reason;
         progress.httpStatus=response.status;update('reading');
         if(!response.ok){progress.code='provider';throw Error('服务商 HTTP 错误');}
@@ -5720,15 +5714,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(!blocked&&typeof choice?.message?.content==='string')progress.text=safeNovelText(choice.message.content);
         throw error;
       }
-      const result=parseNovelResponse(returnedText,options.profile,thirdParty);
+      const result=parseNovelResponse(returnedText);
       progress.text=result.text;progress.warning=result.warnings.length>0;
       if(!valid()||openingClaim&&scene?.opening!==openingClaim){
         throw new Error('场景或消息已变化，迟到回复未写入');
       }
       const lastInput=(kind==='scene'?encounterHistory(r,task.stage.messages):getActiveMessages(task.stage.messages)).filter(m=>m.speaker==='me').at(-1);
-      const item:ChatMessage={id:uid(),speaker:'char',text:result.text,at:regeneration?regeneration.targetAt:now(),status:'active',replyTo:regeneration?regeneration.sourceId:lastInput?.id,kind,
-        ...(thirdParty?{novelOutput:{presetId:options.presetId,mode:kind==='play'?'theatre' as const:'meeting' as const,memoryEligible:false as const,...result.auxiliary}}:{})};
-      if(thirdParty&&result.sections&&item.novelOutput)item.novelOutput.document=bindNovelDocument(result.sections,{roleId:r.id,stageId:task.stage.id,messageId:item.id,mode:kind==='play'?'theatre':'meeting',revisionCount:item.revisionCount||0,createdAt:item.at,presetId:options.presetId,presetHash:options.preset.sha256});
+      const item:ChatMessage={id:uid(),speaker:'char',text:result.text,at:regeneration?regeneration.targetAt:now(),status:'active',replyTo:regeneration?regeneration.sourceId:lastInput?.id,kind};
       if(prepared&&result.sceneEvent)item.sceneReply={...prepared.ticket,payload:result.sceneEvent};
       update('saving');
       commitNovelReply(r,task,item,()=>{
@@ -7449,8 +7441,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const message=phoneMessagesAt(r,now()).find(m=>m.id===b.dataset.id&&m.speaker==='char');
       if(!message)return;
       const thought=replyThought(r,message),dialog=document.createElement('dialog');
-      dialog.className='fruit-dialog reply-thought-dialog';dialog.setAttribute('aria-labelledby','reply-thought-title');
-      dialog.innerHTML=`<form method="dialog" class="fruit-dialog-body"><div class="row between"><h2 id="reply-thought-title">${esc(r.name)}的心声</h2><button class="btn small ghost" aria-label="关闭心声">关闭</button></div>
+      dialog.className='preset-dialog reply-thought-dialog';dialog.setAttribute('aria-labelledby','reply-thought-title');
+      dialog.innerHTML=`<form method="dialog" class="preset-dialog-body"><div class="row between"><h2 id="reply-thought-title">${esc(r.name)}的心声</h2><button class="btn small ghost" aria-label="关闭心声">关闭</button></div>
         ${thought?.scope==='turn'?'<p class="tiny muted">这一轮回复的心声</p>':''}<p>${esc(thought?.text||'这条回复没有保存心声。')}</p></form>`;
       dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
       dialog.addEventListener('close',()=>{dialog.remove();if(b.isConnected)b.focus({preventScroll:true});},{once:true});

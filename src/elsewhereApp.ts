@@ -402,7 +402,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function selectModalFrame(staged:StagedFrameState,asset:Pick<StagedFrameState,'frameId'|'frameData'|'frameMediaId'>):void {
     if(staged.frameId===asset.frameId) return;
     modalFrameChoices.set(staged.frameId,{...staged});
-    Object.assign(staged,modalFrameChoices.get(asset.frameId)||{...asset,frameScale:DEFAULT_FRAME_SCALE,frameX:0,frameY:0,frameLayoutVersion:1});
+    Object.assign(staged,modalFrameChoices.get(asset.frameId)||{...asset,frameScale:DEFAULT_FRAME_SCALE,frameX:0,frameY:0,frameLayoutVersion:2});
   }
 
   function closeFrameModal(): void {
@@ -421,7 +421,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       frameScale?: number;
       frameX?: number;
       frameY?: number;
-      frameLayoutVersion?: 1;
+      frameLayoutVersion?: 1|2;
     } | null
   ): string {
     const savedNorm = buildStagedFrameFromOwner(savedOwner);
@@ -705,7 +705,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               )}" title="${esc(item.label)} (${esc(item.fileHint)})">
                 <div class="frame-thumb-box">
                   <span class="frame-thumb-base">${esc(baseChar)}</span>
-                  <img class="frame-thumb-img frame-thumb-fitted" style="${esc(frameStyle({frameId:item.id,frameLayoutVersion:1}))}" src="${esc(
+                  <img class="frame-thumb-img frame-thumb-fitted" style="${esc(frameStyle({frameId:item.id,frameLayoutVersion:2}))}" src="${esc(
                     item.url
                   )}" alt="${esc(item.label)}" loading="lazy">
                 </div>
@@ -7669,7 +7669,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       staged.frameScale = DEFAULT_FRAME_SCALE;
       staged.frameX = 0;
       staged.frameY = 0;
-      staged.frameLayoutVersion = 1;
+      staged.frameLayoutVersion = 2;
       patchFrameModalAdjustDrawerInPlace(ownerType);
       patchFrameModalSelectionInPlace(ownerType);
       notify('已恢复默认缩放与位置');

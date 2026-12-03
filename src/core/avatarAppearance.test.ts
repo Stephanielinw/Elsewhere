@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {frameDraft,frameGeometry,saveFrameOnly} from './avatarAppearance';
 import {createMediaSources} from './media';
 import {avatarView} from '../avatarView';
-import {FRAME_APERTURES} from './avatarFrameFits';
+import {FRAME_APERTURES,FRAME_APERTURES_V2} from './avatarFrameFits';
 import {PRESET_AVATAR_FRAMES} from './avatarFrames';
 
 test('legacy -7 keeps the 68px picker composition and scales to small avatars without changing saved values',()=>{
@@ -78,5 +78,5 @@ test('failed image decoding does not mark the source ready and can retry without
 });
 
 test('three newly measured stable openings use alignment only for opted-in defaults',()=>{
- for(const id of ['preset_frame_010','preset_frame_041','preset_frame_132']){assert.ok(FRAME_APERTURES[id]);assert.ok(frameGeometry({frameId:id,frameLayoutVersion:1}).yPercent<0);assert.equal(frameGeometry({frameId:id}).yPercent,0);}
+ for(const id of ['preset_frame_010','preset_frame_041','preset_frame_132']){assert.ok(FRAME_APERTURES_V2[id]);assert.ok(frameGeometry({frameId:id,frameLayoutVersion:2}).yPercent<0);assert.equal(frameGeometry({frameId:id,frameLayoutVersion:1}).yPercent,0);assert.ok(Math.abs(frameGeometry({frameId:id,frameLayoutVersion:1,frameY:5}).yPercent-500/68)<1e-9);}
 });

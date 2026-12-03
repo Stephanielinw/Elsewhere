@@ -1,9 +1,9 @@
 import {findPresetFrameByIdOrUrl} from './avatarFrames';
-import {FRAME_APERTURES} from './avatarFrameFits';
+import {FRAME_APERTURES,FRAME_APERTURES_V2} from './avatarFrameFits';
 
 export interface AvatarFrameFields {
  frameId?:string;frameMediaId?:string;frameData?:string;
- frameScale?:number;frameX?:number;frameY?:number;frameLayoutVersion?:1;
+ frameScale?:number;frameX?:number;frameY?:number;frameLayoutVersion?:1|2;
 }
 export interface FrameDraft extends AvatarFrameFields {
  frameId:string;frameMediaId:string;frameData:string;frameScale:number;frameX:number;frameY:number;
@@ -16,12 +16,14 @@ export function frameDraft(owner?:AvatarFrameFields|null):FrameDraft {
  return {frameId:owner?.frameId||(hasFrame?'custom':'none'),frameMediaId:owner?.frameMediaId||'',frameData:owner?.frameData||'',
   frameScale:Math.max(.5,Math.min(3,finite(owner?.frameScale,hasFrame?1.25:DEFAULT_FRAME_SCALE)||1.25)),
   frameX:Math.max(-80,Math.min(80,finite(owner?.frameX,0))),frameY:Math.max(-80,Math.min(80,finite(owner?.frameY,0))),
-  frameLayoutVersion:owner?.frameLayoutVersion===1||!hasFrame?1:undefined};
+  frameLayoutVersion:owner?.frameLayoutVersion===2?2:owner?.frameLayoutVersion===1||!hasFrame?1:undefined};
 }
 
 export function frameGeometry(owner?:AvatarFrameFields|null){
  const draft=frameDraft(owner),preset=findPresetFrameByIdOrUrl(draft.frameId)||findPresetFrameByIdOrUrl(draft.frameData);
- const fit=draft.frameLayoutVersion===1&&preset&&(!draft.frameData||draft.frameData===preset.url)?FRAME_APERTURES[preset.id]:undefined;
+ const fit=draft.frameLayoutVersion&&preset&&(!draft.frameData||draft.frameData===preset.url)
+  ? (draft.frameLayoutVersion===2?FRAME_APERTURES_V2[preset.id]:undefined)||FRAME_APERTURES[preset.id]
+  : undefined;
  // Old values are logical pixels of the original 68px picker, never device pixels.
  return {scale:draft.frameScale,xPercent:(draft.frameX+(fit?.[0]||0)*draft.frameScale/DEFAULT_FRAME_SCALE)*100/68,
   yPercent:(draft.frameY+(fit?.[1]||0)*draft.frameScale/DEFAULT_FRAME_SCALE)*100/68};

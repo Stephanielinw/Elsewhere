@@ -417,7 +417,7 @@ export interface RoleData {
   frameScale?: number;
   frameX?: number;
   frameY?: number;
-  frameLayoutVersion?: 1;
+  frameLayoutVersion?: 1|2;
   /** Retired input configuration: preserved on the device without interpretation. */
   preset: unknown;
   chats: ChatMessage[];
@@ -463,7 +463,7 @@ export interface UserProfileData {
   frameScale?: number;
   frameX?: number;
   frameY?: number;
-  frameLayoutVersion?: 1;
+  frameLayoutVersion?: 1|2;
 }
 
 export interface FocusMoment {

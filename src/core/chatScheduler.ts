@@ -48,7 +48,7 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
   if(roleFrozen(r,now))return false;
   const state=chatTiming(r),ids=validIds(r,state.pending);
   let changed=ids.length!==state.pending.length;state.pending=ids;
-  if(!ids.length){if(state.replyDueAt!==undefined||state.round){delete state.replyDueAt;delete state.round;delete state.paceActivityKey;changed=true;}return changed;}
+  if(!ids.length){if(state.reopenRetry){delete state.reopenRetry;changed=true;}if(state.replyDueAt!==undefined||state.round){delete state.replyDueAt;delete state.round;delete state.paceActivityKey;changed=true;}return changed;}
   if(state.round&&!state.round.locked&&now>=state.quietUntil){state.round.locked=true;changed=true;}
   if(state.focused||chatSceneEntry(state)){if(state.replyDueAt!==state.quietUntil){state.replyDueAt=state.quietUntil;changed=true;}return changed;}
   if(now>=state.quietUntil && state.replyDueAt===undefined){state.replyDueAt=state.quietUntil+Math.max(0,delay(state.quietUntil));changed=true;}
@@ -57,7 +57,7 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
 // Re-evaluate a waiting normal round only when its trusted activity changes.
 export function refreshChatPace(r:RoleData,at:number,plan:(anchor:number,at:number)=>{key:string;dueAt:number}):boolean {
  const s=chatTiming(r);
- if(!s.pending.length||s.focused||chatSceneEntry(s)||s.blocked||s.inFlight)return false;
+ if(!s.pending.length||s.focused||chatSceneEntry(s)||s.blocked||s.inFlight||s.reopenRetry?.state==='armed')return false;
  const next=plan(s.quietUntil,at);
  if(s.paceActivityKey===next.key)return false;
  // Initial legacy schedules are recalculated once. Later changes use the actual transition time.
@@ -74,6 +74,7 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
   if(roleFrozen(r,now))return null;
   const state=chatTiming(r);
   if(state.inFlight||state.blocked==='failed'||r.scene||r.play||!state.pending.length)return null;
+  if(state.reopenRetry?.state==='armed'&&now<(state.reopenRetry.notBefore??0))return null;
   if(immediate?state.round?.phoneAttempted:state.replyDueAt===undefined||now<Math.max(state.quietUntil,state.replyDueAt))return null;
   if(!ready){state.blocked='api';return null;}
   delete state.blocked;delete state.error;
@@ -81,8 +82,8 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
   if(!sources.length)return null;
   if(immediate&&remoteOnly(r))return null;
   const entry=remoteOnly(r)?undefined:immediate?'immediate':chatSceneEntry(state);
-  const batch:ChatBatch={id:makeUid('chat-batch'),roundId:state.round?.id||makeUid('chat-round'),...(entry?{entry}:{}),roleId:r.id,generation:++state.generation,sources:structuredClone(sources),quietUntil:state.quietUntil,replyDueAt:state.replyDueAt??state.quietUntil,revisionKey:chatRevisionKey(r),sceneId:null,playId:null};
-  state.inFlight=batch;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.paceActivityKey;delete state.round;
+  const batch:ChatBatch={id:makeUid('chat-batch'),...(!entry&&state.reopenRetry?.state==='armed'?{reopenRetried:true as const}:{}),roundId:state.round?.id||makeUid('chat-round'),...(entry?{entry}:{}),roleId:r.id,generation:++state.generation,sources:structuredClone(sources),quietUntil:state.quietUntil,replyDueAt:state.replyDueAt??state.quietUntil,revisionKey:chatRevisionKey(r),sceneId:null,playId:null};
+  state.inFlight=batch;delete state.reopenRetry;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.paceActivityKey;delete state.round;
   return batch;
 }
 export function chatBatchValid(r:RoleData,batch:ChatBatch):boolean {
@@ -100,18 +101,32 @@ function restoreSources(r:RoleData,batch:ChatBatch):void {
   state.round={id:batch.roundId||batch.id,locked:true,...(batch.entry?{entry:batch.entry}:{phoneAttempted:true})};
   delete state.inFlight;
 }
-export function failChatBatch(r:RoleData,batch:ChatBatch,error:string):void {
+export type PhoneReopenRecovery = {notBefore?:number};
+export function failChatBatch(r:RoleData,batch:ChatBatch,error:string,recovery?:PhoneReopenRecovery):void {
   if(chatTiming(r).inFlight?.id!==batch.id)return;
+  const valid=batch.sources.every(source=>sourceStillValid(r,source));
   restoreSources(r,batch);const state=chatTiming(r);state.blocked='failed';state.error=error;
+  delete state.reopenRetry;
+  if(recovery&&valid&&!batch.entry&&!batch.reopenRetried)state.reopenRetry={...recovery,state:'ready'};
 }
-export function recoverChatTiming(r:RoleData):void {
-  if(!r.chatTiming?.inFlight)return;
-  const batch=r.chatTiming.inFlight;
-  failChatBatch(r,batch,batch.entry?'线下请求尚未发送。原消息已保存，可继续本轮。':'上次请求被刷新中断，请检查连接后重试。');r.chatTiming.generation++;
+export function recoverChatTiming(r:RoleData,reopenPhone=false):void {
+  const state=r.chatTiming;if(!state)return;
+  const batch=state.inFlight;
+  if(batch){
+    // A queued, confirmed reply already saved the response; never call for it again.
+    if(r.pendingReplies?.some(job=>job.chatBatchId===batch.id))delete state.inFlight;
+    else failChatBatch(r,batch,batch.entry?'线下请求尚未发送。原消息已保存，可继续本轮。':'上次回复被中断。原消息已保存，重试可能再次计费。',reopenPhone?{}:undefined);
+    state.generation++;
+  }
+  if(!reopenPhone||state.blocked!=='failed'||state.reopenRetry?.state!=='ready'||!validIds(r,state.pending).length||r.scene||r.play||roleFrozen(r)||chatSceneEntry(state))return;
+  state.reopenRetry.state='armed';delete state.blocked;delete state.error;
 }
-export function retryChatTiming(r:RoleData):void { const state=chatTiming(r);delete state.blocked;delete state.error; }
+export function retryChatTiming(r:RoleData):void {
+  const state=chatTiming(r);delete state.blocked;delete state.error;delete state.reopenRetry;
+}
 export function reviseChatTiming(r:RoleData,at:number,editedOrWithdrawnId?:string):void {
   const state=chatTiming(r);
+  delete state.reopenRetry;
   if(editedOrWithdrawnId){
     // The interrupted batch may already have been billed. Keep only separately queued sends.
     delete state.inFlight;

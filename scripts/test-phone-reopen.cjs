@@ -1,0 +1,92 @@
+'use strict';
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+const dist=path.resolve(__dirname,'../dist');
+const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg'};
+const endpoint='https://phone-reopen-fixture.invalid/v1',store='elsewhere-v01';
+const server=http.createServer((req,res)=>{
+ const pathname=new URL(req.url,'http://localhost').pathname;
+ if(pathname==='/seed')return res.end('<!doctype html><title>Local fixture state</title>');
+ const served=pathname.startsWith('/Elsewhere/')?pathname.slice('/Elsewhere'.length):pathname;
+ const source=path.join(dist,served==='/'?'index.html':served);
+ if(!source.startsWith(dist+path.sep)||!fs.existsSync(source)||!fs.statSync(source).isFile()){res.writeHead(404);return res.end();}
+ res.setHeader('Content-Type',mime[path.extname(source)]||'application/octet-stream');fs.createReadStream(source).pipe(res);
+});
+(async()=>{
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const {defaults,createRole}=await import('../src/core/defaults.ts');
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
+ try{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  const wires=[],errors=[],outside=[];
+  let releaseFirst,responseStatus=503;
+  const held=new Promise(resolve=>{releaseFirst=resolve;});
+  await ctx.route('**/*',async route=>{
+   const req=route.request();
+   if(req.url().startsWith(origin+'/'))return route.continue();
+   if(req.url()!==endpoint+'/chat/completions'){outside.push(req.url());return route.abort();}
+   const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST','access-control-allow-headers':'*'};
+   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+   wires.push(req.postDataJSON().messages.map(m=>m.content).join('\n'));
+   if(wires.length===1)await held;
+   const text=wires.length===1?'不得归档的迟到回复':'这是手动重试的回复';
+   await route.fulfill({status:responseStatus,headers,json:{choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]})},finish_reason:'stop'}]}}).catch(()=>{});
+  });
+  // Provider and test browser deliberately ignore local abort for the first
+  // phone request. Local deadline/state still must not archive its late data.
+  await ctx.addInitScript(endpoint=>{
+   const original=window.fetch.bind(window);
+   window.fetch=(url,init)=>String(url)===endpoint+'/chat/completions'
+    ?original(url,{...init,signal:undefined}):original(url,init);
+  },endpoint);
+  const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin+'/seed');await page.clock.install();
+  const seed=defaults(),now=Date.now();
+  const role=(id)=>{const r=createRole(id,'','职业','谨慎','旧城');r.id=id;r.firstMessageState={status:'ready',updatedAt:now};r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};r.diaryMode='off';r.events=[];r.chats=[];r.diaries=[];return r;};
+  seed.roles=[role('owner-a'),role('owner-b')];seed.selected=null;
+  seed.settings={...seed.settings,mode:'api',endpoint,model:'fixture',autonomousLife:false,proactiveMode:'off'};
+  await page.evaluate(({seed,endpoint,store})=>{
+   localStorage.setItem(store,JSON.stringify(seed));
+   localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'fixture'}));
+  },{seed,endpoint,store});
+  const wait=async(fn,label)=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,50));}throw Error(label);};
+  const snapshot=()=>page.evaluate(store=>JSON.parse(localStorage.getItem(store)).roles,store);
+  const ready=()=>page.locator('#app[data-storage-state=ready][data-write-access=writer]').waitFor();
+  const chat=async()=>{
+   if(await page.locator('#message-input').count())return;
+   const card=page.locator('[data-action=enter][data-id=owner-a]');
+   if(await card.count())await card.click();
+   await page.locator('[data-action=openconversation]').click();
+  };
+  await page.goto(origin+'/Elsewhere/');await ready();await chat();
+  await page.locator('#message-input').fill('REOPEN_TEST 这条原话只发送一次');
+  await page.locator('#message-form .send-btn').click();
+  await page.clock.fastForward(65000);
+  await wait(()=>wires.length===1,'initial send');
+  await page.clock.fastForward(95000);
+  await wait(async()=>(await snapshot())[0].chatTiming.blocked==='failed','timeout pause');
+  responseStatus=200;releaseFirst();
+  await page.waitForTimeout(200);
+  assert.equal(wires.length,1,'no immediate retry');
+  assert.ok(!(await snapshot())[0].chats.some(m=>m.speaker==='char'),'late response was not archived');
+  responseStatus=503;
+  await page.reload();await ready();
+  await wait(()=>wires.length===2,'automatic retry on reopen');
+  await wait(async()=>(await snapshot())[0].chatTiming.blocked==='failed','retry pause');
+  await page.reload();await ready();await page.clock.fastForward(4000);
+  await page.waitForTimeout(200);assert.equal(wires.length,2,'one automatic attempt per pending batch');
+  await chat();
+  await page.locator('.chat-error-notice summary').click();
+  responseStatus=200;
+  await page.locator('[data-action=retrychatbatch]').click();
+  await wait(()=>wires.length===3,'manual retry');
+  await page.clock.fastForward(4000);
+  await wait(async()=>(await snapshot())[0].chats.some(m=>m.speaker==='char'&&m.text.includes('手动重试')),'manual response saved');
+  for(const wire of wires)assert.match(wire,/REOPEN_TEST/);
+  assert.equal((await snapshot())[0].chats.filter(m=>m.speaker==='me').length,1);
+  assert.equal((await snapshot())[1].chats.length,0);assert.deepEqual(errors,[]);assert.deepEqual(outside,[]);
+  console.log('PASS 390px phone: late response discarded, reopen one attempt, continued failure stopped, original message reused on explicit retry.');
+  console.log(JSON.stringify({passed:1,posts:wires.length}));
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.close());

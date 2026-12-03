@@ -2,7 +2,7 @@ import type {AppData,ChatBatch,RoleData} from './types';
 import {compileNativeConversation,compileOpeningPrompt,type NativePromptOptions} from './prompt';
 import {requestMessages} from './conversationPrompt';
 import {getActiveMessages,prepareRegenerateReply} from './revisions';
-import {sourceStillValid} from './chatScheduler';
+import {sourceStillValid,type PhoneReopenRecovery} from './chatScheduler';
 
 export function compileChatBatchPrompt(data:AppData,r:RoleData,batch:ChatBatch,at:number,options:NativePromptOptions={}) {
   if(r.id!==batch.roleId||!batch.sources.length||!batch.sources.every(source=>sourceStillValid(r,source)))throw new Error('聊天来源已变化');
@@ -15,8 +15,23 @@ export function compileChatBatchPrompt(data:AppData,r:RoleData,batch:ChatBatch,a
   return compileNativeConversation(data,copy,'chat',input,{...options,usePhoneTextPreset:true,isFocused:false,nowTs:at,currentInputs:batch.sources});
 }
 export function buildChatBatchMessages(data:AppData,r:RoleData,batch:ChatBatch,at:number,options:NativePromptOptions={}):{role:string;content:string}[]{return requestMessages(compileChatBatchPrompt(data,r,batch,at,options));}
+class PhoneHttpError extends Error {
+  constructor(readonly status:number,readonly retryAfter:string|null){
+    super(`回复请求失败（HTTP ${status}）`);
+  }
+}
+export function phoneReopenRecovery(error:unknown,dispatched:boolean,now:number):PhoneReopenRecovery|undefined {
+  if(!dispatched)return;
+  if(error instanceof PhoneHttpError){
+    if(![408,429,500,502,503,504,529].includes(error.status))return;
+    const raw=error.retryAfter?.trim()||'';
+    const at=/^\d+$/.test(raw)?now+Number(raw)*1000:raw?Date.parse(raw):NaN;
+    return Number.isSafeInteger(at)&&at>now?{notBefore:at}:{};
+  }
+  if(error instanceof TypeError||error instanceof DOMException&&error.name==='TimeoutError')return {};
+}
 export async function readChatResponseBody(response:Response):Promise<unknown> {
-  if(!response.ok)throw new Error(`回复请求失败（HTTP ${response.status}）`);
+  if(!response.ok)throw new PhoneHttpError(response.status,response.headers?.get?.('Retry-After')||null);
   try{return await response.json();}catch{throw new Error('回复不是有效 JSON');}
 }
 export function parseChatResponse(body:unknown,allowOptionalTruncation=false):string {

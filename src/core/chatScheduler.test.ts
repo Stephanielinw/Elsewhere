@@ -156,3 +156,56 @@ test('ALIGN-11: pending schedule persists before quiet time and release never ad
  assert.equal(chatTiming(copy).replyDueAt,end+60000);
  assert.ok(claimChatBatch(copy,end+60000,true));
 });
+
+test('ALIGN-22: a transient phone failure waits on the current page and can recover once on reopening',()=>{
+ const r=fixture();setChatFocused(r,true);send(r,'A',0);prepareChatDue(r,60000,()=>0);
+ const original=claimChatBatch(r,60000,true)!;
+ failChatBatch(r,original,'模拟超时',{notBefore:80000});
+ assert.equal(claimChatBatch(r,100000,true),null);
+ const reopened=structuredClone(r);recoverChatTiming(reopened,true);
+ assert.equal(claimChatBatch(reopened,79999,true),null);
+ const recovered=claimChatBatch(reopened,80000,true)!;
+ assert.deepEqual(recovered.sources.map(x=>x.id),['A']);
+ assert.notEqual(recovered.id,original.id);assert.equal(completeChatBatch(reopened,original),false);
+ failChatBatch(reopened,recovered,'仍超时',{});
+ recoverChatTiming(reopened,true);
+ assert.equal(claimChatBatch(reopened,100000,true),null);
+ assert.deepEqual(chatTiming(reopened).pending,['A']);
+ retryChatTiming(reopened);assert.ok(claimChatBatch(reopened,100000,true));
+});
+
+test('ALIGN-22: reopening rescues an interrupted ordinary batch, not a known hard failure or a scene',()=>{
+ const r=fixture();send(r,'A',0);prepareChatDue(r,60000,()=>0);const first=claimChatBatch(r,60000,true)!;
+ const hard=structuredClone(r);failChatBatch(hard,first,'配置错误');recoverChatTiming(hard,true);
+ assert.equal(claimChatBatch(hard,100000,true),null);
+ const scene=structuredClone(r);scene.chatTiming!.inFlight!.entry='scheduled';recoverChatTiming(scene,true);
+ assert.equal(claimChatBatch(scene,100000,true),null);
+ const role=structuredClone(r);recoverChatTiming(role,true);
+ const next=claimChatBatch(role,100000,true)!;assert.equal(next.sources[0].id,'A');assert.equal(completeChatBatch(role,first),false);
+ const secondReopen=structuredClone(role);recoverChatTiming(secondReopen,true);
+ assert.equal(claimChatBatch(secondReopen,100000,true),null);
+});
+
+test('ALIGN-22: only retryable transport failures are eligible, respecting provider Retry-After',async()=>{
+ const {phoneReopenRecovery}=await import('./chatBatchPrompt');
+ assert.equal(phoneReopenRecovery(new TypeError('fetch failed'),false,1000),undefined);
+ assert.deepEqual(phoneReopenRecovery(new TypeError('fetch failed'),true,1000),{});
+ assert.deepEqual(phoneReopenRecovery(new DOMException('timeout','TimeoutError'),true,1000),{});
+ assert.equal(phoneReopenRecovery(new DOMException('stop','AbortError'),true,1000),undefined);
+ const error=async(status:number,after='')=>readChatResponse(new Response('{}',{status,headers:{'Retry-After':after}})).catch(e=>e);
+ assert.deepEqual(phoneReopenRecovery(await error(429,'60'),true,1000),{notBefore:61000});
+ assert.deepEqual(phoneReopenRecovery(await error(503),true,1000),{});
+ assert.equal(phoneReopenRecovery(await error(401),true,1000),undefined);
+ assert.equal(phoneReopenRecovery(new Error('回复格式无效'),true,1000),undefined);
+});
+
+test('ALIGN-22: a persisted response or invalid source is never automatically dispatched again',()=>{
+ const r=fixture();setChatFocused(r,true);send(r,'A',0);prepareChatDue(r,60000,()=>0);
+ const claimed=claimChatBatch(r,60000,true)!;
+ const saved=structuredClone(r);
+ saved.pendingReplies=[{id:'already-saved',chatBatchId:claimed.id,replyTo:'A',bubbles:['已有回复'],dueAt:70000,sources:claimed.sources}];
+ recoverChatTiming(saved,true);
+ assert.equal(claimChatBatch(saved,100000,true),null);assert.equal(saved.pendingReplies.length,1);
+ r.chats[0].text='已修改';recoverChatTiming(r,true);
+ assert.equal(claimChatBatch(r,100000,true),null);
+});

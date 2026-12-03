@@ -234,6 +234,7 @@ export interface PlayData {
 export interface ChatBatch {
   id: string;
   roundId?: string;
+  reopenRetried?: true;
   entry?: 'scheduled' | 'immediate';
   roleId: string;
   generation: number;
@@ -256,6 +257,7 @@ export interface ChatTimingState {
   paceActivityKey?: string;
   inFlight?: ChatBatch;
   blocked?: 'api' | 'failed';
+  reopenRetry?: {state:'ready'|'armed';notBefore?:number};
   error?: string;
 }
 

@@ -36,7 +36,7 @@ import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
 import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
-import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponse,readChatResponseBody} from './core/chatBatchPrompt';
+import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
 import {preparePersonalReply,splitPersonalReply,applyPersonalReply,personalTicketValid,collectRoleLife} from './core/roleLife';
@@ -1767,25 +1767,25 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       });document.body.append(dialog);dialog.showModal();
     });
   }
-  async function compileRequest(r:RoleData,kind:'chat'|'scene'|'play'|'intermission',build:(options:RequestPromptOptions)=>ConversationCompilation,valid:()=>boolean,novel?:{signal:AbortSignal;stage?:(phase:NovelPhase)=>void}){
+  async function compileRequest(r:RoleData,kind:'chat'|'scene'|'play'|'intermission',build:(options:RequestPromptOptions)=>ConversationCompilation,valid:()=>boolean,scoped?:{signal:AbortSignal;stage?:(phase:NovelPhase)=>void}){
     if(roleFrozen(r))throw Error('角色休眠中，请先解除冻结');
     if(kind==='scene'&&remoteOnly(r))throw Error('当前仅限线上互动');
     while(true){
       const mode=kind==='scene'?'meeting':kind==='play'?'theatre':kind;
-      novel?.stage?.('preparing');
-      const snapshot=novel?await readModelBeforeDeadline(signal=>loadRequestPreset(mode,r.id,signal),novel.signal,false,30_000):await loadRequestPreset(mode,r.id);
-      novel?.stage?.('compiling');
+      scoped?.stage?.('preparing');
+      const snapshot=scoped?await readModelBeforeDeadline(signal=>loadRequestPreset(mode,r.id,signal),scoped.signal,false,30_000):await loadRequestPreset(mode,r.id);
+      scoped?.stage?.('compiling');
       if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
       try{
         const compileStarted=performance.now();
         const compilation=build({profile:snapshot.profile,preset:snapshot.preset,presetId:snapshot.actualPresetId,elsewherePreset:snapshot.elsewherePreset});
-        if(novel?.stage)syslog('novel-lifecycle','预设编译完成',{roleId:null,mode:kind,compileMs:Math.round(performance.now()-compileStarted),promptMessages:compilation.messages.length,estimatedInputTokens:estimateTextTokens(compilation.messages.map(m=>m.content).join('\n')),requestedCharacters:snapshot.profile.length.max,presetId:snapshot.actualPresetId});
+        if(scoped?.stage)syslog('novel-lifecycle','预设编译完成',{roleId:null,mode:kind,compileMs:Math.round(performance.now()-compileStarted),promptMessages:compilation.messages.length,estimatedInputTokens:estimateTextTokens(compilation.messages.map(m=>m.content).join('\n')),requestedCharacters:snapshot.profile.length.max,presetId:snapshot.actualPresetId});
         promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r))}:{})});
         const messages=requestMessages(compilation);
         if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
         return messages;
       }catch(error){
-        if(novel||!(error instanceof ConversationCompileError))throw error;
+        if(scoped||!(error instanceof ConversationCompileError))throw error;
         const action=await promptRecovery(error);if(action==='cancel')throw new Error('Prompt 编译未完成，请在预设 App 检查配置；原消息保留');
       }
     }
@@ -1814,10 +1814,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function runChatBatch(r:RoleData,batch:ChatBatch):Promise<void> {
+    let dispatched=false,responseReceived=false;const pageEpoch=modelPageEpoch;
     const controller=new AbortController();activeChatRequests.set(r.id,controller);
     try{
       const compiled:{value?:ConversationCompilation}={};
-      const messages=await compileRequest(r,'chat',options=>{const result=compileChatBatchPrompt(data,r,batch,now(),options);compiled.value=result;return result;},()=>data.roles.includes(r)&&chatBatchValid(r,batch));
+      const messages=await compileRequest(r,'chat',options=>{const result=compileChatBatchPrompt(data,r,batch,now(),options);compiled.value=result;return result;},()=>data.roles.includes(r)&&chatBatchValid(r,batch),batch.reopenRetried?{signal:controller.signal}:undefined);
       let prepared:Awaited<ReturnType<typeof prepareSceneReply>>|undefined;
       if(!r.scene&&!r.play&&compiled.value){const at=now(),context=buildNativeContext(data,r,'chat','',{nowTs:at,currentInputs:batch.sources});prepared=await prepareSceneReply(r,data.user,createSceneObservation(r,context),compiled.value,{requestId:batch.id,now:at,inputIds:batch.sources.map(m=>m.id)});}
       if(!data.roles.includes(r)||!chatBatchValid(r,batch))return;
@@ -1828,7 +1829,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const contextual=freezeText?[{role:'system',content:freezeText},...initial]:initial;
       const personal=preparePersonalReply(r,contextual,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
       const timeline=prepareTimeline(data,r,now(),batch.id,'chat');
-      const privateReply=splitTimelineReply(await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',undefined,timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal));
+      const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal);
+      responseReceived=true;
+      const privateReply=splitTimelineReply(raw);
       const extracted=splitSceneReply(privateReply.text),text=extracted.text;
       if(!data.roles.includes(r)||!chatBatchValid(r,batch)){
         if(r.chatTiming?.inFlight?.id===batch.id){reviseChatTiming(r,now());save();}
@@ -1844,8 +1847,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       deliverPending(r);
     }catch(error){
       if(data.roles.includes(r)&&r.chatTiming?.inFlight?.id===batch.id){
-        const reason=error instanceof Error && error.name!=='AbortError'?error.message:'回复请求已中断，请重试';
-        failChatBatch(r,batch,reason);save();
+        const recover=!responseReceived&&chatBatchValid(r,batch)
+          ?error instanceof DOMException&&error.name==='AbortError'&&pageEpoch!==modelPageEpoch?{}:phoneReopenRecovery(error,dispatched,now())
+          :undefined;
+        const reason=(error instanceof Error&&error.name!=='AbortError'?error.message:'回复请求已中断，请重试')
+          +(recover&&dispatched?' 原消息已保存，重试可能再次计费。':'');
+        failChatBatch(r,batch,reason,recover);save();
       }
     }finally{
       if(activeChatRequests.get(r.id)===controller){activeChatRequests.delete(r.id);chatTyping.delete(r.id);}
@@ -1968,13 +1975,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(!saveSession.current())return;
     const backstage=role()?.play,queue=backstage?.intermissionQueue;
     if(view==='intermission'&&!document.hidden&&backstage?.paused&&Array.isArray(queue?.ids)&&queue.ids.length&&!queue.blocked&&queue.dueAt<=now())void requestIntermissionReply(false);
+    // Like Parallel, reopening can drain overdue retries without sending a burst.
+    let reopenedCount=data.roles.filter(r=>r.chatTiming?.inFlight?.reopenRetried).length;
     for(const r of data.roles){
       if(roleFrozen(r)||!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
       refreshChatPace(r,at,(anchor,when)=>paceDelay(r,anchor,when));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
-      const batch=activeChatRequests.has(r.id)||isRoleInActiveFocus(r)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
+      const awaitingReopen=r.chatTiming.reopenRetry?.state==='armed'&&(document.hidden||modelPageHidden||reopenedCount>=2);
+      const batch=awaitingReopen||activeChatRequests.has(r.id)||isRoleInActiveFocus(r)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
         ?null:claimChatBatch(r,at,Boolean(token.trim())&&canUseRealModel(data.settings));
       if(JSON.stringify(r.chatTiming)!==JSON.stringify(before)){
         if(!save()){
@@ -1986,7 +1996,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(view==='chat'&&role()?.id===r.id)patchDynamicRegionsOnTick();
       }
       if(batch?.entry)void runMeetingRound(r,batch);
-      else if(batch)void runChatBatch(r,batch);
+      else if(batch){if(batch.reopenRetried)reopenedCount++;void runChatBatch(r,batch);}
     }
   }
 
@@ -8445,7 +8455,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     pumpFreezeDeadlines(false);
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
-      recoverChatTiming(roleItem);
+      recoverChatTiming(roleItem,true);
       recoverProactive(roleItem);
       syncRoleDiaryTasks(roleItem, data.settings, now(), { resetGenerating: true,zone:activeWorldZone() });
     }

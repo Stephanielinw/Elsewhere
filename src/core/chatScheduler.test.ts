@@ -209,3 +209,17 @@ test('ALIGN-22: a persisted response or invalid source is never automatically di
  r.chats[0].text='已修改';recoverChatTiming(r,true);
  assert.equal(claimChatBatch(r,100000,true),null);
 });
+
+test('ALIGN-22: new writer or history navigation does not replay an ambiguous already-dispatched request',()=>{
+ const r=fixture();setChatFocused(r,true);send(r,'A',0);prepareChatDue(r,60000,()=>0);
+ const first=claimChatBatch(r,60000,true)!;
+ const newWriter=structuredClone(r);recoverChatTiming(newWriter,true,false);
+ assert.deepEqual(chatTiming(newWriter).pending,['A']);
+ assert.equal(claimChatBatch(newWriter,100000,true),null);
+ const changed=structuredClone(r);changed.chatTiming!.generation++;
+ recoverChatTiming(changed,true,true);
+ assert.equal(claimChatBatch(changed,100000,true),null);
+ const failed=structuredClone(r);failChatBatch(failed,first,'已确认的网络错误',{});
+ recoverChatTiming(failed,true,false);
+ assert.ok(claimChatBatch(failed,100000,true),'fresh page can retry a confirmed transient error');
+});

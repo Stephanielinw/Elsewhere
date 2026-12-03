@@ -8453,9 +8453,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(interrupted?.studyRoom&&interrupted.status==='running')checkStudyDeparture(Math.min(Date.now(),interrupted.studyRoom.checkpointAt));
     if((activeFocus()?.studyRoom||focusSettlementModalSessionId)&&data.selected)view='focus';
     pumpFreezeDeadlines(false);
+    const nav=(performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined)?.type;
     for (const roleItem of data.roles) {
       recoverCalls(roleItem);
-      recoverChatTiming(roleItem,true);
+      // A fresh writer may be taking over while another tab's provider is still working.
+      recoverChatTiming(roleItem,nav!=='back_forward',nav==='reload');
       recoverProactive(roleItem);
       syncRoleDiaryTasks(roleItem, data.settings, now(), { resetGenerating: true,zone:activeWorldZone() });
     }

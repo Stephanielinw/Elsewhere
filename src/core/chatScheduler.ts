@@ -109,15 +109,16 @@ export function failChatBatch(r:RoleData,batch:ChatBatch,error:string,recovery?:
   delete state.reopenRetry;
   if(recovery&&valid&&!batch.entry&&!batch.reopenRetried)state.reopenRetry={...recovery,state:'ready'};
 }
-export function recoverChatTiming(r:RoleData,reopenPhone=false):void {
+export function recoverChatTiming(r:RoleData,reopenPhone=false,replayInterrupted=reopenPhone):void {
   const state=r.chatTiming;if(!state)return;
   const batch=state.inFlight;
   if(batch){
     // A queued, confirmed reply already saved the response; never call for it again.
     if(r.pendingReplies?.some(job=>job.chatBatchId===batch.id))delete state.inFlight;
-    else failChatBatch(r,batch,batch.entry?'线下请求尚未发送。原消息已保存，可继续本轮。':'上次回复被中断。原消息已保存，重试可能再次计费。',reopenPhone?{}:undefined);
+    else failChatBatch(r,batch,batch.entry?'线下请求尚未发送。原消息已保存，可继续本轮。':'上次回复被中断。原消息已保存，重试可能再次计费。',reopenPhone&&replayInterrupted&&chatBatchValid(r,batch)?{}:undefined);
     state.generation++;
   }
+  if(!reopenPhone&&state.reopenRetry?.state==='armed'){state.reopenRetry.state='ready';state.blocked='failed';}
   if(!reopenPhone||state.blocked!=='failed'||state.reopenRetry?.state!=='ready'||!validIds(r,state.pending).length||r.scene||r.play||roleFrozen(r)||chatSceneEntry(state))return;
   state.reopenRetry.state='armed';delete state.blocked;delete state.error;
 }

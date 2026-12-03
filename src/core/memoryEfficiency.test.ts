@@ -62,7 +62,7 @@ test('budget selection does not conflate distinct episodic sources with identica
 test('unselected candidates are not counted injected even when a different source has identical body',()=>{
  const {data,r}=fixture();for(let i=0;i<8;i++)message(r,'copy'+i,'char','修复需要慢慢来。',at-200000+i);oldHistory(r);
  const ctx=buildNativeContext(data,r,'chat','修复',{nowTs:at}),comp=compileNativeConversation(data,r,'chat','修复',{nowTs:at});const sent=comp.memorySources.filter(s=>s.id.startsWith('e-copy'));
- assert.equal(sent.length,3);assert.ok(ctx.facts.filter(s=>s.id.startsWith('e-copy')).length>3);assert.ok(!comp.memorySources.some(s=>s.id==='e-copy0'));
+ assert.equal(sent.length,3);assert.equal(ctx.facts.filter(s=>s.id.startsWith('e-copy')).length,3);assert.ok(ctx.native?.memoryTrace?.some(t=>t.id==='e-copy0'&&t.reason==='outside-retrieval-budget'));assert.ok(!comp.memorySources.some(s=>s.id==='e-copy0'));
 });
 
 test('compaction retains custom rules, quotations, source invalidation and role isolation',()=>{

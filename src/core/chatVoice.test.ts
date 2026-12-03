@@ -27,8 +27,12 @@ test('deduplication retains older unshown messages, distinct summaries and same-
  f.r.chats.pop();f.r.chats.push({id:'unshown-source',speaker:'char',text:shown.m.text,at:at-49000});
  for(let i=0;i<30;i++)f.r.chats.push({id:'recent-'+i,speaker:'me',text:'近期'+i,at:at-900+i,status:'active'});
  f.r.chats.push(shown.m);f.r.events.push({...shown.e,id:'summary',detail:'这一事件带有独立摘要信息'},{...shown.e,id:'another-source',messageId:'unshown-source',at:at-49000}, {...shown.e,id:'relationship-fact',kind:'relationship'});
- const ctx=buildNativeContext(f.data,f.r,'chat','',{nowTs:at});assert.ok(!ctx.history.some(m=>m.id===old.m.id));
- for(const id of [old.e.id,'summary','another-source','relationship-fact'])assert.ok(ctx.facts.some(e=>e.id===id),id);assert.ok(!ctx.facts.some(e=>e.id===shown.e.id));
+ const quiet=buildNativeContext(f.data,f.r,'chat','',{nowTs:at});assert.ok(!quiet.history.some(m=>m.id===old.m.id));
+ assert.ok(!quiet.facts.some(e=>['summary','another-source',old.e.id].includes(e.id)));
+ const relevant=buildNativeContext(f.data,f.r,'chat','记得未展示但重要的旧消息和独立摘要信息吗',{nowTs:at});
+ for(const id of [old.e.id,'summary'])assert.ok(relevant.facts.some(e=>e.id===id),id);
+ const same=buildNativeContext(f.data,f.r,'chat','你记得同文不同来源吗',{nowTs:at});
+ for(const id of ['another-source','relationship-fact'])assert.ok(same.facts.some(e=>e.id===id),id);assert.ok(!same.facts.some(e=>e.id===shown.e.id));
 });
 
 test('source projection retains existing permission, time, revision and theatre boundaries',()=>{

@@ -1,3 +1,4 @@
+import type {RecallQuery} from './relevantRecall';
 import {callLabel,currentCall} from './phoneCall';
 import {timelineState} from './worldTimeline';
 import type {RoleData} from './types';
@@ -18,7 +19,7 @@ export function roleCurrentState(r:RoleData,at:number,life=collectRoleLife(r,at)
  const records=[...life.events.map(e=>({at:e.lifeRecord?.until??e.at,label:e.title,where:life.historicalProfileEventIds.has(e.id)?'':e.where||'',sourceId:e.id})),...scenes.filter(s=>scenes.filter(x=>x.id===s.id).length===1&&s.startedAt<=at&&sceneMessagesAt(r,s.messages,at).some(m=>m.speaker!=='note'&&m.kind!=='play')&&(s.endedAt!==undefined||lastAttendanceEnd(s)!==undefined)).map(s=>({at:s.endedAt??lastAttendanceEnd(s)!,label:s.endedAt?'与你见面':'见面暂歇',where:s.locationEvidence||s.agreement?scenePlaceAt(r,s,at):s.where,sourceId:s.id})),...plays.filter(p=>p.startedAt<=at&&stageMessagesAt([...p.messages,...(p.intermissionMessages||[])],at).length&&(p.endedAt!==undefined||lastAttendanceEnd(p)!==undefined)).map(p=>({at:p.endedAt??lastAttendanceEnd(p)!,label:'排演《'+p.title+'》',where:'',sourceId:p.id}))].filter(e=>e.at<=at&&at-e.at<=86400000).sort((a,b)=>b.at-a.at);
  const latest=records[0];return latest?{kind:'recent' as const,label:'最近：'+latest.label,where:latest.where?latest.where+'（当时）':'地点尚未确认',sourceId:latest.sourceId,at:latest.at}:observed;
 }
-interface EpisodeOptions {excludeStage?:string;since?:number;excludeMessageIds?:ReadonlySet<string>;preferredPlayId?:string;phoneRelevantOnly?:boolean}
+interface EpisodeOptions {excludeStage?:string;since?:number;excludeMessageIds?:ReadonlySet<string>;preferredPlayId?:string;phoneRelevantOnly?:boolean;recall?:RecallQuery;zone?:string}
 /** One role-owned four-layer view. Mode adapters cannot create competing histories. */
 export function readRoleMemory(r:RoleData,at:number,query='',options:EpisodeOptions={}){
  const declarations=compactRoleMemory(r,at),life=collectRoleLife(r,at),episodes=experienceContext(r,query,at,declarations.supersededSources,{...options,includePerformance:true}),state=roleCurrentState(r,at,life);

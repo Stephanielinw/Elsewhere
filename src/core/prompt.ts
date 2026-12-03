@@ -8,7 +8,8 @@ import {nativeBubbleRule,projectChatVoiceProfile,chatVoiceChoice} from './chatVo
 import {personalContext,collectRoleLife,personalDiaries} from './roleLife';
 import {projectRoleMemory,projectedUserFields,memoryFactText,eventSourceValid,relationshipContext,memoryMessageIndex,memoryRuleConflicts,compactRoleMemory} from './memory';
 import {readRoleMemory,roleMemoryText,roleCurrentState} from './roleMemoryView';
-import {asksPastExperience,memoryRelevance,memoryExcerpt,selectMemoryItems} from './contextBudget';
+import {asksPastExperience,memoryExcerpt,selectMemoryItems} from './contextBudget';
+import {recallScore,recallTopic,scopedRecallQuery,speculativeRecall,withheldRecallSources} from './relevantRecall';
 import {createNativeState} from './nativePrompt/preset';
 import type {NativeContext,NativeProfile,NativePreset} from './nativePrompt/types';
 import type { AppData, EventRecord, RoleData, ChatMessage } from './types';
@@ -140,17 +141,19 @@ export function buildNativeContext(
   let base = '';
   let facts = '';
   let recalled:EventRecord[]=[];
-  let episodeCandidates:EventRecord[]=[];
   const messageIndex=memoryMessageIndex(memoryRole,nowTs);
   const mode=kind==='scene'?'meeting':kind==='play'?'theatre':kind;
   const scope=kind==='play'?'play:'+r.play!.id:kind==='intermission'?'intermission:'+r.play!.id:'real:'+r.id;
   const raw=kind==='chat'?r.chats:kind==='scene'?r.scene?.messages:kind==='play'?r.play?.messages:r.play?.intermissionMessages;
   const userName=String(r.userAlias||projectedUserFields(data.user,memoryRole,nowTs,memory).find(f=>f.key==='name')?.text||'用户');
   const safeContent=(m:ChatMessage)=>formatMessageContentForModel(m,kind==='play'?r.play!.char:r.name,kind==='play'?r.play!.user:userName);
-  const recentMessages=(kind==='scene'?encounterHistory(r,raw,nowTs):stageMessagesAt(raw,nowTs)).filter(m=>m.speaker!=='note').slice(kind==='chat'&&!past?-16:-30);
+  const withheld=kind==='chat'?withheldRecallSources(memoryRole,nowTs,messageIndex):new Set<string>();
+  const recentMessages=(kind==='scene'?encounterHistory(r,raw,nowTs):stageMessagesAt(raw,nowTs)).filter(m=>m.speaker!=='note'&&!withheld.has(m.id)).slice(kind==='chat'&&!past?-16:-30);
   const inputIds=new Set((options.currentInputs||[]).map(m=>m.id));
+  const recall=kind==='chat'?scopedRecallQuery(input,phoneMessagesAt(memoryRole,nowTs).filter(m=>!withheld.has(m.id)&&!memory.supersededSources.has(m.id)),inputIds):undefined;
+  const recalledTopic=recall?recallTopic(recall):input;
   const episodeOptions={excludeStage:kind==='scene'?r.scene?.id:kind==='intermission'?r.play?.id:undefined,
-    excludeMessageIds:new Set([...inputIds,...recentMessages.flatMap(m=>m.sourceMessageId?[m.id,m.sourceMessageId]:[m.id])]),preferredPlayId:kind==='intermission'?r.play?.id:options.preferredPlayId,phoneRelevantOnly:kind==='chat'};
+    excludeMessageIds:new Set([...inputIds,...recentMessages.flatMap(m=>m.sourceMessageId?[m.id,m.sourceMessageId]:[m.id])]),preferredPlayId:kind==='intermission'?r.play?.id:options.preferredPlayId,phoneRelevantOnly:kind==='chat',recall,zone};
   const history=recentMessages.filter(m=>!inputIds.has(m.id)).map(m=>({id:m.id,role:m.speaker==='me'?'user' as const:'assistant' as const,text:safeContent(m),knownBy:[r.id],at:m.at,scope,active:true,revisionValid:true}));
   const archivedMessageIds=new Set((r.meetings||[]).flatMap(s=>s.messages.map(m=>m.id)));
   const shownPhoneSources=new Map((kind==='chat'?recentMessages:[]).map(m=>[m.id,m]));
@@ -171,14 +174,14 @@ export function buildNativeContext(
       // Only omit a verbatim record of the same visible source; summaries and facts remain candidates.
       const duplicate=e.kind==='chat'&&message&&e.detail===message.text&&e.at===message.at&&(!e.speaker||e.speaker===message.speaker)&&(!e.source||e.source==='chat');
       if(e.kind==='scene'&&(archivedMessageIds.has(e.messageId||'')||!e.messageId&&e.title==='这次见面结束'))return false;
-      if(e.kind==='life')return false; // Read trusted life once through the shared private projection.
+      if(e.kind==='life'||kind==='chat'&&(Boolean(e.messageId&&withheld.has(e.messageId))||e.speaker==='char'&&speculativeRecall(e.detail)))return false; // Read trusted life once through the shared private projection.
       return eventSourceValid(memoryRole,e,nowTs,messageIndex,memory.supersededSources)&&!duplicate&&e.kind!=='drama'&&e.at<=nowTs&&(!e.messageId||!bridgedIds.has(e.messageId));
     });
     if(kind!=='chat')recalled=retrieve(memoryRole,input,12,nowTs,candidates);
     if(kind==='chat'){
-      const scored=candidates.map(e=>({e,score:memoryRelevance(e.title+' '+e.detail,input)})).sort((a,b)=>b.score-a.score||b.e.at-a.e.at);
-      episodeCandidates=scored.slice(0,12).map(item=>item.e);
-      const ranked=scored.filter(item=>item.score>0).map(({e})=>({...e,detail:memoryExcerpt(e.detail,input,past?180:90)}));
+      const scored=candidates.map(e=>({e,...recallScore(recall!,e.title+' '+e.detail,[zone?worldDate(e.at,zone):new Date(e.at).toISOString().slice(0,10)])})).filter(x=>x.score>0&&!x.excluded).sort((a,b)=>b.score-a.score||b.e.at-a.e.at);
+      const byDetail=recall!.detail?scored.filter(x=>x.detail>0):scored;
+      const ranked=byDetail.map(({e})=>({...e,detail:memoryExcerpt(e.detail,recalledTopic,past?180:90)}));
       recalled=selectMemoryItems(ranked,e=>e.detail,past?1200:260,past?6:3);
     }
     facts = recalled
@@ -215,6 +218,7 @@ export function buildNativeContext(
   const continuity=sharedMemory?.episodes||{facts:[],messageIds:new Set<string>()};
   const sharedText=sharedMemory?roleMemoryText(memoryRole,nowTs,input,{...episodeOptions,includePrivate:kind!=='chat'},sharedMemory):'';
   if(sharedText)base+='\n\n'+sharedText;
+  if(kind==='chat'&&recall?.explicit&&(recalled.length||continuity.facts.length))base+='\n回忆边界：有几个可能的真实经历时，不要合并日期或细节。可以按原话自然提及不同经历，或问用户在说哪一次。只有与有效来源吻合的用户明确细节才可澄清；角色自己先前的猜测、单独的「对」及未证实的细节不是事实。';
   const memoryFragments:Record<string,string>={};
   if(kind!=='play'){
     const lines=memory.facts.map(f=>{
@@ -240,7 +244,6 @@ export function buildNativeContext(
     ...(kind!=='play'?[{id:'user-profile:'+r.id,text:userIdentity,layer:'identity' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true},...memory.facts.map(f=>({id:f.id,text:memoryFactText(f,kind==='chat'),layer:f.layer,at:f.at,scope,knownBy:[r.id],active:true,revisionValid:true})),...(kind==='chat'?[{id:'personal-state:'+r.id,text:ownContext,layer:'currentState' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true}]:[])]:[]),
     ...continuity.facts.map(f=>({id:f.id,text:f.text,layer:'episodic' as const,at:f.at,scope,knownBy:[r.id],active:true,revisionValid:true})),
     ...recalled.map(e=>({id:e.id,text:e.detail,layer:'episodic' as const,at:e.at,scope,knownBy:e.knownBy?.length?e.knownBy:[r.id],active:true,revisionValid:true})),
-    ...episodeCandidates.filter(e=>!recalled.some(shown=>shown.id===e.id)).map(e=>({id:e.id,text:e.detail,layer:'episodic' as const,at:e.at,scope,knownBy:e.knownBy?.length?e.knownBy:[r.id],active:true,revisionValid:true})),
   ];
   const currentInputs=(kind==='intermission'?stageMessagesAt(raw,nowTs):phoneMessagesAt(memoryRole,nowTs)).filter(m=>inputIds.has(m.id)).map(m=>({id:m.id,role:'user' as const,text:`[消息 ID=${m.id}; createdAt=${new Date(m.at).toISOString()}; 本地发送时间=${new Date(m.at).toLocaleString('zh-CN',{hour12:false})}]\n${safeContent(m)}`,knownBy:[r.id],at:m.at,scope,active:m.speaker==='me'&&!['retracted','superseded','deleted'].includes(String(m.status)),revisionValid:true}));
   const factFragments=Object.fromEntries(factsForContext.filter(f=>Boolean(f.text)&&(f.layer!=='episodic'||recalled.some(e=>e.id===f.id)||continuity.facts.some(c=>c.id===f.id))&&base.includes(memoryFragments[f.id]||f.text)).map(f=>[f.id,memoryFragments[f.id]||f.text]));

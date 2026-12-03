@@ -244,11 +244,26 @@ export function forgetChatMessagePermanently(role:RoleData,messageId:string,nowT
  return {ok:true};
 }
 
+// Both the phone menu and replay use this selection. Proximity alone cannot identify a turn.
+export function phoneReplyTurn(active: readonly ChatMessage[], target: ChatMessage): ChatMessage[] {
+  if(target.speaker!=='char')return [];
+  if(target.replyTurnId)return active.filter(m=>m.speaker==='char'&&m.replyTurnId===target.replyTurnId);
+  if(!target.replyTo)return [target];
+  const matches=(m:ChatMessage|undefined)=>m?.speaker==='char'&&!m.replyTurnId&&m.replyTo===target.replyTo;
+  let first=active.indexOf(target);
+  if(first<0)return [];
+  let last=first;
+  while(matches(active[first-1]))first--;
+  while(matches(active[last+1]))last++;
+  return active.slice(first,last+1);
+}
+
 export function prepareRegenerateReply(
   role: RoleData,
   scope: RevisionScope,
   charMessageId: string,
-  nowTs = Date.now()
+  nowTs = Date.now(),
+  expectedPhoneTurn?: readonly string[]
 ): {
   ok: boolean;
   reason?: string;
@@ -266,63 +281,67 @@ export function prepareRegenerateReply(
   if (targetMsg.speaker !== 'char') {
     return { ok: false, reason: '只能重抽角色的回复' };
   }
-  if(scope==='chat')syncRoleMemory(role,nowTs);
-
-  // Walk backward to find the start of this AI reply turn (including preceding bubbles in the same turn)
+  let toSupersede: ChatMessage[];
   let turnStartIdx = targetIdx;
-  while (turnStartIdx > 0) {
-    const prev = active[turnStartIdx - 1];
-    if (prev.speaker !== 'char') break;
-    const sameTurnId =
-      Boolean(targetMsg.replyTurnId) && prev.replyTurnId === targetMsg.replyTurnId;
-    const sameReplyTo =
-      Boolean(targetMsg.replyTo) && prev.replyTo === targetMsg.replyTo;
-    const bothOpeningOrUnlinked = !targetMsg.replyTo && !prev.replyTo;
-    if (sameTurnId || sameReplyTo || bothOpeningOrUnlinked) {
-      turnStartIdx--;
-    } else {
-      break;
+  if(scope==='chat'){
+    toSupersede=phoneReplyTurn(active,targetMsg);
+    if(expectedPhoneTurn&&(expectedPhoneTurn.length!==toSupersede.length||toSupersede.some((m,i)=>m.id!==expectedPhoneTurn[i])))
+      return {ok:false,reason:'回复范围已变化，原记录已保留'};
+    turnStartIdx=active.indexOf(toSupersede[0]);
+    syncRoleMemory(role,nowTs);
+  }else{
+    // Walk backward to find the start of this AI reply turn (including preceding bubbles in the same turn)
+    while (turnStartIdx > 0) {
+      const prev = active[turnStartIdx - 1];
+      if (prev.speaker !== 'char') break;
+      const sameTurnId =
+        Boolean(targetMsg.replyTurnId) && prev.replyTurnId === targetMsg.replyTurnId;
+      const sameReplyTo =
+        Boolean(targetMsg.replyTo) && prev.replyTo === targetMsg.replyTo;
+      const bothOpeningOrUnlinked = !targetMsg.replyTo && !prev.replyTo;
+      if (sameTurnId || sameReplyTo || bothOpeningOrUnlinked) {
+        turnStartIdx--;
+      } else {
+        break;
+      }
     }
+
+    // Group all character bubbles belonging to this reply turn (both before and after targetIdx)
+    const toSupersedeMap = new Map<string, ChatMessage>();
+    for (const m of active) {
+      if (m.speaker === 'char') {
+        if (targetMsg.replyTurnId && m.replyTurnId === targetMsg.replyTurnId) {
+          toSupersedeMap.set(m.id, m);
+        } else if (targetMsg.replyTo && m.replyTo === targetMsg.replyTo) {
+          toSupersedeMap.set(m.id, m);
+        }
+      }
+    }
+    for (let i = turnStartIdx; i < active.length; i++) {
+      const m = active[i];
+      if (m.speaker === 'me') break;
+      if (m.speaker === 'char') {
+        if (
+          !targetMsg.replyTo ||
+          !m.replyTo ||
+          m.replyTo === targetMsg.replyTo ||
+          (targetMsg.replyTurnId && m.replyTurnId === targetMsg.replyTurnId) ||
+          m.id === targetMsg.id
+        ) {
+          toSupersedeMap.set(m.id, m);
+        }
+      }
+    }
+    if (!toSupersedeMap.size) toSupersedeMap.set(targetMsg.id, targetMsg);
+    toSupersede=Array.from(toSupersedeMap.values());
   }
 
-  // Find the nearest preceding user message in active history (if any) before this reply turn
+  // An explicit phone source takes priority over history proximity.
   let promptMsg: ChatMessage | undefined;
-  for (let i = turnStartIdx - 1; i >= 0; i--) {
-    if (active[i].speaker === 'me') {
-      promptMsg = active[i];
-      break;
-    }
+  if(scope==='chat'&&targetMsg.replyTo)promptMsg=active.find(m=>m.id===targetMsg.replyTo&&m.speaker==='me');
+  else if(scope!=='chat'||!targetMsg.proactive)for(let i=turnStartIdx-1;i>=0;i--){
+    if(active[i].speaker==='me'){promptMsg=active[i];break;}
   }
-
-  // Group all character bubbles belonging to this reply turn (both before and after targetIdx)
-  const toSupersedeMap = new Map<string, ChatMessage>();
-  for (const m of active) {
-    if (m.speaker === 'char') {
-      if (targetMsg.replyTurnId && m.replyTurnId === targetMsg.replyTurnId) {
-        toSupersedeMap.set(m.id, m);
-      } else if (targetMsg.replyTo && m.replyTo === targetMsg.replyTo) {
-        toSupersedeMap.set(m.id, m);
-      }
-    }
-  }
-  for (let i = turnStartIdx; i < active.length; i++) {
-    const m = active[i];
-    if (m.speaker === 'me') break;
-    if (m.speaker === 'char') {
-      if (
-        !targetMsg.replyTo ||
-        !m.replyTo ||
-        m.replyTo === targetMsg.replyTo ||
-        (targetMsg.replyTurnId && m.replyTurnId === targetMsg.replyTurnId) ||
-        m.id === targetMsg.id
-      ) {
-        toSupersedeMap.set(m.id, m);
-      }
-    }
-  }
-  if (!toSupersedeMap.size) toSupersedeMap.set(targetMsg.id, targetMsg);
-
-  const toSupersede = Array.from(toSupersedeMap.values());
   const supersededEventIds: string[] = [];
   const combinedPrevText = toSupersede.map((m) => m.text).join('\n\n');
 
@@ -338,18 +357,9 @@ export function prepareRegenerateReply(
 
   // Also clear any pending reply bubbles belonging to this turn
   if (scope === 'chat' && Array.isArray(role.pendingReplies)) {
-    role.pendingReplies = role.pendingReplies.filter((job) => {
-      if (targetMsg.replyTurnId && job.replyTurnId === targetMsg.replyTurnId) {
-        return false;
-      }
-      if (targetMsg.replyTo && job.replyTo === targetMsg.replyTo) {
-        return false;
-      }
-      if (promptMsg && job.replyTo === promptMsg.id) {
-        return false;
-      }
-      return true;
-    });
+    role.pendingReplies=role.pendingReplies.filter(job=>targetMsg.replyTurnId
+      ?(job.replyTurnId||job.id)!==targetMsg.replyTurnId
+      :!targetMsg.replyTo||Boolean(job.replyTurnId)||job.replyTo!==targetMsg.replyTo);
   }
 
   const revision: MessageRevisionRecord = {

@@ -98,6 +98,7 @@ export function applyGeneratedFirstMessage(
 ): ChatMessage[] {
   const clean = bubbles.map((b) => String(b || '').trim()).filter(Boolean);
   const created: ChatMessage[] = [];
+  const turnId=makeUid('turn');
   for (let i = 0; i < clean.length; i++) {
     const at = nowTs + i;
     const msg: ChatMessage = {
@@ -109,6 +110,7 @@ export function applyGeneratedFirstMessage(
       proactive: true,
       status: 'active',
       ...decorate(clean[i],i),
+      replyTurnId:turnId,
     };
     role.chats.push(msg);
     role.events.push({

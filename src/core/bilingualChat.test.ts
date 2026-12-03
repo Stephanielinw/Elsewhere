@@ -44,3 +44,12 @@ test('a simulated phone location is a distinct message with a durable original a
  assert.throws(()=>parseBilingualChat(d,JSON.stringify({bubbles:[{original:'[[LOCATION: somewhere]]',zh:'[[PHOTO: nope]]'}]}),split),/定位/);
  assert.match(bilingualChatContract,/模拟定位/);
 });
+
+test('a fresh multi-bubble opening gets one explicit turn ID',()=>{
+ const d=defaults(),r=createRole('合成角色','','馆员','谨慎','旧城');d.roles=[r];r.chats=[];
+ const first=applyGeneratedFirstMessage(r,['你好。','还在忙吗？'],100);
+ const separate=applyGeneratedFirstMessage(r,['另一次开场。'],1000);
+ assert.ok(first[0].replyTurnId);
+ assert.equal(first[0].replyTurnId,first[1].replyTurnId);
+ assert.notEqual(first[0].replyTurnId,separate[0].replyTurnId);
+});

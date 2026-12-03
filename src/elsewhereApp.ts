@@ -109,6 +109,7 @@ import {
   getActiveMessages,
   getScopeMessages,
   makeUid,
+  phoneReplyTurn,
   prepareRegenerateReply,
   retractMessage,
   retractOwnChatMessage,
@@ -3729,11 +3730,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const active=getActiveMessages(r.chats),msg=active.find(m=>m.id===id);
     if(!msg||msg.speaker==='note')return;
     const quoted=msg.speaker==='me'?'你':r.name;
-    const related=msg.speaker==='char'?active.filter(m=>m.speaker==='char'&&(
-      msg.replyTurnId?m.replyTurnId===msg.replyTurnId:
-      msg.replyTo?m.replyTo===msg.replyTo:
-      m.id===msg.id)):[],
-      count=related.length||1;
+    const count=phoneReplyTurn(active,msg).length||1;
     const menu=[
       ...(msg.kind==='photo'?[['viewphoto','查看照片']]:[]),
       ['quotemsg','引用'],
@@ -6710,10 +6707,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!data.roles.includes(r)||chatRevisionKey(r)!==revision||r.scene!==scene||r.play!==play||!getActiveMessages(r.chats).some(m=>m.id===id))return;
       const bubbles=splitPhoneBubbles(text,r);
       if(!bubbles.length)throw new Error('回复中没有有效的手机消息');
-      const before={chats:structuredClone(r.chats),events:structuredClone(r.events),messageRevisions:structuredClone(r.messageRevisions),pendingReplies:structuredClone(r.pendingReplies),firstMessageState:structuredClone(r.firstMessageState)};
+      const before={chats:structuredClone(r.chats),events:structuredClone(r.events),messageRevisions:structuredClone(r.messageRevisions),pendingReplies:structuredClone(r.pendingReplies),firstMessageState:structuredClone(r.firstMessageState),memory:structuredClone(r.memory)};
       const sceneBefore=r.scene?structuredClone({where:r.scene.where,agreement:r.scene.agreement,locationEvidence:r.scene.locationEvidence}):null;
       const insertAt=Math.max(...plan.targetIds.map(target=>r.chats.findIndex(m=>m.id===target)))+1;
-      if(!prepareRegenerateReply(r,'chat',id,now()).ok)return;
+      const replay=prepareRegenerateReply(r,'chat',id,now(),plan.targetIds);
+      if(!replay.ok)throw new Error(replay.reason||'回复范围已变化');
       const turnId=makeUid('turn'),messages=bubbles.map((bubble,i):ChatMessage=>({id:uid(),speaker:'char',...bilingualFields(data,bubble),at:plan.targetAt+i,status:'active',replyTurnId:turnId,replyTo:plan.sourceIds.at(-1),replySourceIds:plan.sourceIds}));
       if(timeline)attachThoughts(r,messages,response.aux,attempt);
       r.chats.splice(insertAt,0,...messages);

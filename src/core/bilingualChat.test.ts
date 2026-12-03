@@ -27,3 +27,20 @@ test('legacy plain text remains readable and malformed structured responses do n
  assert.throws(()=>parseBilingualChat(d,'{"error":"bad"}',split));
  assert.equal(parseBilingualChat(d,JSON.stringify({bubbles:[{original:'Hi',zh:'Hi'}]}),split)[0].zh,'');
 });
+
+test('a simulated phone location is a distinct message with a durable original and optional Chinese place name',()=>{
+ const d=defaults(),r=createRole('Test','','','','');
+ const rows=parseBilingualChat(d,JSON.stringify({bubbles:[{original:'I’m nearby.',zh:'我就在附近。'},{original:'[[LOCATION: Blue Harbor Library]]',zh:'蓝港图书馆'}]}),split);
+ const location=bilingualFields(d,rows[1]);
+ assert.equal(location.text,'[[LOCATION: Blue Harbor Library]]');
+ assert.equal(location.translationZh,'蓝港图书馆');
+ assert.equal(location.kind,'chat');
+ assert.equal(location.mediaId,undefined);
+ r.chats=[{id:'location',at:1,speaker:'char',...location}];d.roles=[r];
+ validateStoredWorld(JSON.parse(JSON.stringify(d)));
+ assert.equal(parseBilingualChat(d,'[[LOCATION: 校门]]',split)[0].original,'[[LOCATION: 校门]]');
+ assert.throws(()=>parseBilingualChat(d,'[[LOCATION: ]]',split),/定位/);
+ assert.throws(()=>parseBilingualChat(d,JSON.stringify({bubbles:[{original:'I am at [[LOCATION: somewhere]]',zh:''}]}),split),/定位/);
+ assert.throws(()=>parseBilingualChat(d,JSON.stringify({bubbles:[{original:'[[LOCATION: somewhere]]',zh:'[[PHOTO: nope]]'}]}),split),/定位/);
+ assert.match(bilingualChatContract,/模拟定位/);
+});

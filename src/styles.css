@@ -2615,3 +2615,22 @@ button.bubble-quote{display:block;text-align:left;font-family:inherit;border-top
 .chat-reading-translation{margin-top:7px;padding-top:7px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent);font-size:.87em;line-height:1.55;opacity:.76;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .photo-choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:920px;margin:auto}.photo-choice .file-pick,.photo-choice button{margin:0;justify-content:center}.photo-choice svg{width:20px;height:20px}.photo-dialog .caption-field{box-sizing:border-box;width:100%;margin:12px 0}.virtual-photo-preview{display:block;width:100px;height:100px;object-fit:cover;margin:10px auto;border-radius:12px}.gallery-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.gallery-photo-grid>div{display:grid;gap:4px}.gallery-photo-grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:9px}.full-chat-photo{display:block;max-width:100%;max-height:65dvh;object-fit:contain;margin:auto;border-radius:12px}.photo-description-paper{padding:16px;background:var(--surface2);border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}.virtual-photo small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+
+.phone-location-card{display:block;width:min(248px,64vw);max-width:100%;min-width:0;padding:0;overflow:hidden;border:1px solid var(--glass-stroke);border-radius:15px;background:var(--surface);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.phone-location-card:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.phone-location-card-head{display:block;padding:.65rem .8rem}
+.phone-location-card-head>b,.phone-location-card-head>small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.phone-location-card-head>b{font-size:.9rem}
+.phone-location-card-head>small{color:var(--muted);font-size:.75rem;margin-top:3px}
+.phone-location-map{display:block;width:100%;height:auto;aspect-ratio:280/125;background:color-mix(in srgb,var(--surface2) 88%,var(--accent))}
+.phone-location-water{fill:color-mix(in srgb,var(--surface2) 55%,#84b6d4)}
+.phone-location-garden{fill:color-mix(in srgb,var(--surface2) 73%,#78a587)}
+.phone-location-path{fill:none;stroke:var(--surface);stroke-linecap:round;stroke-width:8px}
+.phone-location-path.minor{stroke-width:3px;opacity:.72}
+.phone-location-pin-shadow{fill:var(--ink);opacity:.14}
+.phone-location-pin{fill:var(--accent);stroke:var(--surface);stroke-width:2px}
+.phone-location-pin-center{fill:var(--surface)}
+.phone-location-dialog .phone-location-map{border-radius:14px}
+.phone-location-dialog h2,.phone-location-dialog header p{overflow-wrap:anywhere}
+.phone-location-dialog form>.terminal-label{display:grid;gap:.35rem;margin-block:.8rem}
+.phone-location-dialog [data-location-feedback]:empty{display:none}

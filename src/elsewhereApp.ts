@@ -1,3 +1,4 @@
+import {chatLocationSummary,formatChatLocation,parseChatLocation} from './core/chatLocation';
 import {mountPhoneTextPresetEditor} from './phoneTextPresetEditor';
 import {canonIdentityMessages,captureCanonCandidate,DEFAULT_CANON_RELATIONSHIP,normalizeCanonInput,readCanonIdentityResult,sameCanonScope,type CanonInput,type RoleCanonIdentity} from './core/canonIdentity';
 import {makePortfolioEntry,PLAYER_IDENTITY_LABELS,playerIdentityFromForm,portfolioRows,switchPortfolio} from './core/portfolio';
@@ -3364,6 +3365,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       videocall:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
       voice:
         '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4m-4 0h8"/>',
+      location:'<path d="M19 10c0 4-7 10-7 10S5 14 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.3"/>',
       photo:
         '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m5 18 5-5 3 3 3-4 4 5"/>',
       sticker:
@@ -3383,8 +3385,22 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const who = m.quote.speaker === 'me' ? '我' : r.name;
     const target=view==='chat'&&typeof m.quote.id==='string'&&m.quote.id;
     return `<${target?'button type="button" data-action="jumpchatquote" data-id="'+esc(target)+'" data-quote-message="'+esc(m.id)+'" data-quote-role="'+esc(r.id)+'" data-quote-world="'+esc(data.draftWorldId||'')+'"':'div'} class="bubble-quote"><b>引用 ${esc(who)}</b>${esc(
-      m.quote.text
+      chatLocationSummary(m.quote.text)
     )}</${target?'button':'div'}>`;
+  }
+
+  const phoneLocationLabel=(m:ChatMessage)=>!m.kind||m.kind==='chat'?parseChatLocation(m.text):'';
+  const phoneLocationMap=()=>`<svg class="phone-location-map" viewBox="0 0 280 125" aria-hidden="true" focusable="false">
+    <path class="phone-location-water" d="M223 0h57v125h-73q7-17 5-32-8-26 12-47 10-13-1-46Z"/>
+    <path class="phone-location-garden" d="M17 18 64 7l23 38-17 20-46-2Zm156 55 28 13-6 26-43-9Z"/>
+    <path class="phone-location-path" d="m-16 89 71-18 32 8 43-34 34-4 34-41M38-15l29 36 36 18 19 28 32 13 31 51M-4 119l74-12 30-34 31 9 41-28 49 3 62-23m-12 63-59 8-28-8-35 21-25 13"/>
+    <path class="phone-location-path minor" d="m95-4 58 29m18-17 52 20M-5 33l29 6m0 38 8 31m51 4 22 16m65-88-15 15m54 15 44 12"/>
+    <ellipse class="phone-location-pin-shadow" cx="140" cy="86" rx="15" ry="4"/>
+    <path class="phone-location-pin" d="M140 81s-20-19-20-31a20 20 0 1 1 40 0c0 12-20 31-20 31Z"/>
+    <circle class="phone-location-pin-center" cx="140" cy="49" r="7"/>
+  </svg>`;
+  function phoneLocationCard(m:ChatMessage,name:string):string{
+    return `<button type="button" class="phone-location-card" data-action="openchatlocation" data-id="${esc(m.id)}" aria-label="查看模拟定位：${esc(name)}"><span class="phone-location-card-head"><b>${esc(name)}</b>${m.translationZh?`<small lang="zh-Hans">${esc(m.translationZh)}</small>`:''}</span>${phoneLocationMap()}</button>`;
   }
 
   function callClock(ms:number):string{const sec=Math.max(0,Math.floor(ms/1000));return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');}
@@ -3620,7 +3636,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               id
             )}<span>${label}</span></button>`
         )
-        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起自习</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button></div></section>`;
+        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起自习</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button><button type="button" data-action="openlocationcomposer">${attachmentIcon('location')}<span>定位</span></button></div></section>`;
     }
     if (chatPanel === 'sticker') {
       const packs=stickerPacks(data),active=packs.find(p=>p.id===selectedStickerPack)||packs[0],creating=selectedStickerPack==='create';
@@ -3731,7 +3747,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     sheet.innerHTML=`<button class="chat-bubble-action-backdrop" type="button" data-action="closebubbleactions" aria-label="关闭消息操作"></button>
       <div class="chat-bubble-action-dialog" role="dialog" aria-modal="true" aria-label="消息操作">
         <div class="chat-bubble-action-caption">来自 ${esc(quoted)} 的消息</div>
-        <div class="chat-bubble-action-excerpt">${esc(msg.text.slice(0,150))}</div>
+        <div class="chat-bubble-action-excerpt">${esc(chatLocationSummary(msg.text).slice(0,150))}</div>
         <div class="chat-bubble-action-grid">${menu.map(([act,label])=>`<button type="button" data-action="${act}" data-scope="chat" data-id="${esc(msg.id)}" ${act==='regenmsg'&&busy?'disabled':''} class="chat-bubble-action-option ${act==='forgetchatmsg'?'is-danger':''}">${esc(label)}</button>`).join('')}</div>
         <button type="button" class="chat-bubble-action-cancel" data-action="closebubbleactions">取消</button>
       </div>`;
@@ -3756,16 +3772,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(m.callRecord){const call=m.callRecord;return daymark+`<div class="phone-call-card-row" data-chat-key="message:${esc(m.id)}" data-msg-id="${esc(m.id)}"><button type="button" class="phone-call-card" data-action="openphonecallrecord" data-id="${esc(call.id)}">${attachmentIcon(call.kind==='video'?'videocall':'voicecall')}<span><b>${callLabel(call.kind)}</b><small>${callStatusLabel(call.status)}${call.connectedAt!==undefined?' · '+callClock((call.endedAt??now())-call.connectedAt):''}</small></span></button><small>${hm(m.at)}</small></div>`;}
         const isEditingThis =
           editingMessageId === m.id && editingMessageScope === 'chat';
-        const canEditText = !m.kind || m.kind === 'chat';
+        const sharedPlace=phoneLocationLabel(m);
         return `${
           daymark
         }<div class="message ${
           m.speaker === 'me' ? 'mine' : 'theirs'
         }" data-chat-key="message:${esc(m.id)}" data-msg-id="${esc(m.id)}">${
           m.speaker === 'char' ? `<button type="button" class="thought-avatar" data-action="reply-thought" data-role-id="${esc(r.id)}" data-id="${esc(m.id)}" aria-label="查看${esc(r.name)}的心声">${avatarTag(r,'avatar sm')}</button>` : ''
-        }<div class="message-inner"><div role="button" tabindex="0" data-action="openbubbleactions" data-scope="chat" data-id="${esc(m.id)}" aria-label="点击这条消息查看操作" class="bubble ${
+        }<div class="message-inner">${sharedPlace?quoteBubbleHtml(m,r)+phoneLocationCard(m,sharedPlace):`<div role="button" tabindex="0" data-action="openbubbleactions" data-scope="chat" data-id="${esc(m.id)}" aria-label="点击这条消息查看操作" class="bubble ${
           m.kind && m.kind !== 'chat' ? 'bubble-' + esc(m.kind) : ''
-        }">${bubbleContent(m, r)}</div>
+        }">${bubbleContent(m, r)}</div>`}
         ${
           isEditingThis
             ? `<form id="inline-edit-form" class="inline-edit-form" data-scope="chat" data-id="${esc(
@@ -3839,7 +3855,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
      ? `<div class="compose-quote-bar">
         <div class="quote-preview">正在引用 ${esc(
           quotingMessage.speaker === 'me' ? '我' : r.name
-        )}：「${esc(quotingMessage.text)}」</div>
+        )}：「${esc(chatLocationSummary(quotingMessage.text))}」</div>
         <button type="button" data-action="cancelquote" aria-label="取消引用">取消引用</button>
       </div>`
      : ''
@@ -6360,6 +6376,36 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }catch(error){notify(error instanceof Error?error.message:'照片描写无效');}
     });dialog.showModal();
   }
+  function openLocationComposer(r:RoleData):void{
+    const world=data,quote=quotingMessage;
+    if(!photoOwnerValid(world,r))return;
+    const dialog=photoDialog('发送模拟定位');dialog.classList.add('phone-location-dialog');
+    dialog.innerHTML=`<form data-chat-location-form><header><h2>发送模拟定位</h2><p>分享故事里的地点，不读取真实位置。</p></header>${phoneLocationMap()}<label class="terminal-label">地点名称<input class="field" name="place" maxlength="200" required placeholder="例如：学校图书馆" autofocus></label><p data-location-feedback role="status"></p><footer><button type="button" class="btn secondary" data-location-close>取消</button><button type="submit" class="btn primary">发送定位</button></footer></form>`;
+    const form=dialog.querySelector<HTMLFormElement>('form')!;
+    dialog.querySelector('[data-location-close]')?.addEventListener('click',()=>dialog.close());
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      const feedback=form.querySelector('[data-location-feedback]')!;
+      if(!photoOwnerValid(world,r)){feedback.textContent='当前会话已改变，未发送定位。';return;}
+      const text=formatChatLocation(String(new FormData(form).get('place')||''));
+      if(!text){feedback.textContent='请输入 1–200 字的地点名称，不含消息分隔符。';return;}
+      if(sendRichMessage({kind:'chat',text,quote},r,quotingMessage===quote))dialog.close();
+      else feedback.textContent='定位未保存。请保留地点名称，检查存档后再试。';
+    });dialog.showModal();
+  }
+
+  function openChatLocation(r:RoleData,id:string):void{
+    if(view!=='chat'||role()!==r)return;
+    const world=data,m=getActiveMessages(r.chats).find(m=>m.id===id),name=m&&phoneLocationLabel(m);
+    if(!m||!name)return;
+    const dialog=photoDialog('模拟定位详情');dialog.classList.add('phone-location-dialog');
+    dialog.innerHTML=`<header><h2>${esc(name)}</h2>${m.translationZh?`<p lang="zh-Hans">${esc(m.translationZh)}</p>`:''}<p>模拟定位 · 地图仅为示意，不是 GPS 或导航。</p></header>${phoneLocationMap()}<footer><button type="button" class="btn secondary" data-location-close>关闭</button><button type="button" class="btn secondary" data-location-actions>消息操作</button></footer>`;
+    dialog.querySelector('[data-location-close]')?.addEventListener('click',()=>dialog.close());
+    dialog.querySelector('[data-location-actions]')?.addEventListener('click',()=>{
+      dialog.close();if(data===world&&role()===r&&view==='chat')openBubbleActionSheet(r,id);
+    });dialog.showModal();
+  }
+
   async function prepareGalleryPhotos(files:File[]):Promise<void>{
     const r=role(),world=data,quote=quotingMessage;if(!r||!files.length||photoPreparing)return;
     if(files.length>12)return notify('一次最多选择 12 张照片');
@@ -6934,12 +6980,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(r&&act==='freeze-now'){if(window.confirm('立即冻结当前角色？已保存历史保留，待处理互动停止。'))commitRoleFreeze(r,now(),true);return;}
     if(r&&act==='freeze-resume'){if(roleFrozen(r)&&r.freeze?.frozenAt===undefined&&!commitRoleFreeze(r,r.freeze!.schedule!.at,true))return;const current=role();if(current)commitRoleFreeze(current,now(),false);return;}
     if(r&&act==='freeze-cancel'){const before=structuredClone(r.freeze);if(cancelFreezeSchedule(r,now())){if(!save())r.freeze=before;else render(false);}return;}
-    if(r&&roleFrozen(r)&&['virtualphoto','startphonecall','focuschat','chatpanel','meet','offline-round','recordtoggle','sendsimulatedvoice','sendsharedsticker'].includes(act||'')){notify('角色休眠中，请先解除冻结');return;}
+    if(r&&roleFrozen(r)&&['virtualphoto','openlocationcomposer','startphonecall','focuschat','chatpanel','meet','offline-round','recordtoggle','sendsimulatedvoice','sendsharedsticker'].includes(act||'')){notify('角色休眠中，请先解除冻结');return;}
     if(act==='virtualphoto'){if(r)openVirtualPhoto(r);return;}
     if(act==='viewphoto'){if(r)void openChatPhoto(r,b.dataset.id||'');return;}
     if(act==='startphonecall'){if(r)void startPhoneCall(r,b.dataset.panel==='videocall'?'video':'voice');return;}
     if(act==='openphonecallrecord'){if(r)openPhoneCallRecord(r,b.dataset.id||'');return;}
     if(act==='closebubbleactions'){closeBubbleActionSheet();return;}
+    if(act==='openlocationcomposer'){if(r)openLocationComposer(r);return;}
+    if(act==='openchatlocation'){if(r&&b.dataset.id)openChatLocation(r,b.dataset.id);return;}
     if(act==='openbubbleactions'){if(r&&b.dataset.id){const m=getActiveMessages(r.chats).find(m=>m.id===b.dataset.id);if(m?.kind==='photo')void openChatPhoto(r,m.id);else openBubbleActionSheet(r,b.dataset.id);}return;}
     if(b.closest('#chat-bubble-action-sheet'))closeBubbleActionSheet();
     if(act==='reloadworld'){
@@ -7367,7 +7415,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if (!msg) return;
       editingMessageId = msg.id;
       editingMessageScope = scope;
-      editingMessageDraft = msg.photoKind==='virtual'?msg.photoDescription||'':msg.text;
+      editingMessageDraft = (scope==='chat'&&phoneLocationLabel(msg)) || (msg.photoKind==='virtual'?msg.photoDescription||'':msg.text);
       render(false);
       return;
     }
@@ -7858,7 +7906,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const scope = (f.dataset.scope as RevisionScope) || editingMessageScope;
       if (!r || !msgId) return;
       const previous=structuredClone(r);
-      const newText = String(fd.get('editText') || '').trim();
+      let newText = String(fd.get('editText') || '').trim();
+      if(scope==='chat'&&r.chats.some(m=>m.id===msgId&&phoneLocationLabel(m))){
+        newText=formatChatLocation(newText);
+        if(!newText)return notify('请输入有效的地点名称');
+      }
       if(scope==='intermission'&&(view!=='intermission'||!r.play?.paused))return;
       const res = editMessage(r, scope, msgId, newText, now());
       if (!res.ok) {

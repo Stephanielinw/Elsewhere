@@ -1,11 +1,11 @@
 import type {ChatMessage, RoleData, UserProfileData} from './types';
 import {messageSourceIndex, rolePlays, roleScenes, scenePlaceAt} from './messageProvenance';
-import {compactRoleMemory, eventSourceValid, memoryRuleConflicts, projectedUserFields, projectRoleMemory, relationshipContext} from './memory';
+import {compactRoleMemory, diaryMemoryCorrections, eventSourceValid, memoryRuleConflicts, projectedUserFields, projectRoleMemory, relationshipContext} from './memory';
 import {personalSourceValid, confirmedPersonalLife} from './roleLife';
 import {diaryFingerprint} from './diaryFingerprint';
 import {replyThought} from './worldTimeline';
 
-export type DiarySourceKind = 'message' | 'quote' | 'scene' | 'play' | 'event' | 'shared-diary' | 'diary' | 'thread' | 'thought' | 'fact' | 'role' | 'user';
+export type DiarySourceKind = 'message' | 'quote' | 'scene' | 'play' | 'event' | 'shared-diary' | 'diary' | 'thread' | 'thought' | 'fact' | 'correction' | 'role' | 'user';
 export interface DiarySource {
   kind: DiarySourceKind;
   id: string;
@@ -56,7 +56,6 @@ export function diarySourceReader(r: RoleData, cutoff: number, now = cutoff, use
   const current = now === cutoff ? memory : compactRoleMemory(r, now);
   const denied = current.denied;
   const facts=new Map(projectRoleMemory(r,cutoff,Infinity).facts.map(f=>[f.id,f]));
-  const validFacts=new Set(current.trace.filter(f=>['selected','same-current-fact'].includes(f.reason)).map(f=>f.id));
   const accessibleMessage=(id:string)=>{
     const message=messages.get(id);
     return message&&message.speaker!=='note'&&visible(r,message)?message:undefined;
@@ -66,9 +65,12 @@ export function diarySourceReader(r: RoleData, cutoff: number, now = cutoff, use
     if(!message||current.supersededSources.has(id)||message.sourceMessageId&&current.supersededSources.has(message.sourceMessageId))return;
     return message;
   };
-  const validFact=(fact:typeof memory.facts[number])=>validFacts.has(fact.id)&&
-    accessibleMessage(fact.source.id)&&(!fact.contextSource||accessibleMessage(fact.contextSource.id));
+  // A fact that was confirmed on that date is not made false by a genuine
+  // later change. Revisions/withdrawals and explicit contradictions still invalidate it.
+  const validFact=(fact:typeof memory.facts[number])=>
+    validMessage(fact.source.id)&&(!fact.contextSource||validMessage(fact.contextSource.id));
   const projected={...memory,denied,facts:memory.facts.filter(validFact)};
+  const corrections=new Map<string,ReturnType<typeof diaryMemoryCorrections>>();
   const read = (kind: DiarySourceKind, id: string): DiarySource | undefined => {
     let value: unknown;
     let revision: number | undefined;
@@ -132,6 +134,19 @@ export function diarySourceReader(r: RoleData, cutoff: number, now = cutoff, use
         const fact = facts.get(id);
         if (!fact || !validFact(fact)) return;
         value = [fact.attribute, fact.value, fact.polarity, fact.mutual, fact.source, fact.contextSource];
+        break;
+      }
+      case 'correction': {
+        // Day bounds are fixed in the evidence, including DST. The current reader
+        // still has to confirm the correction source and version before archiving.
+        const match=/^(\d+):(\d+):(.+)$/.exec(id);
+        if(!match)return;
+        const previous=Number(match[1]),start=Number(match[2]),key=match[1]+':'+match[2];
+        if(!Number.isSafeInteger(previous)||!Number.isSafeInteger(start)||previous>=start||start>cutoff||cutoff-previous>51*3600000)return;
+        if(!corrections.has(key))corrections.set(key,diaryMemoryCorrections(r,cutoff,previous,start));
+        const record=corrections.get(key)?.find(item=>item.id===match[3]);
+        if(!record||!validMessage(record.messageId))return;
+        value=record.proof;
         break;
       }
       case 'role': {

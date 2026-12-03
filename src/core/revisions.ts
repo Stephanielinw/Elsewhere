@@ -2,7 +2,7 @@ import {virtualPhotoFields} from './chatPhotos';
 import {getActiveMessages} from './messageProvenance';
 export {getActiveMessages} from './messageProvenance';
 import {reconcileSceneSources} from './sceneRevisions';
-import {syncRoleMemory} from './memory';
+import {syncRoleMemory,rememberDiscreditedAssertions} from './memory';
 import type {
   ChatMessage,
   EventRecord,
@@ -51,7 +51,7 @@ function invalidateChatSource(role:RoleData,msg:ChatMessage,nowTs:number):void {
 }
 function invalidateDependentReplies(role:RoleData,scope:'chat'|'intermission',msg:ChatMessage,nowTs:number):void {
   if(msg.speaker!=='me')return;
-  for(const reply of getActiveMessages(getScopeMessages(role,scope)).filter(m=>m.replySourceIds?.includes(msg.id))){
+  for(const reply of getActiveMessages(getScopeMessages(role,scope)).filter(m=>m.speaker==='char'&&(m.replySourceIds?.includes(msg.id)||m.replyTo===msg.id))){
     const events=findLinkedEvents(role,reply);reply.status='retracted';reply.editedAt=nowTs;
     for(const event of events)event.status='superseded';
     ensureRevisionsList(role).push({id:makeUid('rev'),scope,targetMessageId:reply.id,action:'retract',speaker:'char',previousText:reply.text,at:nowTs,reason:'该回复的聚合来源已修改或撤回',supersededEventIds:events.map(event=>event.id)});
@@ -218,8 +218,11 @@ export function forgetChatMessagePermanently(role:RoleData,messageId:string,nowT
  const msg=role.chats.find(m=>m.id===messageId);
  if(!msg)return {ok:false,reason:'消息已经不存在'};
  if(msg.speaker==='me'){
-  const result=retractMessage(role,'chat',messageId,nowTs);
-  if(!result.ok)return {ok:false,reason:result.reason};
+  if(msg.status!=='retracted'){
+   const result=retractMessage(role,'chat',messageId,nowTs);
+   if(!result.ok)return {ok:false,reason:result.reason};
+  }
+  rememberDiscreditedAssertions(role,msg,nowTs);
  }
  // User and AI messages can be erased locally, but only the user can retract.
  role.chats=role.chats.filter(m=>m.id!==messageId);
@@ -228,6 +231,10 @@ export function forgetChatMessagePermanently(role:RoleData,messageId:string,nowT
  role.pendingReplies=(role.pendingReplies||[]).filter(job=>job.replyTo!==messageId&&!job.sources?.some(s=>s.id===messageId));
  role.messageRevisions=(role.messageRevisions||[]).filter(rev=>rev.targetMessageId!==messageId);
  if(role.memory?.version===1){
+  if(Array.isArray(role.memory.discredited)){
+   const removed=new Set(role.memory.records.filter(f=>f.source?.id===messageId||f.contextSource?.id===messageId).map(f=>f.id));
+   role.memory.discredited=role.memory.discredited.filter(ref=>!removed.has(ref.id));
+  }
   role.memory.records=role.memory.records.filter(f=>f.source?.id!==messageId&&f.contextSource?.id!==messageId);
   if(role.memory.experiences?.version===1)
    role.memory.experiences.episodes=role.memory.experiences.episodes.filter(e=>!e.sources.some(src=>src.id===messageId));

@@ -8,7 +8,7 @@ export interface MemoryRecord {
  polarity:'affirm'|'deny';correction:boolean;mutual?:true;at:number;knownBy:string[];origin:'explicit-user';
  source:{id:string;text:string;at:number;revisionCount:number;scope?:string};contextSource?:MemoryRecord['source'];supersedes:string[];
 }
-export interface RoleMemoryLedger {version:1;records:MemoryRecord[];experiences?:RoleExperienceLedger}
+export interface RoleMemoryLedger {version:1;records:MemoryRecord[];experiences?:RoleExperienceLedger;discredited?:{id:string;at:number}[]}
 export interface MemoryDecision {id:string;layer:string;sourceIds:string[];reason:string}
 const normalize=(s:string)=>s.normalize('NFKC').toLocaleLowerCase().replace(/[\s。.!！?？]+$/g,'').trim();
 type MemoryInput=ChatMessage&{memoryScope?:string};
@@ -16,7 +16,7 @@ function memoryInputs(r:RoleData,at:number):MemoryInput[]{
  const privateIds=new Set(r.events.filter(e=>e.messageId&&e.status!=='retracted'&&e.status!=='superseded'&&e.knownBy?.length&&!e.knownBy.includes(r.id)).map(e=>e.messageId));
  const scenes=[...(r.meetings||[]),...(r.scene?[r.scene]:[])],plays=[...(r.plays||[]),...(r.play?[r.play]:[])];
  const extra=[...scenes.filter(s=>scenes.filter(x=>x.id===s.id).length===1&&(s.endedAt===undefined||s.endedAt<=at)).flatMap(s=>sceneMessagesAt(r,s.messages,at).filter(m=>!m.sourceMessageId&&m.kind!=='play'&&m.novelOutput?.mode!=='theatre'&&!privateIds.has(m.id)).map(m=>({...m,memoryScope:'scene:'+s.id}))),...plays.flatMap(p=>stageMessagesAt(p.intermissionMessages,at).map(m=>({...m,memoryScope:'backstage:'+p.id})))];
- const all=[...phoneMessagesAt(r,at),...extra],counts=new Map<string,number>();for(const m of all)counts.set(m.id,(counts.get(m.id)||0)+1);return all.filter(m=>counts.get(m.id)===1);
+ const all=[...phoneMessagesAt(r,at).filter(m=>!privateIds.has(m.id)),...extra],counts=new Map<string,number>();for(const m of all)counts.set(m.id,(counts.get(m.id)||0)+1);return all.filter(m=>counts.get(m.id)===1);
 }
 const snapshot=(m:MemoryInput)=>({id:m.id,text:m.text,at:m.at,revisionCount:m.revisionCount||0,...(m.memoryScope?{scope:m.memoryScope}:{})});
 const uncertain=/如果|假如|假设|要是|也许|可能|大概|是不是|是否|难道|莫非|开玩笑|玩笑话|反话|讽刺|对对对|行了吧|才怪|假装|扮演|台词|梦见|举例|比如|suppose|pretend|joking|if i\b/i;
@@ -145,6 +145,11 @@ function deriveRecords(r:RoleData,at:number,local:boolean,legacyIds=new Map<stri
     }
     continue;
    }
+   // Small self-report pattern: keep the qualifier as part of the fact, never interpret
+   // an absolute or time-qualified preference as a denial of unrelated historical events.
+   if((match=clause.match(/^(?:更正[：:]?\s*)?我(?:只是|现在)?(?:早上|白天|中午|下午|晚上|平时|从来)?(?:不|会|只)?喝([\p{L}]{1,12}?)(?:了)?$/u))){
+    add('attribute:饮用习惯:'+match[1],clause.replace(/^更正[：:]?\s*/,''),'affirm');continue;
+   }
    if((match=clause.match(/^I (am not|am|work as|live in) (.+)$/i))){add(/live/i.test(match[1])?'attribute:residence':'self',match[2],/not/i.test(match[1])?'deny':'affirm');}
   }
   // A plain denial can refer to the immediately preceding direct question, not arbitrary old text.
@@ -166,6 +171,10 @@ function sourceValid(r:RoleData,s:MemoryRecord['source'],at:number,user=false):b
  const m=memoryInputs(r,at).find(m=>m.id===s.id&&m.memoryScope===s.scope&&(m.memoryScope||!m.kind||m.kind==='chat'));
  return Boolean(m&&(!user||m.speaker==='me')&&matchesMessageSource(m,s));
 }
+// A later state change supersedes the *current* value, but does not rewrite the past.
+function isExplicitCorrection(f:MemoryRecord){
+ return f.polarity==='deny'&&!/(?:现在|以前|曾经|当时|不再|从今天起|now|no longer|used to)/i.test(assertedText(f.source.text))||/(?:^|[，,。；;\n])\s*(?:更正|纠正|说错了|记错了|说得不对|correction\b)|不是[^。；;]+而是/i.test(assertedText(f.source.text));
+}
 function sourceChanged(r:RoleData,s:MemoryRecord['source'],at:number):boolean {
  // A source omitted from a bounded request is not a withdrawal.
  const originals=s.scope?.startsWith('scene:')?[...(r.meetings||[]),...(r.scene?[r.scene]:[])].flatMap(p=>p.messages):s.scope?.startsWith('backstage:')?[...(r.plays||[]),...(r.play?[r.play]:[])].flatMap(p=>p.intermissionMessages||[]):r.chats;
@@ -183,7 +192,9 @@ export function projectRoleMemory(r:RoleData,at=Date.now(),limit=24) {
   if(reason)trace.push({id:f.id,layer:f.layer,sourceIds:[f.source.id],reason});else valid.push(f);
  }
  valid.sort((a,b)=>a.at-b.at);
- const corrected=new Set(valid.flatMap(f=>f.supersedes));
+ const erasedCorrections=new Set((Array.isArray(r.memory?.discredited)?r.memory.discredited:[])
+  .filter(ref=>ref&&Number.isFinite(ref.at)&&ref.at<=at).map(ref=>ref.id));
+ const corrected=new Set([...valid.flatMap(f=>f.supersedes),...erasedCorrections]);
  // A withdrawn correction leaves its old assertion uncertain, rather than silently reviving it.
  for(const f of stored)if(f?.source&&f.roleId===r.id&&f.scope==='real:'+r.id&&f.at<=at&&(sourceChanged(r,f.source,at)||f.contextSource&&sourceChanged(r,f.contextSource,at)))for(const id of f.supersedes||[])corrected.add(id);
  const slot=(f:MemoryRecord)=>f.attribute+(f.mutual?':mutual':'');
@@ -194,13 +205,76 @@ export function projectRoleMemory(r:RoleData,at=Date.now(),limit=24) {
  }).sort((a,b)=>Number(b.correction)-Number(a.correction)||b.at-a.at).slice(0,limit);
  const selectedIds=new Set(facts.map(f=>f.id));for(const t of trace)if(t.reason==='selected'&&!selectedIds.has(t.id))t.reason='layer-budget';
  const denied=facts.filter(f=>f.polarity==='deny');
- const supersededSources=new Set(valid.filter(f=>corrected.has(f.id)).map(f=>f.source.id));
+ const contradicted=new Set([...valid.filter(isExplicitCorrection).flatMap(f=>f.supersedes),...erasedCorrections]);
+ // A removed earlier correction cannot silently turn the discredited source back into fact.
+ for(const id of corrected)if(!valid.some(f=>f.supersedes.includes(id)))contradicted.add(id);
+ const supersededSources=new Set(valid.filter(f=>contradicted.has(f.id)).map(f=>f.source.id));
  for(const f of denied){
   if(f.contextSource)supersededSources.add(f.contextSource.id);
   for(const m of r.chats)if(m.speaker==='char'&&m.at<=at&&directUserClaim(m.text,f.value))supersededSources.add(m.id);
  }
-
- return {facts,trace,supersededSources,denied};
+ // Only propagate to replies that name these originals, never infer that another person's
+ // independent statement is dependent. The permission/snapshot projection is role-local.
+ const dependents=new Map<string,string[]>();
+ for(const m of memoryInputs(r,at))if(m.speaker==='char'){
+  for(const id of new Set([...(m.replySourceIds||[]),...(m.replyTo?[m.replyTo]:[]),...(m.sourceMessageId?[m.sourceMessageId]:[])])){
+   const list=dependents.get(id)||[];list.push(m.id);dependents.set(id,list);
+  }
+ }
+ for(const id of supersededSources)for(const dependent of dependents.get(id)||[])supersededSources.add(dependent);
+ const corrections=valid.filter(f=>isExplicitCorrection(f)&&!corrected.has(f.id)).flatMap(f=>{
+  const old=valid.filter(p=>f.supersedes.includes(p.id)&&p.polarity==='affirm'&&(normalize(p.value)!==normalize(f.value)||f.polarity==='deny'));
+  return old.length?[{fact:f,old}]:[];
+ });
+ return {facts,trace,supersededSources,denied,corrections};
+}
+// Keep only IDs of still-present assertions that the removed correction already
+// disproved. The deleted message's ID, wording and new claim are not retained here.
+export function rememberDiscreditedAssertions(r:RoleData,message:ChatMessage,at:number){
+ if(r.memory?.version!==1||message.speaker!=='me')return;
+ const records=r.memory.records.filter(f=>f.roleId===r.id&&f.scope==='real:'+r.id);
+ const discredited=records.filter(f=>!f.source.scope&&f.source.id===message.id&&matchesMessageSource(message,f.source)&&isExplicitCorrection(f))
+  .flatMap(f=>f.supersedes||[]);
+ if(!discredited.length)return;
+ const existing=Array.isArray(r.memory.discredited)?r.memory.discredited:[];
+ const refs=new Map(existing.map(ref=>[ref.id,ref]));
+ for(const id of discredited)if(records.some(f=>f.id===id&&f.source.id!==message.id)&&!refs.has(id))refs.set(id,{id,at});
+ r.memory.discredited=[...refs.values()];
+}
+export function diaryMemoryCorrections(r:RoleData,cutoff:number,previousStart:number,start:number){
+ const projection=projectRoleMemory(r,cutoff,Infinity),messages=memoryInputs(r,cutoff);
+ const corrections:{id:string;messageId:string;at:number;proof:unknown}[]=[];
+ const previousDiaries=r.diaries.filter(d=>d.speaker==='char'&&d.source==='ai'&&d.at>=previousStart&&d.at<start&&
+  Number.isFinite(d.generatedAt)&&d.generatedAt!<=cutoff);
+ const messageAvailable=(id:string)=>messages.find(m=>m.id===id);
+ const previousUse=(id:string,revision:number,before:number)=>previousDiaries.find(d=>d.generatedAt!<before&&
+  (d.archiveEvidence?d.archiveEvidence.sources.some(ref=>ref.kind==='message'&&ref.id===id&&(ref.revision||0)===revision):
+    d.sourceMessageRevisions?.[id]===revision&&d.sourceMessageIds?.includes(id)));
+ function add(message:MemoryInput,at:number,archiveId:string,proof:unknown){
+  corrections.push({id:message.id+':'+archiveId,messageId:message.id,at,proof:[archiveId,snapshot(message),at,proof]});
+ }
+ const received=new Set<string>();
+ for(const {fact,old} of projection.corrections){
+  const m=messageAvailable(fact.source.id);
+  if(!m||m.memoryScope||projection.supersededSources.has(m.id))continue;
+  const effective=m.editedAt??m.at;
+  if(effective<start||effective>cutoff||received.has(m.id))continue;
+  const pair=old.map(p=>({record:p,archive:previousUse(p.source.id,p.source.revisionCount,effective)})).find(p=>p.archive);
+  if(pair?.archive){add(m,effective,pair.archive.id,[fact.id,pair.record.source.id,pair.record.source.revisionCount]);received.add(m.id);}
+ }
+ for(const m of messages){
+  if(m.speaker!=='me'||m.memoryScope||m.editedAt===undefined||m.editedAt<start||!m.revisionCount||received.has(m.id)||projection.supersededSources.has(m.id))continue;
+  const revision=m.revisionCount-1,archive=previousUse(m.id,revision,m.editedAt);
+  if(!archive)continue;
+  const edits=(r.messageRevisions||[]).filter(v=>v.scope==='chat'&&v.speaker==='me'&&v.targetMessageId===m.id&&v.action==='edit'&&v.at===m.editedAt&&v.newText===m.text);
+  const current=projection.facts.filter(f=>f.source.id===m.id);
+  if(edits.length!==1||!current.length)continue;
+  const previous={...m,text:edits[0].previousText,revisionCount:0,editedAt:undefined};
+  const old=deriveRecords({...r,chats:[previous],meetings:[],scene:null,plays:[],play:null,events:[],memory:undefined},cutoff,true).records;
+  if(!current.some(f=>old.some(p=>p.attribute===f.attribute&&(p.polarity!==f.polarity||normalize(p.value)!==normalize(f.value)))))continue;
+  add(m,m.editedAt,archive.id,[edits[0].id,revision]);received.add(m.id);
+ }
+ return corrections.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id)).slice(0,3);
 }
 /** Phone/diary projection only; all source records remain stored and novel formatting is unchanged. */
 export function compactRoleMemory(r:RoleData,at:number) {

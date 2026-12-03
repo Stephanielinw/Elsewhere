@@ -37,7 +37,7 @@ async function main(){
  const day=shiftDateKey(toLocalDateKey(Date.now()),-1);
  const away=app.protocol==='file:'?'data:text/html,isolated-diary-navigation':new URL('/elsewhere-diary-navigation',app).href;
  const browser=await chromium.launch({ignoreDefaultArgs:['--disable-back-forward-cache'],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
- async function run(name,body,{days=1,hold=false,fault='',count=1,claims=count,roles=1,onlyFirst=false,manual=false,legacyInFlight=false,existing=false,network='',sources=false,text='合成的私人记录。',finish='stop'}={}){
+ async function run(name,body,{days=1,hold=false,fault='',count=1,claims=count,roles=1,onlyFirst=false,manual=false,legacyInFlight=false,existing=false,correction=false,network='',sources=false,text='合成的私人记录。',finish='stop'}={}){
   if(process.env.TEST_CASE&&!name.includes(process.env.TEST_CASE))return;
   const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844},ignoreHTTPSErrors:true});
   await approveBackupImports(ctx);
@@ -123,7 +123,14 @@ async function main(){
       r.chats.push({id:'fixture-eligible-'+j,speaker:'me',text:'合成有效互动',at:new Date(date+'T12:00:00').getTime()});
     }
     if(existing)r.diaries=[{id:'already-saved',speaker:'char',dateKey:day,at:at-86400000,source:'ai',text:'已有编辑归档'}];
-    r.diaryTasks=Array.from({length:onlyFirst&&i>0?0:days},(_,i)=>({id:'legacy-task-'+i,roleId:r.id,dateKey:shiftDateKey(day,-i),status:legacyInFlight?'generating':manual?'failed':'pending',attempts:legacyInFlight?1:0,createdAt:at,updatedAt:at}));
+    if(correction){
+     const previous=shiftDateKey(day,-1),oldAt=new Date(previous+'T12:00:00').getTime(),archiveAt=new Date(previous+'T23:59:59.999').getTime();
+     r.chats.push({id:'fixture-wrong',speaker:'me',text:'我的职业是海图校对员。',at:oldAt},
+      {id:'fixture-fixed',speaker:'me',text:'更正，我的职业是灯塔编辑。',at:new Date(day+'T12:01:00').getTime()});
+     r.diaries.push({id:'previous-correction-diary',speaker:'char',source:'ai',dateKey:previous,at:archiveAt,generatedAt:archiveAt+1,
+      text:'原样保存的海图校对员日记。',sourceMessageIds:['fixture-wrong'],sourceMessageRevisions:{'fixture-wrong':0}});
+   }
+   r.diaryTasks=Array.from({length:onlyFirst&&i>0?0:days},(_,i)=>({id:'legacy-task-'+i,roleId:r.id,dateKey:shiftDateKey(day,-i),status:legacyInFlight?'generating':manual?'failed':'pending',attempts:legacyInFlight?1:0,createdAt:at,updatedAt:at}));
     return r;
    });
    world.selected=null;
@@ -199,6 +206,15 @@ async function main(){
    assert.deepEqual(await archives(p),[entry]);assert.ok((await receipts(p)).every(x=>!x.hasText));
    return {archived:1,uncertain:0,automaticRetries:0};
   },{sources:true});
+  await run('ALIGN-21 derives an optional diary correction from the original scoped source',async({p,posts,day})=>{
+   await wait(async()=>JSON.stringify(await states(p))==='["archived"]','the ordinary diary archived');
+   assert.match(posts[0],/可选的记忆订正/);assert.match(posts[0],/灯塔编辑/);assert.doesNotMatch(posts[0],/海图校对员/);
+   const entries=await archives(p), prior=entries.find(d=>d.id==='previous-correction-diary');
+   assert.equal(prior.text,'原样保存的海图校对员日记。');
+   assert.ok(entries.find(d=>d.dateKey===day)?.archiveEvidence.sources.some(s=>s.kind==='correction'));
+   await p.reload();await ready(p);await flush(p);assert.deepEqual(await archives(p),entries);
+   return {archived:1,uncertain:0,automaticRetries:0};
+  },{correction:true});
   await run('different roles and days have independent receipts',async({p})=>{
    await wait(async()=>(await receipts(p)).filter(x=>x.state==='archived').length===4,'all four archives');
    const all=await receipts(p),world=await read(p);

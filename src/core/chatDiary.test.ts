@@ -7,6 +7,7 @@ import {diaryEvidenceValid} from './diaryEvidence';
 import {createHash} from 'node:crypto';
 import {diaryFingerprint} from './diaryFingerprint';
 import {personalDiaries} from './roleLife';
+import {editMessage,forgetChatMessagePermanently} from './revisions';
 
 const day='2026-11-02',at=getLocalDayBounds(day).endMs;
 function fixture(){const r=createRole('合成档案修复师','','档案修复师','克制、固执，不喜欢谈私事','浮桥城');r.id='self';r.diaryCreatedAt=getLocalDayBounds(day).startMs;r.chats=[];r.events=[];r.diaries=[];r.profile='一直在研究一册褪色的航路图，和师姐在修复办法上存在分歧。';r.canonNotes='地图尚未修好，不能假定师姐已同意。';r.preset=null;return r;}
@@ -131,4 +132,74 @@ test('ALIGN-10: creation boundary, closed dates, interaction and independent-lif
  r.events=[{id:'life',kind:'life',title:'整理材料',detail:'实际记录',at:at-1000,source:'manual',lifeEvidence:'confirmed',knownBy:[r.id]}];
  assert.equal(diaryDateEligible(r,day,next),true);
  r.diaryMode='off';assert.equal(diaryDateEligible(r,day,next),false);
+});
+
+test('ALIGN-21: the next diary may acknowledge a source-backed correction without rewriting yesterday',()=>{
+ const r=fixture(),data=defaults(),user=data.user,next='2026-11-03',tomorrow=getLocalDayBounds(next).endMs;
+ r.chats.push({id:'old',speaker:'me',text:'我的职业是海图校对员。',at:at-2000},
+ {id:'reply',speaker:'char',text:'你当海图校对员这事我记住了。',at:at-1000,replyTo:'old',replySourceIds:['old']});
+ const yesterday=buildCharacterDiaryPrompt(r,user,day,'',Infinity,undefined,false,at);
+ assert.ok(applyGeneratedCharacterDiary(r,day,'原样保存：我记得她是海图校对员。',at+1,Infinity,undefined,yesterday.evidence).ok);
+ const preserved=structuredClone(r.diaries[0]);
+ r.chats.push({id:'fix',speaker:'me',text:'更正，我的职业是灯塔编辑。',at:at+180000},
+ {id:'quote',speaker:'me',text:'下一句要说别的。',at:at+195000,quote:{id:'old',speaker:'me',text:'我的职业是海图校对员。',at:at-2000}});
+ const context=JSON.stringify(buildNativeContext(data,r,'chat','你还记得吗？',{nowTs:tomorrow}));
+ assert.doesNotMatch(context,/海图校对员/);assert.match(context,/灯塔编辑/);
+ const result=buildCharacterDiaryPrompt(r,user,next,'',Infinity,undefined,false,tomorrow);
+ const wire=JSON.stringify(result.messages);
+ assert.match(wire,/可选的记忆订正/);assert.match(wire,/灯塔编辑/);assert.doesNotMatch(wire,/海图校对员/);
+ assert.equal(diaryEvidenceValid(r,result.evidence,tomorrow,user),true);
+ assert.deepEqual(r.diaries[0],preserved);
+ r.chats[2].status='retracted';
+ assert.equal(diaryEvidenceValid(r,result.evidence,tomorrow,user),false);
+ const withdrawn=JSON.stringify(buildCharacterDiaryPrompt(r,user,next,'',Infinity,undefined,false,tomorrow).messages);
+ assert.doesNotMatch(withdrawn,/可选的记忆订正/);
+ assert.deepEqual(r.diaries[0],preserved);
+});
+
+test('ALIGN-21: an in-place factual edit is dated by its revision, not invented as another conversation',()=>{
+ const r=fixture(),user=defaults().user,next='2026-11-03',tomorrow=getLocalDayBounds(next).endMs;
+ r.chats.push({id:'old',speaker:'me',text:'我不喝咖啡。',at:at-2000});
+ const yesterday=buildCharacterDiaryPrompt(r,user,day,'',Infinity,undefined,false,at);
+ assert.ok(applyGeneratedCharacterDiary(r,day,'原样保存：以为她不喝咖啡。',at+1,Infinity,undefined,yesterday.evidence).ok);
+ const preserved=structuredClone(r.diaries[0]);
+ assert.ok(editMessage(r,'chat','old','我只是晚上不喝咖啡。',at+180000).ok);
+ const {messages,facts,evidence}=buildCharacterDiaryPrompt(r,user,next,'',Infinity,undefined,false,tomorrow);
+ const wire=JSON.stringify(messages);
+ assert.match(wire,/可选的记忆订正/);assert.match(wire,/只是晚上不喝咖啡/);assert.match(wire,/不要把改动编成一次新对话/);
+ assert.equal(facts.chatMessages.length,0);assert.deepEqual(r.diaries[0],preserved);
+ assert.equal(diaryEvidenceValid(r,evidence,tomorrow,user),true);
+ const otherWorld=fixture();otherWorld.chats.push({id:'old',speaker:'me',text:'我只是晚上不喝咖啡。',at:at-2000,editedAt:at+180000,revisionCount:1});
+ assert.doesNotMatch(JSON.stringify(buildCharacterDiaryPrompt(otherWorld,user,next,'',Infinity,undefined,false,tomorrow).messages),/可选的记忆订正/);
+ assert.equal(diaryEvidenceValid(otherWorld,evidence,tomorrow,user),false);
+ assert.ok(forgetChatMessagePermanently(r,'old',at+181000).ok);
+ assert.equal(diaryEvidenceValid(r,evidence,tomorrow,user),false);
+ assert.doesNotMatch(JSON.stringify(buildCharacterDiaryPrompt(r,user,next,'',Infinity,undefined,false,tomorrow).messages),/可选的记忆订正|咖啡/);
+ assert.deepEqual(r.diaries[0],preserved);
+});
+
+test('ALIGN-21: deleting a source leaves separate evidence intact, while real later changes remain history',()=>{
+ const r=fixture(),data=defaults(),user=data.user,next='2026-11-03',tomorrow=getLocalDayBounds(next).endMs;
+ r.chats.push({id:'first',speaker:'me',text:'我的职业是码头灯工。',at:at-3000},
+ {id:'corroboration',speaker:'me',text:'我的职业是码头灯工。',at:at-2000},
+ {id:'echo',speaker:'char',text:'这个回声只属于被删掉的原句。',at:at-1000,replyTo:'first'});
+ assert.ok(forgetChatMessagePermanently(r,'first',at+1000).ok);
+ let context=JSON.stringify(buildNativeContext(data,r,'chat','你还记得吗？',{nowTs:tomorrow}));
+ assert.match(context,/码头灯工/);assert.doesNotMatch(context,/只属于被删掉/);
+ const before=buildCharacterDiaryPrompt(r,user,day,'',Infinity,undefined,false,at+2000);
+ r.chats.push({id:'life-change',speaker:'me',text:'我的职业是渡船调度。',at:at+250000});
+ context=JSON.stringify(buildNativeContext(data,r,'chat','你还记得吗？',{nowTs:tomorrow}));
+ assert.match(context,/码头灯工/);assert.match(context,/渡船调度/);
+ assert.equal(diaryEvidenceValid(r,before.evidence,tomorrow,user),true);
+ assert.doesNotMatch(JSON.stringify(buildCharacterDiaryPrompt(r,user,next,'',Infinity,undefined,false,tomorrow).messages),/可选的记忆订正/);
+});
+
+test('ALIGN-21: permanently forgetting a correction does not resurrect a disproven claim or store the correction text',()=>{
+ const r=fixture(),data=defaults(),next='2026-11-03',tomorrow=getLocalDayBounds(next).endMs;
+ r.chats.push({id:'old',speaker:'me',text:'我的职业是篷布缝工。',at:at-2000},
+  {id:'fix',speaker:'me',text:'更正，我的职业是绳缆保管员。',at:at+180000});
+ assert.ok(forgetChatMessagePermanently(r,'fix',at+181000).ok);
+ assert.doesNotMatch(JSON.stringify(r),/绳缆保管员/);
+ assert.doesNotMatch(JSON.stringify(buildNativeContext(data,r,'chat','最近好吗？',{nowTs:tomorrow})),/篷布缝工/);
+ assert.doesNotMatch(JSON.stringify(buildCharacterDiaryPrompt(r,data.user,next,'',Infinity,undefined,false,tomorrow).messages),/可选的记忆订正|篷布缝工/);
 });

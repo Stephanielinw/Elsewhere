@@ -146,9 +146,9 @@ export function buildNativeContext(
   const scope=kind==='play'?'play:'+r.play!.id:kind==='intermission'?'intermission:'+r.play!.id:'real:'+r.id;
   const raw=kind==='chat'?r.chats:kind==='scene'?r.scene?.messages:kind==='play'?r.play?.messages:r.play?.intermissionMessages;
   const userName=String(r.userAlias||projectedUserFields(data.user,memoryRole,nowTs,memory).find(f=>f.key==='name')?.text||'用户');
-  const safeContent=(m:ChatMessage)=>formatMessageContentForModel(m,kind==='play'?r.play!.char:r.name,kind==='play'?r.play!.user:userName);
+  const safeContent=(m:ChatMessage)=>formatMessageContentForModel(kind==='chat'&&m.quote&&memory.supersededSources.has(m.quote.id)?{...m,quote:null}:m,kind==='play'?r.play!.char:r.name,kind==='play'?r.play!.user:userName);
   const withheld=kind==='chat'?withheldRecallSources(memoryRole,nowTs,messageIndex):new Set<string>();
-  const recentMessages=(kind==='scene'?encounterHistory(r,raw,nowTs):stageMessagesAt(raw,nowTs)).filter(m=>m.speaker!=='note'&&!withheld.has(m.id)).slice(kind==='chat'&&!past?-16:-30);
+  const recentMessages=(kind==='scene'?encounterHistory(r,raw,nowTs):stageMessagesAt(raw,nowTs)).filter(m=>m.speaker!=='note'&&!withheld.has(m.id)&&(kind!=='chat'||!memory.supersededSources.has(m.id))).slice(kind==='chat'&&!past?-16:-30);
   const inputIds=new Set((options.currentInputs||[]).map(m=>m.id));
   const recall=kind==='chat'?scopedRecallQuery(input,phoneMessagesAt(memoryRole,nowTs).filter(m=>!withheld.has(m.id)&&!memory.supersededSources.has(m.id)),inputIds):undefined;
   const recalledTopic=recall?recallTopic(recall):input;

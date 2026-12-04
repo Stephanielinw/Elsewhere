@@ -4154,7 +4154,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(monitorDateKey===today&&!running)retry=lifeRetryState(data.roles,r,at,lifeApiReady(),lifeEnabled(),journal,limit);
     }catch{state='生活调用额度记录无法核验，自动推进已暂停。';}
     // Keep the action on today's monitor, not on an archived day.
-    const retryBlocked=retry&&(retry.blocked||lifeBusyReason(r)||(!saveSession.current()?'存档不可写，请刷新或检查存储。':!navigator.locks?'此浏览器无法安全协调多标签页。':lifeBusy||busy||diaryQueueBusy||proactiveBusy||activeChatRequests.size?'等待其他任务完成。':''));
+    const retryBlocked=retry&&(retry.blocked||lifeBusyReason(r)||(!saveSession.current()?'存档不可写，请刷新或检查存储。':!navigator.locks?'此浏览器无法安全协调多标签页。':''));
     const list=items.map(item=>`<article class="footprint-card life-timeline-item" data-testid="footprint-item" data-fp-category="${esc(item.category)}" data-fp-id="${esc(item.id)}">
       <time class="fp-time-badge">${esc(worldHour(item.timestamp,activeWorldZone()))}</time><div class="life-timeline-content"><button type="button" class="life-record-open" data-action="monitor-detail" data-id="${esc(item.id)}" data-role-id="${esc(r.id)}" aria-label="查看${esc(item.title)}"><h3>${esc(item.title)}</h3><p class="life-narrative">${esc(item.summary)}</p>${item.where?`<span class="tiny muted">${uiIcon('map')}${esc(item.where)}</span>`:''}</button>
       ${item.durationLabel?`<p class="tiny muted life-hours">${esc(item.durationLabel)}</p>`:''}

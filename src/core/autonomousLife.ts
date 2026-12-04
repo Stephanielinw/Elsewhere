@@ -48,7 +48,7 @@ const relevantReceipt=(t:LifeTask,at:number,dateKey=toLocalDateKey(at))=>t.at>at
 function failedRoot(tasks:LifeTask[],roleId:string,at:number):LifeTask|undefined {
  const relevant=tasks.filter(t=>t.roleId===roleId&&relevantReceipt(t,at)).sort((a,b)=>b.at-a.at||Number(Boolean(b.retryOf))-Number(Boolean(a.retryOf)));
  const original=relevant[0];
- if(!original||original.retryOf||original.at>at||!['failed','cancelled','attempted'].includes(original.status)||tasks.some(t=>t.retryOf===original.id))return;
+ if(!original||original.retryOf||original.at>at||at-original.at>day||!['failed','cancelled','attempted'].includes(original.status)||tasks.some(t=>t.retryOf===original.id))return;
  return original;
 }
 export function lifeQuotaAvailable(tasks:LifeTask[],roleId:string,at:number,limit=2,retryOf?:string):boolean {

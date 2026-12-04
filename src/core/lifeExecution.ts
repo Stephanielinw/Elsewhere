@@ -3,7 +3,7 @@ import type {EventRecord,FootprintArtifact,RoleData,SceneData,PlayData} from './
 import type {PersonalSource} from './roleLife';
 import {scenePlaceAt} from './messageProvenance';
 import {appointmentOverlaps} from './encounter';
-import {dateDayNumber} from './homeTasks';
+import {lifeReceiptLineage} from './lifeReceipt';
 export type LifeAction='rest'|'walk'|'read'|'organize'|'practice'|'care'|'social'|'prepare-rest'|'reminder';
 export interface LifeIntent {
  id:string;action:LifeAction;notBefore:number;expiresAt:number;durationMinutes:number;
@@ -55,7 +55,7 @@ export function lifeOrigin(r:RoleData,at:number):RoleLifePlan['origin']{
 export function lifePlanShape(r:RoleData,plan:RoleLifePlan):boolean {
  if(!plan||typeof plan!=='object'||!Array.isArray(r.lifeTasks))return false;
  const task=r.lifeTasks.filter(t=>t&&t.id===plan.taskId),t=task[0];
- if(!t||dateDayNumber(t.dateKey)===null||t.id!=='life:'+encodeURIComponent(r.id)+':'+t.dateKey||![t.at,t.from,t.to].every(Number.isFinite)||t.to!==t.at||t.from>t.to)return false;
+ if(!t||!lifeReceiptLineage(t,r.lifeTasks)||![t.at,t.from,t.to].every(Number.isFinite)||t.to!==t.at||t.from>t.to)return false;
  return !!(plan?.version===1&&plan.roleId===r.id&&task?.length===1&&t?.roleId===r.id&&t.status==='completed'&&t.planId===plan.id&&plan.id===t.id+':plan'&&Number.isFinite(plan.acceptedAt)&&plan.acceptedAt>=t.to&&plan.acceptedAt<t.to+10*60000&&plan.expiresAt===t.to+86400000&&Array.isArray(plan.sources)&&plan.sources.length>0&&Array.isArray(plan.intents)&&plan.intents.length<=8&&plan.intents.every((s,i)=>s&&s.id===plan.id+':step:'+i&&LIFE_ACTIONS.includes(s.action)&&Number.isFinite(s.notBefore)&&s.notBefore>=t.to&&s.expiresAt>s.notBefore&&s.expiresAt<=plan.expiresAt&&Number.isInteger(s.durationMinutes)&&s.durationMinutes>=1&&s.durationMinutes<=120&&['pending','running','completed','interrupted','expired'].includes(s.status)&&(!s.after||plan.intents.slice(0,i).some(old=>old.id===s.after))));
 }
 /** Completed evidence needs the accepted task, exact step and original interval, never a profile JSON alone. */

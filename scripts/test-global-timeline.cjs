@@ -65,8 +65,11 @@ async function cases(run){
   assert.equal(t.posts.length,1);
   await t.p.locator('[data-action=view][data-view=home]').first().click();
   assert.match(await t.p.locator('.home-widget').innerText(),/喝咖啡/);
-  await t.p.locator('[data-home-page="1"]').click();await t.p.getByRole('button',{name:'打开定位'}).click();
-  assert.match(await t.p.getByTestId('role-location').innerText(),/喝咖啡[\s\S]*旧城的咖啡馆[\s\S]*16:00/);
+  await t.p.locator('[data-home-page="1"]').click();
+  assert.equal(await t.p.getByRole('button',{name:'打开定位',exact:true}).count(),0);
+  await t.p.getByRole('button',{name:'打开监控',exact:true}).click();
+  assert.match(await current(t).innerText(),/喝咖啡[\s\S]*旧城的咖啡馆/);
+  assert.match(await t.p.getByTestId('footprint-item').filter({hasText:'喝咖啡'}).innerText(),/16:00/);
   assert.equal((await saved(t)).roles[0].lifeTasks.length,1);assert.equal(t.posts.length,1);
  });
  await run('a late-day diary covers 15 complete hours and binds only validated candidates',{
@@ -266,8 +269,10 @@ async function cases(run){
   await t.p.getByTestId('footprint-item').filter({hasText:'睡觉'}).waitFor();
   await t.p.locator('[data-action=view][data-view=home]').first().click();
   assert.match(await t.p.locator('.home-widget').innerText(),/喝咖啡/);
-  await t.p.locator('[data-home-page="1"]').click();await t.p.getByRole('button',{name:'打开定位'}).click();
-  assert.match(await t.p.getByTestId('role-location').innerText(),/喝咖啡[\s\S]*旧城的咖啡馆/);
+  await t.p.locator('[data-home-page="1"]').click();
+  assert.equal(await t.p.getByRole('button',{name:'打开定位',exact:true}).count(),0);
+  await t.p.getByRole('button',{name:'打开监控',exact:true}).click();
+  assert.match(await current(t).innerText(),/喝咖啡[\s\S]*旧城的咖啡馆/);
   await t.reopen(next+856*minute);await enter();assert.equal(t.posts.length,2);
   assert.deepEqual(report((await saved(t)).roles[0]),report(caught));
   await send(t,'现在在做什么？');await t.waitPost(3);

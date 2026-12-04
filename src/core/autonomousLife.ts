@@ -10,10 +10,12 @@ import {dateDayNumber} from './homeTasks';
 import {lifeOrigin,lifeStageOccupied,stageIntervals,LIFE_ACTIONS,type RoleLifePlan,type LifeIntent} from './lifeExecution';
 import {appointmentReservation} from './encounter';
 import {roleMemoryText} from './roleMemoryView';
+import {currentPaceActivity} from './chatPace';
+import {lifeReceiptIdentity,regularLifeReceiptId} from './lifeReceipt';
 
 export const LIFE_JOURNAL_KEY='elsewhere-life-budget-v1',LIFE_MAX_OUTPUT=2400;
 const day=86400000;
-export interface LifeTask {id:string;roleId:string;dateKey:string;at:number;from:number;to:number;status:'attempted'|'completed'|'quiet'|'failed'|'cancelled';error?:string;eventIds?:string[];planId?:string;outputTokenLimit?:number;dispatchedAt?:number;transport?:'not-sent'|'unknown'|'returned';usage?:{input?:number;output?:number}}
+export interface LifeTask {id:string;roleId:string;dateKey:string;at:number;from:number;to:number;status:'attempted'|'completed'|'quiet'|'failed'|'cancelled';retryOf?:string;error?:string;eventIds?:string[];planId?:string;outputTokenLimit?:number;dispatchedAt?:number;transport?:'not-sent'|'unknown'|'returned';usage?:{input?:number;output?:number}}
 export interface LifeRecord {version:1|2|3;timeline?:TimelineEntry;roleId:string;taskId:string;origin:'simulation';action:string;until:number;sources:PersonalSource[];planId?:string;stepId?:string;artifact?:import('./types').FootprintArtifact}
 type Store=Pick<Storage,'getItem'|'setItem'>;
 export function readLifeJournal(store:Store):LifeTask[] {
@@ -27,21 +29,38 @@ function originalTaskDayValid(task:LifeTask):boolean {
 }
 export function decodeLifeJournal(value:unknown):LifeTask[] {
  if(value===undefined)return [];
- const data=value as {version?:number;tasks?:LifeTask[]}|null;if(data?.version!==1||!Array.isArray(data.tasks)||data.tasks.some((t:LifeTask)=>!t||typeof t.id!=='string'||typeof t.roleId!=='string'||t.id!=='life:'+encodeURIComponent(t.roleId)+':'+t.dateKey||!originalTaskDayValid(t)||t.to!==t.at||t.from>t.to||!Number.isFinite(t.at)||!Number.isFinite(t.from)||!Number.isFinite(t.to)||!['attempted','completed','quiet','failed','cancelled'].includes(t.status)))throw Error('生活调用记录不可验证，自动推进已暂停');
+ const data=value as {version?:number;tasks?:LifeTask[]}|null;if(data?.version!==1||!Array.isArray(data.tasks)||data.tasks.some((t:LifeTask)=>!t||typeof t.id!=='string'||typeof t.roleId!=='string'||!lifeReceiptIdentity(t)||!originalTaskDayValid(t)||t.to!==t.at||t.from>t.to||!Number.isFinite(t.at)||!Number.isFinite(t.from)||!Number.isFinite(t.to)||!['attempted','completed','quiet','failed','cancelled'].includes(t.status)))throw Error('生活调用记录不可验证，自动推进已暂停');
  if(new Set(data.tasks.map((t:LifeTask)=>t.id)).size!==data.tasks.length)throw Error('生活调用记录重复，自动推进已暂停');
  return data.tasks;
 }
 export function writeLifeJournal(store:Store,tasks:LifeTask[]):void {store.setItem(LIFE_JOURNAL_KEY,JSON.stringify({version:1,tasks}));}
-const allTasks=(roles:RoleData[],journal:LifeTask[])=>[...new Map([...roles.flatMap(r=>r.lifeTasks||[]),...journal].map(t=>[t.id,t])).values()];
+// IDB may contain the initial reservation while the app save has its result. Do not
+// let that old 'attempted' receipt replace a known outcome or release its quota.
+export function mergeLifeReceipts(tasks:LifeTask[]):LifeTask[] {
+ const merged=new Map<string,LifeTask>();
+ const rank=(t:LifeTask)=>t.status==='completed'||t.status==='quiet'?2:t.status==='attempted'?0:1;
+ for(const task of tasks){const prior=merged.get(task.id);if(!prior||rank(task)>=rank(prior))merged.set(task.id,task);}
+ return [...merged.values()];
+}
+const allTasks=(roles:RoleData[],journal:LifeTask[])=>mergeLifeReceipts([...roles.flatMap(r=>r.lifeTasks||[]),...journal]);
 export const lifeGlobalLimit=(value:unknown):number=>typeof value==='number'&&Number.isInteger(value)&&value>=1&&value<=16?value:2;
-export function lifeQuotaAvailable(tasks:LifeTask[],roleId:string,at:number,limit=2):boolean {
- const dateKey=toLocalDateKey(at),id='life:'+encodeURIComponent(roleId)+':'+dateKey;
- return !tasks.some(t=>t.id===id||t.roleId===roleId&&t.at>at-day)&&tasks.filter(t=>t.at>at-day||t.dateKey===dateKey).length<lifeGlobalLimit(limit);
+const relevantReceipt=(t:LifeTask,at:number,dateKey=toLocalDateKey(at))=>t.at>at-day||t.dateKey===dateKey;
+function failedRoot(tasks:LifeTask[],roleId:string,at:number):LifeTask|undefined {
+ const relevant=tasks.filter(t=>t.roleId===roleId&&relevantReceipt(t,at)).sort((a,b)=>b.at-a.at||Number(Boolean(b.retryOf))-Number(Boolean(a.retryOf)));
+ const original=relevant[0];
+ if(!original||original.retryOf||original.at>at||!['failed','cancelled','attempted'].includes(original.status)||tasks.some(t=>t.retryOf===original.id))return;
+ return original;
+}
+export function lifeQuotaAvailable(tasks:LifeTask[],roleId:string,at:number,limit=2,retryOf?:string):boolean {
+ const dateKey=toLocalDateKey(at),id=regularLifeReceiptId(roleId,dateKey);
+ if(tasks.filter(t=>relevantReceipt(t,at,dateKey)).length>=lifeGlobalLimit(limit))return false;
+ if(retryOf!==undefined)return failedRoot(tasks,roleId,at)?.id===retryOf;
+ return !tasks.some(t=>t.id===id||t.roleId===roleId&&t.at>at-day);
 }
 import {roleFrozen,freezeResumeFloor} from './roleFreeze';
 import {remoteContext} from './roleRemote';
 
-function lifeEligibility(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[],requested=false,limit=2):{reason:string;from?:number} {
+function lifeEligibility(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[],requested=false,limit=2,retryOf?:string):{reason:string;from?:number} {
  if(roleFrozen(r,at))return {reason:'角色休眠中；已保存的生活记录仍可查看。'};
  if(!ready)return {reason:'等待 API 可用；不会用演示文字冒充生活记录。'};
  if(!roles.some(x=>x.id===r.id))return {reason:'角色已不在当前世界。'};
@@ -49,26 +68,37 @@ function lifeEligibility(roles:RoleData[],r:RoleData,at:number,ready:boolean,jou
  if(r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length)return {reason:'手机回复尚未完成，等待处理。'};
  const chats=getActiveMessages(r.chats),incoming=chats.filter(m=>m.speaker==='char');
  if(r.firstMessageState?.status!=='ready'&&!incoming.length)return {reason:'等待角色首次有效回复。'};
- const dateKey=toLocalDateKey(at),tasks=allTasks(roles,journal),id='life:'+encodeURIComponent(r.id)+':'+dateKey;
+ const dateKey=toLocalDateKey(at),tasks=allTasks(roles,journal),id=regularLifeReceiptId(r.id,dateKey);
+ if(retryOf!==undefined&&currentPaceActivity(r,at).kind==='sleep')return {reason:'角色正在睡觉，醒来后再重新生成。'};
  if(r.events.some(e=>e.lifeRecord?.taskId===id||e.source==='autonomous-life-v1:'+id))return {reason:'今天已有生活记录，不重复请求。'};
- if(!lifeQuotaAvailable(tasks,r.id,at,limit))return {reason:'当前角色或全应用已达到生活调用额度（含最近24小时）。'};
- const from=Math.max(freezeResumeFloor(r),getLocalDayBounds(dateKey).startMs,at-6*3600000,r.firstMessageState?.updatedAt||Math.min(...incoming.map(m=>m.at)));
+ if(retryOf!==undefined&&(r.events.some(e=>e.lifeRecord?.taskId===retryOf||e.source==='autonomous-life-v1:'+retryOf)||r.lifePlans?.some(p=>p.taskId===retryOf)))return {reason:'本次已保存生活记录，不重复生成。'};
+ if(!lifeQuotaAvailable(tasks,r.id,at,limit,retryOf))return {reason:'当前角色或全应用已达到生活调用额度（含最近24小时）。'};
+ const recentMeetingEnd=retryOf===undefined?0:Math.max(0,...(r.meetings||[]).map(m=>m.endedAt||0).filter(end=>end<=at));
+ const from=Math.max(recentMeetingEnd,freezeResumeFloor(r),getLocalDayBounds(dateKey).startMs,at-6*3600000,r.firstMessageState?.updatedAt||Math.min(...incoming.map(m=>m.at)));
  if(!Number.isFinite(from)||from>at)return {reason:'角色时间来源无效，暂不生成。'};
  if(!requested&&at-from<2*3600000)return {reason:'等待至少两小时的生活窗口；可手动安排接下来的生活。'};
  if(!requested&&at-Math.max(0,...chats.map(m=>m.at))<3600000)return {reason:'最近一小时有聊天；可手动安排接下来的生活。'};
  return {reason:'条件满足，等待调度。',from};
 }
-export function claimLifeTask(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[]=[],requested=false,limit=2):LifeTask|null {
- const {from}=lifeEligibility(roles,r,at,ready,journal,requested,limit);if(from===undefined)return null;
- const dateKey=toLocalDateKey(at),id='life:'+encodeURIComponent(r.id)+':'+dateKey;
- const task:LifeTask={id,roleId:r.id,dateKey,at,from,to:at,status:'attempted',outputTokenLimit:LIFE_MAX_OUTPUT};r.lifeTasks=[...(r.lifeTasks||[]),task];return task;
+export function lifeRetryState(roles:RoleData[],r:RoleData,at:number,ready:boolean,enabled:boolean,journal:LifeTask[]=[],limit=2):{id:string;blocked?:string}|undefined {
+ const original=failedRoot(allTasks(roles,journal),r.id,at);
+ if(!original||r.events.some(e=>e.lifeRecord?.taskId===original.id||e.source==='autonomous-life-v1:'+original.id)||r.lifePlans?.some(p=>p.taskId===original.id))return;
+ if(!enabled)return {id:original.id,blocked:'请先恢复生活自动推进。'};
+ const {reason,from}=lifeEligibility(roles,r,at,ready,journal,true,limit,original.id);
+ return from===undefined?{id:original.id,blocked:reason}:{id:original.id};
+}
+export function claimLifeTask(roles:RoleData[],r:RoleData,at:number,ready:boolean,journal:LifeTask[]=[],requested=false,limit=2,retryOf?:string):LifeTask|null {
+ if(retryOf!==undefined&&!requested)return null;
+ const {from}=lifeEligibility(roles,r,at,ready,journal,requested,limit,retryOf);if(from===undefined)return null;
+ const dateKey=toLocalDateKey(at),id=retryOf===undefined?regularLifeReceiptId(r.id,dateKey):retryOf+':retry';
+ const task:LifeTask={id,roleId:r.id,dateKey,at,from,to:at,status:'attempted',outputTokenLimit:LIFE_MAX_OUTPUT,...(retryOf===undefined?{}:{retryOf})};r.lifeTasks=[...(r.lifeTasks||[]),task];return task;
 }
 export function lifeTaskState(roles:RoleData[],r:RoleData,at:number,ready:boolean,enabled:boolean,journal:LifeTask[]=[],running=false,limit=2):string {
  if(roleFrozen(r,at))return '角色休眠中；已保存的生活记录仍可查看。';
  if(!enabled)return '自动推进已暂停；已保存的生活记录仍可查看。';
- const candidates=[...journal,...(r.lifeTasks||[])].filter(t=>t.roleId===r.id&&t.dateKey===toLocalDateKey(at));
- const task=candidates.filter(t=>t.status!=='attempted').at(-1)||candidates.at(-1);
- if(task)return task.status==='attempted'?(running?'正在推进独立生活…':'上次任务尚未完成或已中断，额度已保留，今天不会重复请求。'):task.status==='quiet'?'本次推进没有需要单独记录的事情。':task.status==='completed'?(task.planId?'生活意图已保存；只有条件满足并执行成功的小活动才归档。':'本次生活已归档，今天不会重复生成。'):`本次未归档：${task.error||'任务中断'}。今日不自动重试。`;
+ if(running)return '正在推进独立生活…';
+ const task=allTasks(roles,journal).filter(t=>t.roleId===r.id&&relevantReceipt(t,at)).sort((a,b)=>b.at-a.at||Number(Boolean(b.retryOf))-Number(Boolean(a.retryOf)))[0];
+ if(task)return task.status==='attempted'?'上次任务尚未完成或已中断，额度已保留，不会自动重试。':task.status==='quiet'?'本次推进没有需要单独记录的事情。':task.status==='completed'?(task.planId?'生活意图已保存；只有条件满足并执行成功的小活动才归档。':'本次生活已归档，今天不会重复生成。'):`本次未归档：${task.error||'任务中断'}。不会自动重试。`;
  return lifeEligibility(roles,r,at,ready,journal,false,limit).reason;
 }
 interface Anchor {id:string;text:string;ref:PersonalSource}

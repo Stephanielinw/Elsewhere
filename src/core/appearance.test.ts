@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bubbleSideCSS,retargetBubbleCSS,fontFileType,wallpaperFileType,safeFontUrl} from './appearance';
+import {appearanceTheme,bubbleSideCSS,retargetBubbleCSS,fontFileType,wallpaperFileType,safeFontUrl} from './appearance';
 import {defaults} from './defaults';
 import {collectReferencedMediaIds} from './media';
 
@@ -42,4 +42,26 @@ test('backup media references include archived scenes and queued message copies'
  r.meetings=[{id:'archived',messages:[{mediaId:'archived-photo'}]} as NonNullable<typeof r.meetings>[number]];
  r.pendingReplies=[{sources:[{mediaId:'queued-photo'}]} as NonNullable<typeof r.pendingReplies>[number]];
  assert.deepEqual(new Set(collectReferencedMediaIds(data)),new Set(['archived-photo','queued-photo']));
+});
+
+test('appearance is global across profile switches and keeps legacy role choices dormant',async()=>{
+ const {normalizeAndMigrateData,createRole}=await import('./defaults');
+ const {makePortfolioEntry,switchPortfolio}=await import('./portfolio');
+ const {appearanceFontFamily}=await import('../terminalAppearance');
+ const initial=defaults();
+ initial.roles.push(createRole('Synthetic role','','','',''));
+ initial.roles[0].theme='pink';initial.roles[0].font='system';initial.roles[0].wallpaperMediaId='legacy-wall';
+ initial.roles[1].theme='night';initial.roles[1].font='system';
+ initial.theme='green';initial.font='serif';initial.wallpaperMediaId='world-wall';
+ initial.customFonts=[{id:'custom-global',name:'Global font',mediaId:'world-font'}];
+ initial.customFontId='custom-global';
+ const saved=normalizeAndMigrateData(JSON.parse(JSON.stringify(initial)));
+ const second=switchPortfolio(saved,makePortfolioEntry({kind:'self',name:'Synthetic second profile',work:'',era:''}));
+ assert.equal(appearanceTheme(second.theme),'green');
+ assert.match(appearanceFontFamily(second),/ElsewhereFont_worldfont/);
+ assert.equal(second.wallpaperMediaId,'world-wall');
+ assert.equal(switchPortfolio(second,'legacy').roles[0].wallpaperMediaId,'legacy-wall');
+ assert.deepEqual(new Set(collectReferencedMediaIds(second)),new Set(['world-wall','world-font','legacy-wall']));
+ assert.equal(appearanceTheme('violet'),'pink');
+ assert.equal(appearanceTheme('sand'),'coffee');
 });

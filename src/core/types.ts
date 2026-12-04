@@ -619,6 +619,8 @@ export interface AppData {
   draftWorldId?: string;
   theme: ThemeName;
   iconTheme?: import('../uiIcons').IconTheme;
+  customFontId?: string;
+  wallpaperMediaId?: string;
   font: 'system' | 'serif';
   offset: number;
   roles: RoleData[];

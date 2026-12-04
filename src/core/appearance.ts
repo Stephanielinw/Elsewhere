@@ -1,8 +1,8 @@
 import {safeBubbleCSS} from './bubbleCss';
 import type {ThemeName} from './types';
 
-export function appearanceTheme(roleTheme:unknown,worldTheme:unknown):ThemeName {
-  const raw=roleTheme||(worldTheme==='violet'?'pink':worldTheme==='sand'?'coffee':worldTheme);
+export function appearanceTheme(worldTheme:unknown):ThemeName {
+  const raw=worldTheme==='violet'?'pink':worldTheme==='sand'?'coffee':worldTheme;
   return raw==='blue'||raw==='green'||raw==='pink'||raw==='coffee'||raw==='night'?raw:'blue';
 }
 

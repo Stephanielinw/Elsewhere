@@ -19,7 +19,7 @@ async function main(){
  const library=importElsewherePreset(emptyPresetLibrary(),{...builtinPreset(),id:'doodle-example',name:'合成见面预设',entries:
   ['人物演绎','叙事规则','对白风格','场景连续性'].map((name,i)=>({id:'doodle-rule-'+i,name,role:'system',content:'合成展示条目',enabled:true}))});
  library.defaultPresetId='doodle-example';
- const browser = await engine.launch(engine===chromium ? {executablePath:chromium.executablePath()} : {});
+ const browser = await engine.launch(engine===chromium ? {executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||chromium.executablePath()} : {});
  const timer=setTimeout(()=>{console.error('Doodle suite deadline');process.exitCode=1;void browser.close();},130000);
  let passed=0;
  async function run(label,work,{theme,night=false,video,reduce='no-preference',invalid=false,legacyColor=false}={}){
@@ -50,13 +50,14 @@ async function main(){
    const world=defaults(),at=Date.now();
    world.roles=['甲','乙'].map((name,i)=>{
     const r=createRole('合成角色'+name,'','档案员','沉静','合成港口');
-    r.id='doodle-'+i;r.theme=night?'night':'coffee';r.lastDiaryCheckDay=new Date(at).toLocaleDateString('sv-SE');
+    r.id='doodle-'+i;r.theme=i?'pink':'green';r.lastDiaryCheckDay=new Date(at).toLocaleDateString('sv-SE');
     r.firstMessageState={status:'ready',updatedAt:at};
     r.chats=[{id:'hello-'+i,speaker:'me',text:'今天的笔记留在桌上。',at:at-90000},
      {id:'reply-'+i,speaker:'char',text:'我看到了，谢谢。',at:at-80000}];
     return r;
    });
-   if(legacyColor){world.theme='night';delete world.roles[0].theme;}
+   if(night||legacyColor)world.theme='night';
+   if(legacyColor)delete world.roles[0].theme;
    world.selected=null;world.settings={...world.settings,mode:'api',endpoint:'',model:'',autonomousLife:false};
    world.sharedTasks={ddl:[{id:'doodle-due',text:'整理桌面',due:'2026-11-29',done:false,at}],todo:Array.from({length:12},(_,i)=>({id:'doodle-task-'+i,text:'合成待办 '+i,done:false,at}))};
    if(theme||invalid)world.iconTheme=invalid?'<invalid>':theme;
@@ -157,16 +158,44 @@ async function main(){
    await p.locator('[data-wallpaper-preview] img').waitFor();
    await choose('doodle');
    try{
-    await p.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).iconTheme==='doodle'&&!!JSON.parse(localStorage.getItem(k)).roles[0].wallpaperMediaId,key);
+    await p.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).iconTheme==='doodle'&&!!JSON.parse(localStorage.getItem(k)).wallpaperMediaId,key);
    }catch(error){
     throw new Error('Appearance save did not commit: '+await p.locator('[data-style-status]').innerText(),{cause:error});
    }
    const world=await read();
    assert.equal(world.roles[0].theme,undefined);
    assert.equal(world.iconTheme,'doodle');
-   assert.ok(world.roles[0].wallpaperMediaId);
+   assert.ok(world.wallpaperMediaId);
    assert.equal(await p.locator('html').getAttribute('data-theme'),'night');
   },{legacyColor:true});
+  await run('global theme font and wallpaper survive role switch; only chat location remains',async({p,enter,terminal,read,home,appPage,open})=>{
+   await enter();await terminal();
+   await p.locator('[data-style-theme=night]').click();
+   await p.getByLabel('字体',{exact:true}).selectOption('serif');
+   await p.locator('[data-style-file=wallpaper]').setInputFiles({name:'synthetic.gif',mimeType:'image/gif',
+    buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
+   await p.locator('[data-wallpaper-preview] img').waitFor();
+   await p.getByRole('button',{name:'保存主题与外观'}).click();
+   await p.waitForFunction(k=>!!JSON.parse(localStorage.getItem(k)).wallpaperMediaId,key);
+   const stored=await read();
+   assert.equal(stored.theme,'night');assert.equal(stored.font,'serif');
+   assert.deepEqual(stored.roles.map(r=>r.theme),['green','pink']);
+   await home();await p.getByRole('button',{name:'切换角色'}).click();await enter(1);
+   assert.equal(await p.locator('html').getAttribute('data-theme'),'night');
+   assert.match(await p.locator('html').evaluate(el=>el.style.fontFamily),/Georgia/);
+   assert.equal(await p.locator('.wallpaper-image').getAttribute('data-media-id'),stored.wallpaperMediaId);
+   await appPage(1);
+   assert.equal(await p.getByRole('button',{name:'打开定位',exact:true}).count(),0);
+   await open('聊天');
+   await p.locator('[data-action=chatpanel][data-panel=more]').click();
+   await p.locator('[data-action=openlocationcomposer]').click();
+   await p.getByRole('heading',{name:'发送模拟定位'}).waitFor();
+   await p.getByLabel('地点名称').fill('合成图书馆');
+   await p.getByRole('button',{name:'发送定位',exact:true}).click();
+   await p.getByRole('button',{name:'查看模拟定位：合成图书馆',exact:true}).click();
+   await p.getByRole('heading',{name:'合成图书馆',exact:true}).waitFor();
+   await p.locator('dialog[open] [data-location-close]').click();
+  });
   await run('world backup round trip restores the visual preference',async({p,enter,terminal,choose,read})=>{
    await enter();await terminal();
    await p.locator('.terminal-other-settings > summary').click();

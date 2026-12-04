@@ -47,7 +47,7 @@ import {syncLifeBudget,reserveLifeAttempt} from './core/lifeBudget';
 import {diaryRequestKey,diarySourceHash,readDiaryReceipt,replaceDiaryReceipt,type DiaryReceipt} from './core/diaryRequests';
 import {diaryEvidenceValid,diarySourceReader,type DiaryReceiptEvidence} from './core/diaryEvidence';
 import {diaryFingerprint} from './core/diaryFingerprint';
-import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,lifeTaskState,lifeGlobalLimit,LIFE_MAX_OUTPUT,type LifeTask} from './core/autonomousLife';
+import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,lifeTaskState,lifeRetryState,lifeGlobalLimit,LIFE_MAX_OUTPUT,type LifeTask} from './core/autonomousLife';
 import {roleMemoryText,roleCurrentState} from './core/roleMemoryView';
 import {validWorldZone,worldDate,worldHour} from './core/worldClock';
 import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePayload,applyTimeline,advanceTimeline,timelineState,attachThoughts,replyThought,resolveDiaryLife} from './core/worldTimeline';
@@ -2059,9 +2059,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   // The journal is only a durable cost ledger; formal life remains in role.events.
   let lifeBusy=false,lifeLastCheck=0,lifeController:AbortController|null=null,lifeJournalError='';
-  let lifeClaims:LifeTask[]=[];
+  let lifeClaims:LifeTask[]=[],lifeRunningRoleId='';
+  const lifeApiReady=()=>Boolean(token.trim())&&canUseRealModel(data.settings);
+  const lifeBusyReason=(r:RoleData)=>isRoleInActiveFocus(r)||novelTasks.has(r.id)||livePhone?.owner===r?'当前角色有正在进行的活动。':'';
   const lifeEnabled=()=>data.settings.autonomousLife!==false;
-  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.play,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes,r.canonIdentity]);
+  const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.meetings,r.play,r.plays,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes,r.canonIdentity]);
   function storedLifeVersion(id:string):string {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null') as AppData|null;
     const r=stored?.roles?.find(r=>r.id===id);if(!r)throw Error('生活来源已变化');return lifeVersion(r);
@@ -2084,34 +2086,50 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!timelineChanged&&!legacyChanged)continue;
       if(!save()){r.lifePlans=before.plans;r.events=before.events;r.lifeTasks=before.tasks;return;}
       if(role()===r){
-        if(view==='monitor'||view==='location')render(false);
+        if(view==='monitor')render(false);
         else if(view==='home')patchDynamicRegionsOnTick();
       }
     }
   }
-  function pumpRoleLife(requestedRoleId?:string):void {
-    if(document.hidden||modelPageHidden||!saveSession.current()||lifeJournalError||lifeBusy||busy||diaryQueueBusy||proactiveBusy||activeChatRequests.size||!token.trim()||!canUseRealModel(data.settings)||data.settings.autonomousLife===false||!requestedRoleId&&now()-lifeLastCheck<60000){if(requestedRoleId)notify(lifeJournalError||'当前无法推进：请检查 API、存档权限及其他正在运行的任务。');return;}
+  function pumpRoleLife(requestedRoleId?:string,retryOf?:string):void {
+    const modelBusy=lifeBusy||busy||diaryQueueBusy||proactiveBusy||Boolean(activeChatRequests.size);
+    if(document.hidden||modelPageHidden||!saveSession.current()||modelBusy||!lifeApiReady()||!lifeEnabled()||!requestedRoleId&&(lifeJournalError||now()-lifeLastCheck<60000)){
+      if(requestedRoleId)notify(modelBusy?'有其他任务正在运行，请等它完成。':'当前无法推进：请检查 API、存档权限及生活设置。');
+      return;
+    }
     lifeLastCheck=now();
-    if(!navigator.locks){lifeJournalError='此浏览器无法安全协调多标签页，自动推进已暂停。';return;}
+    if(!navigator.locks){
+      lifeJournalError='此浏览器无法安全协调多标签页，自动推进已暂停。';
+      if(requestedRoleId){notify(lifeJournalError);if(view==='monitor'&&role())render(false);}return;
+    }
     lifeBusy=true;
+    const world=data,epoch=modelPageEpoch,connection=apiConnectionVersion,credentialAtClaim=token;
+    const requestCurrent=()=>data===world&&modelPageEpoch===epoch&&!modelPageHidden&&connection===apiConnectionVersion&&token===credentialAtClaim&&lifeEnabled()&&lifeApiReady();
     void navigator.locks.request('elsewhere-life-budget-v1',{ifAvailable:true},async lock=>{
-      if(!lock)return;
+      if(!lock){if(requestedRoleId)notify('另一个页面正在安排生活，请等它完成。');return;}
+      if(!requestCurrent())return;
+      // An explicit request can recover from a transient coordinator failure;
+      // recheck both durable receipts and write access before dispatching.
+      lifeJournalError='';
       let journal:LifeTask[];try{journal=await syncLifeBudget([...readLifeJournal(localStorage),...data.roles.flatMap(r=>r.lifeTasks||[])]);lifeClaims=journal;}catch{lifeJournalError='生活调用额度记录无法核验，自动推进已暂停。';return;}
       if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw){lifeJournalError='其他标签页更新了存档，请刷新后继续生活推进。';return;}
       const limit=lifeGlobalLimit(data.settings.lifeDailyLimit);
       const roles=requestedRoleId?data.roles.filter(r=>r.id===requestedRoleId):[...data.roles].sort((a,b)=>(a.id===data.selected?-1:b.id===data.selected?1:0));
       for(const r of roles){
-        if(isRoleInActiveFocus(r)||novelTasks.has(r.id)){if(requestedRoleId)notify('当前角色有正在进行的活动。');continue;}
+        const occupied=lifeBusyReason(r);if(occupied){if(requestedRoleId)notify(occupied);continue;}
         const previous=r.lifeTasks?structuredClone(r.lifeTasks):undefined;
-        const task=claimLifeTask(data.roles,r,now(),true,journal,Boolean(requestedRoleId),limit);if(!task){if(requestedRoleId)notify(lifeTaskState(data.roles,r,now(),true,lifeEnabled(),journal,false,limit));continue;}
-        try{if(!await reserveLifeAttempt(task,journal,limit)){r.lifeTasks=previous;return;}}catch{r.lifeTasks=previous;lifeJournalError='生活额度无法可靠占用，未发送请求。';return;}
+        const taskAt=now();
+        const task=claimLifeTask(data.roles,r,taskAt,true,journal,Boolean(requestedRoleId),limit,retryOf);
+        if(!task){if(requestedRoleId)notify((retryOf&&lifeRetryState(data.roles,r,taskAt,true,true,journal,limit)?.blocked)||(retryOf?'没有可重试的失败记录。':lifeTaskState(data.roles,r,taskAt,true,lifeEnabled(),journal,false,limit)));continue;}
+        try{if(!await reserveLifeAttempt(task,journal,limit)){r.lifeTasks=previous;if(requestedRoleId)notify('这项任务已经领取，或生活请求额度已用完。');return;}}catch{r.lifeTasks=previous;lifeJournalError='生活额度无法可靠占用，未发送请求。';return;}
         journal=[...journal,task];lifeClaims=journal;
         try{writeLifeJournal(localStorage,journal);}catch{r.lifeTasks=previous;lifeJournalError='无法保存生活调用额度，未发送请求。';return;}
         let maySave=true,version='';const hadThreads=Array.isArray(r.personalThreads);
-        const controller=new AbortController();lifeController=controller;
+        const controller=new AbortController();lifeController=controller;lifeRunningRoleId=r.id;
+        if(view==='monitor'&&role()===r)render(false);
         try{
           task.transport='not-sent';
-          if(!data.roles.includes(r)||roleFrozen(r)||lifeStageOccupied(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||!lifeEnabled()||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
+          if(!requestCurrent()||!data.roles.includes(r)||roleFrozen(r)||lifeStageOccupied(r)||lifeBusyReason(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||retryOf&&currentPaceActivity(r,now()).kind==='sleep'||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
           const prepared=prepareLifeTask(r,data.user,task,data,timelineFocusSpans(r,task.to)),settings={...data.settings},credential=token;version=lifeVersion(r);
           if(storedLifeVersion(r.id)!==version)throw Error('生活来源已变化');
           syslog('life','独立生活推进已开始',{roleId:r.id,taskId:task.id});
@@ -2123,7 +2141,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             return {raw:parseChatResponse(body),usage:body.usage};
           },controller.signal);
           maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
-          if(controller.signal.aborted||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeStageOccupied(r)||novelTasks.has(r.id)||lifeVersion(r)!==version||data.settings.autonomousLife===false||isRoleInActiveFocus(r))throw Error('生活来源或任务已变化');
+          if(controller.signal.aborted||!requestCurrent()||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeStageOccupied(r)||lifeBusyReason(r)||lifeVersion(r)!==version)throw Error('生活来源或任务已变化');
           task.transport='returned';if(received.usage)task.usage={...(Number.isSafeInteger(received.usage.prompt_tokens)&&received.usage.prompt_tokens!>=0?{input:received.usage.prompt_tokens}:{}),...(Number.isSafeInteger(received.usage.completion_tokens)&&received.usage.completion_tokens!>=0?{output:received.usage.completion_tokens}:{})};
           commitLifeTask(r,task,prepared,received.raw,now());
           if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活记录保存失败');
@@ -2136,12 +2154,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           task.status=controller.signal.aborted?'cancelled':'failed';
           // Never log a model body or arbitrary transport error into diagnostics.
           const reason=error instanceof Error?error.message:'';
-          const known=['生活响应不是完整JSON','生活意图身份或结构无效','生活意图时间或条件无效','生活意图引用无效','生活来源或任务已变化','生活记录保存失败','生活响应结构无效','生活任务未能保存','生活领取未确认','生活来源已变化'];
+          const known=['生活上下文超过本地预算，未裁掉Canon或发送请求','生活时间线身份或结构无效','生活时间线未通过校验','生活响应不是完整JSON','生活意图身份或结构无效','生活意图时间或条件无效','生活意图引用无效','生活来源或任务已变化','生活记录保存失败','生活响应结构无效','生活任务未能保存','生活领取未确认','生活来源已变化'];
           task.error=controller.signal.aborted?'已取消或超时':known.includes(reason)?reason:'响应或来源未通过校验';
           if(maySave)save();
           syslog('life','独立生活未归档，额度已占用，不自动重试',{roleId:r.id,code:task.status});
         }finally{
-          if(lifeController===controller)lifeController=null;
+          if(lifeController===controller){lifeController=null;lifeRunningRoleId='';}
           try{writeLifeJournal(localStorage,journal);}catch{lifeJournalError='生活调用记录保存失败，自动推进已暂停。';}
           if(view==='monitor'&&role()?.id===r.id)render(false);
         }
@@ -2752,7 +2770,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     )}</h1></div>${right}${back!=='home'?`<button type="button" class="icon-btn mobile-home" data-action="home" aria-label="返回手机桌面">${uiIcon('home')}</button>`:''}</div>`;
 
   const appTile = (id: string, name: string): string =>
-    `<button class="app-icon" data-action="view" data-view="${id}" aria-label="打开${name}"><span class="tile tile-${id}">${uiIcon(id==='location'?'map':id,'app-symbol',true)}</span><span class="app-name">${name}</span></button>`;
+    `<button class="app-icon" data-action="view" data-view="${id}" aria-label="打开${name}"><span class="tile tile-${id}">${uiIcon(id,'app-symbol',true)}</span><span class="app-name">${name}</span></button>`;
 
   const dock = (): string =>
     `<nav class="dock" aria-label="常用应用">${[
@@ -2778,8 +2796,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         ? 'chat-view'
         : 'app-view'
     } theme-${esc(
-      role()?.theme || 'blue'
-    )}"><div class="wallpaper${role()?.wallpaperMediaId?' has-custom-wallpaper':''}" aria-hidden="true">${role()?.wallpaperMediaId?`<img class="wallpaper-image" data-media-id="${esc(role()?.wallpaperMediaId)}" alt="">`:''}</div><aside class="world-save-notice" data-world-save-notice hidden><span role="status"></span> <button class="btn small secondary" data-action="reloadworld">重新读取</button></aside>${content}${
+      appearanceTheme(data.theme)
+    )}"><div class="wallpaper${data.wallpaperMediaId?' has-custom-wallpaper':''}" aria-hidden="true">${data.wallpaperMediaId?`<img class="wallpaper-image" data-media-id="${esc(data.wallpaperMediaId)}" alt="">`:''}</div><aside class="world-save-notice" data-world-save-notice hidden><span role="status"></span> <button class="btn small secondary" data-action="reloadworld">重新读取</button></aside>${content}${
       hasDock && view === 'home' ? dock() : ''
     }<button class="home-indicator" data-action="home" aria-label="返回手机桌面"><span></span></button></div></div>`;
 
@@ -3357,12 +3375,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
  <div class="home-apps">${[
    ['diary', '日记'],
    ['monitor', '监控'],
-   ['location', '定位'],
    ['presets', '预设'],
  ]
    .map(([id, name]) => appTile(id, name))
    .join('')}</div>
- </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控、定位与预设"><span></span></button></nav>`
+ </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控与预设"><span></span></button></nav>`
     );
   }
 
@@ -4123,21 +4140,21 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     </section>`;
   }
 
-  function screenLocation():string {
-    const r=role()!,at=now(),current=roleCurrentState(r,at),shown=activity(r,at);
-    return shell(`${header('定位','home')}<div class="viewport"><div class="card" data-testid="role-location">
-      <h2>${esc(r.name)}</h2><p>${esc(shown.label)}</p>${shown.where?`<p>${esc(shown.where)}</p>`:''}
-      ${current.kind==='life'?`<time>开始于 ${esc(worldHour(current.at,activeWorldZone()))}</time>`:''}</div></div>`);
-  }
-
   function screenMonitor(): string {
     const r=role()!,at=now(),today=roleDate(at);
     monitorDateKey=resolveSafeMonitorDateKey(monitorDateKey,at,activeWorldZone());
     const bounds=getLocalDayBounds(monitorDateKey,activeWorldZone()),cutoff=Math.min(at,bounds.endMs);
     const archive=getOrBuildDailyFootprints(r,monitorDateKey,at,activeWorldZone());
     const items=monitorItemsForDisplay(r,data.user,archive.items,at,activeWorldZone()),life=collectRoleLife(r,cutoff);
-    let state=lifeJournalError;
-    if(!state)try{state=lifeTaskState(data.roles,r,at,Boolean(token.trim())&&canUseRealModel(data.settings),data.settings.autonomousLife!==false,[...readLifeJournal(localStorage),...lifeClaims.map(t=>data.roles.find(r=>r.id===t.roleId)?.lifeTasks?.find(x=>x.id===t.id)||t)],lifeBusy&&Boolean(lifeController),lifeGlobalLimit(data.settings.lifeDailyLimit));}catch{state='生活调用额度记录无法核验，自动推进已暂停。';}
+    let state=lifeJournalError,retry:ReturnType<typeof lifeRetryState>;
+    const limit=lifeGlobalLimit(data.settings.lifeDailyLimit),running=lifeRunningRoleId===r.id;
+    try{
+      const journal=[...readLifeJournal(localStorage),...lifeClaims];
+      state||=lifeTaskState(data.roles,r,at,lifeApiReady(),lifeEnabled(),journal,running,limit);
+      if(monitorDateKey===today&&!running)retry=lifeRetryState(data.roles,r,at,lifeApiReady(),lifeEnabled(),journal,limit);
+    }catch{state='生活调用额度记录无法核验，自动推进已暂停。';}
+    // Keep the action on today's monitor, not on an archived day.
+    const retryBlocked=retry&&(retry.blocked||lifeBusyReason(r)||(!saveSession.current()?'存档不可写，请刷新或检查存储。':!navigator.locks?'此浏览器无法安全协调多标签页。':lifeBusy||busy||diaryQueueBusy||proactiveBusy||activeChatRequests.size?'等待其他任务完成。':''));
     const list=items.map(item=>`<article class="footprint-card life-timeline-item" data-testid="footprint-item" data-fp-category="${esc(item.category)}" data-fp-id="${esc(item.id)}">
       <time class="fp-time-badge">${esc(worldHour(item.timestamp,activeWorldZone()))}</time><div class="life-timeline-content"><button type="button" class="life-record-open" data-action="monitor-detail" data-id="${esc(item.id)}" data-role-id="${esc(r.id)}" aria-label="查看${esc(item.title)}"><h3>${esc(item.title)}</h3><p class="life-narrative">${esc(item.summary)}</p>${item.where?`<span class="tiny muted">${uiIcon('map')}${esc(item.where)}</span>`:''}</button>
       ${item.durationLabel?`<p class="tiny muted life-hours">${esc(item.durationLabel)}</p>`:''}
@@ -4147,6 +4164,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return shell(`${header('生活监控','home')}<div class="viewport monitor-life">
       <div class="row between"><div><div class="label">DAILY FOOTPRINTS</div><h2>日常足迹</h2></div>${avatarTag(r,'avatar large')}</div>
       <p class="sub life-current-status" data-testid="role-life-status">${esc(activity(r,at).label)}${activity(r,at).where?' · '+esc(activity(r,at).where):''}</p>
+      ${monitorDateKey===today&&(running||retry||lifeJournalError)?`<div class="row wrap" data-testid="life-retry-panel"><p class="tiny muted" role="status">${esc(state)}${retryBlocked?' '+esc(retryBlocked):''}</p>
+        ${retry?`<button type="button" class="btn small secondary" data-action="retryautonomouslife" data-role-id="${esc(r.id)}" data-task-id="${esc(retry.id)}" ${retryBlocked?'disabled':''}>重新生成</button><p class="tiny muted">只补未完成的生活安排，不改已保存的记录；会使用一次生活请求额度。</p>`:''}</div>`:''}
       <div class="fp-date-bar" data-testid="monitor-date-bar">
         <button class="btn small secondary fp-nav-btn" data-action="monitordate" data-date="${esc(shiftDateKey(monitorDateKey,-1))}" data-testid="monitor-prev-day" aria-label="前一天">‹ 前一天</button>
         <button class="fp-date-display" data-action="togglefootprintcal" data-testid="monitor-date-display"><strong>${esc(bounds.label)}</strong><small>${esc(monitorDateKey)} · ${monitorDateKey===today?'今天':'历史归档'} ▾</small></button>
@@ -4154,7 +4173,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       </div>${renderFootprintCalendarDrawer(r,monitorDateKey)}
       <div class="footprints-list" data-testid="footprints-list">${list||`<div class="fp-empty-card" data-testid="footprint-calm-empty">${uiIcon('leaf')}<h3>这一天还没有留下记录</h3></div>`}</div>
       ${thoughts.length?`<details class="life-private" data-testid="life-private"><summary>随手记下的话</summary><p class="tiny muted">这是${esc(r.name)}自己记下的想法、计划或判断，不等于外部事实，也不表示已经告诉了你。</p>${thoughts.map(t=>`<p>${esc(t.text)}<br><time class="tiny muted">${esc(roleTime(t.at))}</time></p>`).join('')}</details>`:''}
-      <details class="life-settings" data-testid="life-settings"><summary>生活设置与记录</summary><p data-testid="life-state">${esc(state)}</p><p class="tiny muted">网页打开且条件合适时执行生活意图；重新打开时可在未记录的有限时间窗口补演低影响日常，已中断的计划不会自动变成已完成。每角色每天及最近 24 小时最多 1 次生活请求，全应用每天及最近 24 小时最多 ${lifeGlobalLimit(data.settings.lifeDailyLimit)} 次；失败计入额度，不自动重试。每次生活输出上限 2400 token（原为 1200，单次可能更贵），不增加请求次数。手机和日记可在同次请求补录生活；补录与已保存计划的执行不占独立生活次数。</p>${(r.lifeTasks||[]).filter(t=>t&&typeof t==='object').slice(-3).map(t=>`<p class="tiny muted life-cost-row">${esc(t.dateKey)} · ${t.transport==='not-sent'?'确定未发送':t.transport==='returned'?'正文已返回':t.status==='attempted'||t.transport==='unknown'?'发送或结果未确认':'既有调用记录'} · 输出上限 ${tokenCount(t.outputTokenLimit??1200)} token${t.usage?` · 服务商实报：输入 ${tokenCount(t.usage.input)} / 输出 ${tokenCount(t.usage.output)}`:' · 服务商未提供实际用量'}；计费以服务商为准。</p>`).join('')}<div class="row wrap"><span class="tiny muted">全应用每日请求上限</span>${[1,2,4,8,16].map(n=>`<button class="btn small secondary" data-action="lifedailylimit" data-limit="${n}" ${lifeGlobalLimit(data.settings.lifeDailyLimit)===n?'disabled':''}>${n}</button>`).join('')}</div><button class="btn small secondary" data-action="runautonomouslife">安排接下来的生活（使用一次额度）</button><button class="btn small secondary" data-action="toggleautonomouslife">${data.settings.autonomousLife===false?'恢复自动推进':'暂停自动推进'}</button></details>
+      <details class="life-settings" data-testid="life-settings"><summary>生活设置与记录</summary><p data-testid="life-state">${esc(state)}</p><p class="tiny muted">网页打开且条件合适时执行生活意图；重新打开时可在未记录的有限时间窗口补演低影响日常，已中断的计划不会自动变成已完成。每角色每天及最近 24 小时最多 1 次自动或首次手动生活请求；失败后可手动重试一次，仍计入全应用每天及最近 24 小时最多 ${limit} 次的额度。失败不自动重试。每次生活输出上限 2400 token。手机和日记可在同次请求补录生活；补录与已保存计划的执行不占独立生活次数。</p>${(r.lifeTasks||[]).filter(t=>t&&typeof t==='object').slice(-3).map(t=>`<p class="tiny muted life-cost-row">${esc(t.dateKey)} · ${t.transport==='not-sent'?'确定未发送':t.transport==='returned'?'正文已返回':t.status==='attempted'||t.transport==='unknown'?'发送或结果未确认':'既有调用记录'} · 输出上限 ${tokenCount(t.outputTokenLimit??1200)} token${t.usage?` · 服务商实报：输入 ${tokenCount(t.usage.input)} / 输出 ${tokenCount(t.usage.output)}`:' · 服务商未提供实际用量'}；计费以服务商为准。</p>`).join('')}<div class="row wrap"><span class="tiny muted">全应用每日请求上限</span>${[1,2,4,8,16].map(n=>`<button class="btn small secondary" data-action="lifedailylimit" data-limit="${n}" ${lifeGlobalLimit(data.settings.lifeDailyLimit)===n?'disabled':''}>${n}</button>`).join('')}</div><button class="btn small secondary" data-action="runautonomouslife" ${monitorDateKey===today?'':'disabled'}>安排接下来的生活（使用一次额度）</button><button class="btn small secondary" data-action="toggleautonomouslife">${data.settings.autonomousLife===false?'恢复自动推进':'暂停自动推进'}</button></details>
     </div>`);
   }
 
@@ -5203,7 +5222,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function applyTheme(): void {
     const root = document.documentElement;
-    const key=appearanceTheme(role()?.theme,data.theme);
+    const key=appearanceTheme(data.theme);
     if (root.dataset) root.dataset.theme = key;
     setUiIconTheme(data.iconTheme,document);
     const scheme=key==='night'?'dark':'light';
@@ -5214,8 +5233,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     let themeColor=document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if(!themeColor){themeColor=document.createElement('meta');themeColor.name='theme-color';document.head.append(themeColor);}
     themeColor.content=getComputedStyle(root).getPropertyValue('--bg').trim();
-    root.style.fontFamily=appearanceFontFamily(data,role());
-    void hydrateAppearanceFont(data,role()).catch(()=>{});
+    root.style.fontFamily=appearanceFontFamily(data);
+    void hydrateAppearanceFont(data).catch(()=>{});
   }
 
   function applyTerminalAppearance(): void {
@@ -5224,10 +5243,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const phone=$('.phone'),wallpaper=$('.wallpaper');
     if (phone) {
       for (const name of [...phone.classList]) if (name.startsWith('theme-')) phone.classList.remove(name);
-      phone.classList.add(`theme-${role()?.theme||'blue'}`);
+      phone.classList.add(`theme-${appearanceTheme(data.theme)}`);
     }
     if (!wallpaper) return;
-    const mediaId=role()?.wallpaperMediaId||'';
+    const mediaId=data.wallpaperMediaId||'';
     if ((wallpaper.querySelector<HTMLElement>('.wallpaper-image')?.dataset.mediaId||'')===mediaId) return;
     wallpaper.replaceChildren();
     wallpaper.classList.toggle('has-custom-wallpaper',Boolean(mediaId));
@@ -5532,8 +5551,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         ? screenFocus()
         : view === 'monitor'
         ? screenMonitor()
-        : view === 'location'
-        ? screenLocation()
         : view === 'drama'
         ? screenDrama()
         : view === 'novel'
@@ -7618,7 +7635,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       render(false);return;
     }
     if(act==='lifedailylimit'){const limit=Number(b.dataset.limit);if(![1,2,4,8,16].includes(limit))return;const previous=data.settings.lifeDailyLimit;data.settings.lifeDailyLimit=limit;if(!save()){data.settings.lifeDailyLimit=previous;return;}render(false);return;}
-    if(act==='runautonomouslife'){const r=role();if(r)pumpRoleLife(r.id);return;}
+    if(act==='runautonomouslife'){const r=role();if(r&&view==='monitor'&&monitorDateKey===roleDate(now()))pumpRoleLife(r.id);return;}
+    if(act==='retryautonomouslife'){
+      if(r&&b.isConnected&&view==='monitor'&&monitorDateKey===roleDate(now())&&b.dataset.roleId===r.id&&b.dataset.taskId)pumpRoleLife(r.id,b.dataset.taskId);
+      return;
+    }
     if(act==='toggleautonomouslife'){
       const previous=data.settings.autonomousLife;data.settings.autonomousLife=previous===false;
       if(!save()){data.settings.autonomousLife=previous;return;}

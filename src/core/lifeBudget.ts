@@ -1,4 +1,4 @@
-import {decodeLifeJournal,lifeQuotaAvailable,type LifeTask} from './autonomousLife';
+import {decodeLifeJournal,lifeQuotaAvailable,mergeLifeReceipts,type LifeTask} from './autonomousLife';
 
 const database='elsewhere-life-budget-v1',store='journal',key='current';
 function openBudget():Promise<IDBDatabase> {
@@ -15,7 +15,7 @@ function openBudget():Promise<IDBDatabase> {
 /** The receipt is never removed or refunded, even if the page closes before fetch. */
 async function accessBudget(prior:LifeTask[],candidate?:LifeTask,limit=2):Promise<{tasks:LifeTask[];claimed:boolean}> {
  for(const task of prior)decodeLifeJournal({version:1,tasks:[task]});
- prior=[...new Map(prior.map(t=>[t.id,t])).values()];
+ prior=mergeLifeReceipts(prior);
  if(candidate)decodeLifeJournal({version:1,tasks:[candidate]});
  const db=await openBudget();
  try{return await new Promise((resolve,reject)=>{
@@ -24,8 +24,8 @@ async function accessBudget(prior:LifeTask[],candidate?:LifeTask,limit=2):Promis
   const timer=setTimeout(()=>{try{tx.abort();}catch{}reject(Error(reason));},5000);
   request.onsuccess=()=>{
    try{
-    const saved=decodeLifeJournal(request.result),tasks=[...new Map([...prior,...saved].map(t=>[t.id,t])).values()];
-    const claimed=!!candidate&&lifeQuotaAvailable(tasks,candidate.roleId,candidate.at,limit);
+    const saved=decodeLifeJournal(request.result),tasks=mergeLifeReceipts([...prior,...saved]);
+    const claimed=!!candidate&&lifeQuotaAvailable(tasks,candidate.roleId,candidate.at,limit,candidate.retryOf);
     if(claimed)tasks.push(structuredClone(candidate!));
     journal.put({version:1,tasks},key);result={tasks,claimed};
    }catch{reason='生活额度记录不可验证，自动推进已暂停';tx.abort();}

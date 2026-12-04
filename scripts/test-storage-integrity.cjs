@@ -475,7 +475,8 @@ async function main() {
       assert.equal(await raw(p),before);
       await arm(p);await submit.click();await toast(p,'主题、壁纸和字体已保存');
       await reload(p);
-      const id=(await stored(p)).roles[0].wallpaperMediaId;
+      const world=await stored(p),id=world.wallpaperMediaId;
+      assert.equal(world.roles[0].wallpaperMediaId,'frame-id','legacy role preference is not rewritten');
       assert.notEqual(id,'frame-id');
       const media=await readMedia(p);assert.deepEqual(media[id],incomingFrame);assert.deepEqual(media['frame-id'],previousFrame);
     });

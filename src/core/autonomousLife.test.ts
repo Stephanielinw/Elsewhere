@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY,lifeTaskState,lifeQuotaAvailable} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';
+import {createRole,defaults} from './defaults';import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,LIFE_JOURNAL_KEY,lifeTaskState,lifeQuotaAvailable,lifeRetryState,decodeLifeJournal,mergeLifeReceipts} from './autonomousLife';import {collectRoleLife,personalContext,preparePersonalReply,applyPersonalReply} from './roleLife';import {collectDailyDiaryFacts,toLocalDateKey} from './diary';import {editMessage} from './revisions';import {advanceLifePlans,lifePlanShape} from './lifeExecution';
 const at=new Date(2026,10,3,17).getTime(),hour=3600000;
 function fixture(id='actor'){const r=createRole('合成守档者','','航路记录者','寡言','古代海港');r.id=id;r.profile='整理航路笔记，和朋友伊洛熟识。';r.canonNotes='远征尚未开始。';r.chats=[];r.events=[];r.diaries=[];r.firstMessageState={status:'ready',updatedAt:at-4*hour};return r;}
 function prepare(r=fixture()){const task=claimLifeTask([r],r,at,true)!;assert.ok(task);return {r,task,p:prepareLifeTask(r,defaults().user,task)};}
@@ -73,4 +73,65 @@ test('standalone catch-up uses shared timeline and cannot overwrite existing int
  const payload=JSON.stringify({requestId:task.id,roleId:r.id,life:[{id:'rest',from:gap[0],to:gap[0]+10,action:'rest'}]});
  const events=commitLifeTask(r,task,p,payload,at);assert.equal(events.length,1);assert.equal(events[0].lifeRecord?.version,3);
  assert.equal(collectRoleLife(r,at).events.length,1);assert.throws(()=>commitLifeTask(r,task,p,payload,at));
+});
+
+test('manual retry reserves a second attempt after a completed meeting, without touching history',()=>{
+ const r=fixture(),{task}=prepare(r);const first=structuredClone(task);
+ task.status='failed';task.error='临时失败';
+ const endedAt=at+1000,runningAt=at+60_000;
+ r.meetings=[{id:'school',where:'学校门口',startedAt:at-10_000,endedAt,messages:[{id:'farewell',speaker:'char',at,text:'我先回去了。'}]}];
+ const archived=structuredClone(r.meetings);
+ assert.match(lifeTaskState([r],r,runningAt,true,true,[first]),/临时失败/);
+ assert.deepEqual(lifeRetryState([r],r,runningAt,true,true,[first]),{id:task.id});
+ assert.equal(claimLifeTask([r],r,runningAt,true,[first]),null,'never retry automatically');
+ const retry=claimLifeTask([r],r,runningAt,true,[first],true,2,task.id)!;
+ assert.equal(retry.retryOf,task.id);assert.equal(retry.from,endedAt);
+ assert.deepEqual(decodeLifeJournal({version:1,tasks:[task,retry]}),[task,retry]);
+ assert.equal(mergeLifeReceipts([task,first])[0].status,'failed');
+ assert.equal(lifeQuotaAvailable([task,retry],r.id,runningAt,4,task.id),false,'only one reservation for that parent');
+ assert.deepEqual(r.meetings,archived);
+ const prep=prepareLifeTask(r,defaults().user,retry);
+ commitLifeTask(r,retry,prep,JSON.stringify({requestId:retry.id,roleId:r.id,intents:[]}),runningAt);
+ assert.match(lifeTaskState([r],r,runningAt,true,true),/没有需要单独记录/);
+ assert.deepEqual(r.meetings,archived);
+ assert.throws(()=>decodeLifeJournal({version:1,tasks:[{...retry,roleId:'another-role'}]}));
+});
+
+test('manual retry respects shared allowance, live occupancy, frozen roles, and terminal successes',()=>{
+ const r=fixture(),other=fixture('other'),{task}=prepare(r);
+ task.status='failed';const now=at+2000;
+ assert.match(lifeRetryState([r],r,now,true,true,[],1)?.blocked||'',/额度/);
+ const occupied={...r,scene:{id:'active',where:'学校',startedAt:at+1,messages:[]}};
+ assert.match(lifeRetryState([occupied],occupied,now,true,true)?.blocked||'',/正在见面/);
+ assert.equal(claimLifeTask([occupied],occupied,now,true,[],true,2,task.id),null);
+ const frozen={...r,freeze:{revision:1,frozenAt:at+1}};
+ assert.match(lifeRetryState([frozen],frozen,now,true,true)?.blocked||'',/角色休眠/);
+ r.firstMessageState!.updatedAt=at-4*hour;
+ const competing=claimLifeTask([r,other],other,at,true,[],true)!;
+ assert.match(lifeRetryState([r,other],r,now,true,true,[competing],2)?.blocked||'',/额度/);
+ task.status='quiet';assert.equal(lifeRetryState([r],r,now,true,true),undefined);
+ assert.equal(claimLifeTask([r],r,now,true,[],true,4,task.id),null);
+});
+
+test('a previous-day late failure can be retried once during its rolling-day window',()=>{
+ const r=fixture(),late=new Date(2026,10,3,23,50).getTime(),next=late+hour;
+ const saved=claimLifeTask([r],r,late,true)!;saved.status='failed';
+ const retry=claimLifeTask([r],r,next,true,[],true,2,saved.id)!;
+ assert.notEqual(retry.dateKey,saved.dateKey);
+ assert.doesNotThrow(()=>decodeLifeJournal({version:1,tasks:[saved,retry]}));
+});
+
+test('post-failure intention advances and becomes observable only if its original receipt is verified',()=>{
+ const r=fixture(),{task}=prepare(r);task.status='failed';
+ const t=at+60_000,retry=claimLifeTask([r],r,t,true,[],true,2,task.id)!;
+ commitLifeTask(r,retry,prepareLifeTask(r,defaults().user,retry),JSON.stringify({
+  requestId:retry.id,roleId:r.id,intents:[{notBefore:t,expiresAt:t+2*60_000,durationMinutes:1,action:'rest'}],
+ }),t);
+ const plan=r.lifePlans![0];assert.ok(lifePlanShape(r,plan));
+ assert.equal(advanceLifePlans(r,t,true,()=>true),true);
+ assert.equal(advanceLifePlans(r,t+60_000,true,()=>true),true);
+ assert.equal(collectRoleLife(r,t+60_000).events.length,1);
+ r.lifeTasks=[retry];
+ assert.equal(lifePlanShape(r,plan),false);
+ assert.equal(collectRoleLife(r,t+60_000).events.length,0);
 });

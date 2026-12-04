@@ -172,6 +172,8 @@ export function normalizeAndMigrateData(raw: unknown): AppData {
       'mediaId' in font && typeof font.mediaId==='string' && /^[a-zA-Z0-9_-]+$/.test(font.mediaId) &&
       'name' in font && typeof font.name==='string' && font.name.length>0 && font.name.length<=80)
   ) : [];
+  if(typeof data.customFontId!=='string'||!data.customFonts.some(font=>font.id===data.customFontId))delete data.customFontId;
+  if(typeof data.wallpaperMediaId!=='string'||!(/^[a-zA-Z0-9_-]+$/).test(data.wallpaperMediaId))delete data.wallpaperMediaId;
   data.bubblePresets = Array.isArray(data.bubblePresets) ? data.bubblePresets.filter(
     (preset:unknown):preset is NonNullable<AppData['bubblePresets']>[number] =>
       Boolean(preset && typeof preset==='object' && 'id' in preset && typeof preset.id==='string' &&

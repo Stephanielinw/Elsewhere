@@ -5,8 +5,8 @@ import {getActiveEvents,getActiveMessages} from './revisions';
 import {messageSourceIndex,phoneMessagesAt} from './messageProvenance';
 import {eventSourceValid,memoryVersion,compactRoleMemory} from './memory';
 import {memoryExcerpt,memoryRelevance,selectMemoryItems} from './contextBudget';
-import {dateDayNumber} from './homeTasks';
 import {lifeExecutionEvidence} from './lifeExecution';
+import {lifeReceiptLineage} from './lifeReceipt';
 
 export interface PersonalSource {kind:'profile'|'message'|'event'|'diary'|'thread';id:string;at:number;version:string}
 export interface PersonalThread {
@@ -53,8 +53,7 @@ function referenceValid(r:RoleData,s:PersonalSource,at:number,seen=new Set<strin
  if(life){
    const tasks=Array.isArray(r.lifeTasks)?r.lifeTasks.filter(t=>t?.id===life.taskId):[],task=tasks[0];
    if(!e||![1,2].includes(life.version)||life.roleId!==r.id||life.origin!=='simulation'||tasks.length!==1||
-    task.roleId!==r.id||task.status!=='completed'||dateDayNumber(task.dateKey)===null||
-    task.id!=='life:'+encodeURIComponent(r.id)+':'+task.dateKey||
+    task.roleId!==r.id||task.status!=='completed'||!lifeReceiptLineage(task,r.lifeTasks!)||
     ![task.at,task.from,task.to].every(Number.isFinite)||task.to!==task.at||task.from>task.to||task.to>at||
     !Array.isArray(task.eventIds)||!task.eventIds.length||task.eventIds.length>(life.version===1?3:8)||
     life.version===1&&!task.eventIds.every((id,i)=>id===task.id+':event:'+i)||

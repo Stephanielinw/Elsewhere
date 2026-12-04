@@ -63,3 +63,8 @@ test('the frozen Pages build must pass phone reopen and private logs with exactl
   const suites=releaseSuites('fixture-pages','fixture-standalone');
   assert.deepEqual(suites.filter(([name])=>name==='phone-reopen'), [['phone-reopen','fixture-pages',1,3]]);
 });
+
+test('the frozen Pages build must verify independent world tools with no implicit requests', () => {
+  assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='world-tools'),
+    [['world-tools','fixture-pages',1,4]]);
+});

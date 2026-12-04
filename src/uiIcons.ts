@@ -1,4 +1,5 @@
 const paths: Record<string, string> = {
+      worldtools:'<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/>',
       chat: '<path d="M4 5.5h16v10.5H9l-5 4v-4z"/><path d="M8 10h8"/>',
       diary: '<path d="M6 3.5h13v17H6z"/><path d="M9 3.5v17M12 8h4m-4 4h4"/>',
       focus: '<circle cx="12" cy="13" r="8"/><path d="M12 7.5v5.5l3.3 2M10 2h4"/>',

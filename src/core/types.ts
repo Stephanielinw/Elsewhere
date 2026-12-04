@@ -263,6 +263,7 @@ export interface ChatTimingState {
 }
 
 export interface PendingReplyJob {
+  imprintReply?: import('./worldTools').ImprintReply;
   freezeContext?:{revision:number;scheduleId?:string;reconnect?:boolean};
   timelineReply?: {ticket:TimelineTicket;payload:string;publicText:string};
   personalReply?: {ticket:PersonalTicket;payload:string};
@@ -607,10 +608,11 @@ export interface ApiSettings {
 
 export interface StickerItem {id:string;caption:string;mediaId?:string}
 export interface StickerPack {id:string;name:string;items:StickerItem[]}
-export type PortfolioWorld = Pick<AppData,'diaryWorldId'|'worldTimeZone'|'draftWorldId'|'offset'|'roles'|'user'|'selected'|'sampleMigrated'|'focus'|'sharedTasks'|'logs'>;
+export type PortfolioWorld = Pick<AppData,'diaryWorldId'|'worldTimeZone'|'draftWorldId'|'offset'|'roles'|'user'|'selected'|'sampleMigrated'|'focus'|'sharedTasks'|'logs'|'worldTools'>;
 export type PortfolioEntry = {id:string;world:PortfolioWorld};
 
 export interface AppData {
+  worldTools?: import('./worldTools').WorldTools;
   portfolio?: {activeId:string;inactive:PortfolioEntry[]};
   stickerPacks?: StickerPack[];
   version: number;

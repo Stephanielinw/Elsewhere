@@ -6,7 +6,7 @@ export type ModelDiagnosticTask=GenerationTask|'life'|'call'|'remote'|'study-joi
 const taskLabels:Record<ModelDiagnosticTask,string>={
   chat:'手机聊天','first-message':'首条消息',scene:'面对面',play:'戏剧',intermission:'幕间',diary:'日记',
   'focus-log':'自习实况','focus-summary':'自习小结',footprints:'足迹',life:'独立生活',call:'模拟通话',
-  remote:'不见面通知','study-join':'自习申请',canon:'原作角色识别',proactive:'主动联系',
+  remote:'不见面通知','study-join':'自习申请',canon:'原作角色识别',proactive:'主动联系','parallel-world':'平行世界文案',
 };
 const outcomeLabels={
   received:'响应已读取','http-error':'HTTP 错误','provider-error':'接口返回错误','network-error':'连接失败',

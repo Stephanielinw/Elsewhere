@@ -1,3 +1,5 @@
+import {alternateStoryMessages,imprintReply,prepareImprints,settleImprints,updateWorldTools,worldRuleInstruction} from './core/worldTools';
+import {renderWorldTools,type StoryView,type WorldTab} from './worldToolsView';
 import {chatLocationSummary,formatChatLocation,parseChatLocation} from './core/chatLocation';
 import {mountPhoneTextPresetEditor} from './phoneTextPresetEditor';
 import {canonIdentityMessages,captureCanonCandidate,DEFAULT_CANON_RELATIONSHIP,normalizeCanonInput,readCanonIdentityResult,sameCanonScope,type CanonInput,type RoleCanonIdentity} from './core/canonIdentity';
@@ -1465,9 +1467,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   function postModel(task:ModelDiagnosticTask,url:string,options:Omit<RequestInit,'body'>&{body:Record<string,unknown>},onDispatch?:()=>void):Promise<Response>{
     if(!saveSession.current())return Promise.reject(new Error('请求尚未发送。'+saveError()));
-    const body=JSON.stringify(options.body);
+    const rules=worldRuleInstruction(data,task),messages=options.body.messages;
+    const request=rules&&Array.isArray(messages)?{...options.body,messages:withTimeline(messages,rules)}:options.body;
+    const body=JSON.stringify(request);
     onDispatch?.();
-    return modelDiagnostics.fetch(task,options.body,options.signal,()=>fetch(url,{...options,body}));
+    return modelDiagnostics.fetch(task,request,options.signal,()=>fetch(url,{...options,body}));
   }
   async function readModelBeforeDeadline<T>(read:(signal:AbortSignal)=>Promise<T>,parent?:AbortSignal,keepOnBFCache=false,timeoutMs=90_000):Promise<T>{
     if(modelPageHidden)throw new DOMException('页面已离开，未发送请求','AbortError');
@@ -1830,8 +1834,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     try{
       const compiled:{value?:ConversationCompilation}={};
       const messages=await compileRequest(r,'chat',options=>{const result=compileChatBatchPrompt(data,r,batch,now(),options);compiled.value=result;return result;},()=>data.roles.includes(r)&&chatBatchValid(r,batch),batch.reopenRetried?{signal:controller.signal}:undefined);
+      const imprints=prepareImprints(data,r,batch.sources.filter(m=>!m.kind||m.kind==='chat').map(m=>m.text).join(' '),now(),batch.id);
       let prepared:Awaited<ReturnType<typeof prepareSceneReply>>|undefined;
-      if(!r.scene&&!r.play&&compiled.value){const at=now(),context=buildNativeContext(data,r,'chat','',{nowTs:at,currentInputs:batch.sources});prepared=await prepareSceneReply(r,data.user,createSceneObservation(r,context),compiled.value,{requestId:batch.id,now:at,inputIds:batch.sources.map(m=>m.id)});}
+      if(!imprints.instruction&&!r.scene&&!r.play&&compiled.value){const at=now(),context=buildNativeContext(data,r,'chat','',{nowTs:at,currentInputs:batch.sources});prepared=await prepareSceneReply(r,data.user,createSceneObservation(r,context),compiled.value,{requestId:batch.id,now:at,inputIds:batch.sources.map(m=>m.id)});}
       if(!data.roles.includes(r)||!chatBatchValid(r,batch))return;
       if(prepared)includeScenePromptTrace(r);
       const usedIds=new Set(compiled.value?.messages.flatMap(m=>m.sourceIds||[])||[]);
@@ -1839,10 +1844,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const initial=prepared?.messages||messages;
       const contextual=freezeText?[{role:'system',content:freezeText},...initial]:initial;
       const personal=preparePersonalReply(r,contextual,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
-      const timeline=prepareTimeline(data,r,now(),batch.id,'chat');
-      const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,withTimeline(personal.messages,timeline?.instruction),signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal);
+      // Impressions use their own private channel, never co-author factual life/scene sidecars.
+      const timeline=imprints.instruction?undefined:prepareTimeline(data,r,now(),batch.id,'chat');
+      const wire=withTimeline(imprints.instruction?contextual:withTimeline(personal.messages,timeline?.instruction),imprints.instruction);
+      const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,wire,signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal);
       responseReceived=true;
-      const privateReply=splitTimelineReply(raw);
+      const privateReply=splitTimelineReply(raw),receivedImprints=imprintReply(imprints,privateReply.payload);
       const extracted=splitSceneReply(privateReply.text),text=extracted.text;
       if(!data.roles.includes(r)||!chatBatchValid(r,batch)){
         if(r.chatTiming?.inFlight?.id===batch.id){reviseChatTiming(r,now());save();}
@@ -1853,7 +1860,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const timingBefore=structuredClone(r.chatTiming),outboxBefore=r.pendingReplies;
       if(!completeChatBatch(r,batch))return;
       const turnId=makeUid('turn'),base=now();
-      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&freezeContext?{freezeContext}:{}),...(i===bubbles.length-1&&privateReply.payload?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
+      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&receivedImprints?{imprintReply:receivedImprints}:{}),...(i===bubbles.length-1&&freezeContext?{freezeContext}:{}),...(i===bubbles.length-1&&privateReply.payload&&!imprints.instruction?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&!imprints.instruction&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&!imprints.instruction&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
       if(!save()){r.chatTiming=timingBefore;r.pendingReplies=outboxBefore;offerUnstoredReply(bilingualRecovery(bubbles));throw new Error('回复已返回，保存未确认；重新发送可能再次计费');}
       deliverPending(r);
     }catch(error){
@@ -2711,7 +2718,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function deliverPending(r?:RoleData):boolean {
     if(!r?.pendingReplies?.length||roleFrozen(r)||!data.roles.includes(r)||livePhone?.owner===r)return false;
-    const freezeBefore=structuredClone(r.freeze);
+    const freezeBefore=structuredClone(r.freeze),worldToolsBefore=data.worldTools;
     const before=r.pendingReplies,chats=r.chats.length,events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
     const previousThoughts=new Map<ChatMessage,ChatMessage['privateThought']>();
     const remaining=[];let changed=false;
@@ -2726,6 +2733,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(job.sceneReply&&index===job.bubbles.length-1)item.sceneReply=job.sceneReply;
         r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);
         if(r.firstMessageState?.status!=='ready')r.firstMessageState={status:'ready',updatedAt:at};
+      }
+      if(job.imprintReply){
+        const next=settleImprints(data,r,job.imprintReply,turnId,Math.max(now(),...r.chats.filter(m=>m.replyTurnId===turnId).map(m=>m.at)));
+        if(next)data.worldTools=next;
       }
       if(job.freezeContext)recordFreezeContext(r,job.freezeContext,r.chats.filter(m=>m.replyTurnId===turnId&&m.speaker==='char').map(m=>m.text).join('\n'),now());
       if(contact)recordProactiveDelivery(r,contact);
@@ -2742,7 +2753,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
     r.pendingReplies=remaining;
     if(changed){r.meetingPlan=meetingPlan(r,now());syncRoleMemory(r,now());}
-    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats.length=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;r.freeze=freezeBefore;return false;}
+    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats.length=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;r.freeze=freezeBefore;data.worldTools=worldToolsBefore;return false;}
     if(changed)resumeLocalSceneReplies(r);
     return changed;
   }
@@ -3326,6 +3337,55 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   const homeTasks=createHomeTasks({tasks:()=>data.sharedTasks!,save,notify,glyph});
   const chatHistory=createChatHistory({world:()=>data,owner:()=>role(),isChat:()=>view==='chat',refresh:()=>patchDynamicRegionsOnTick()});
 
+  let worldTab:WorldTab='rules',worldEditing:string|undefined;
+  const worldStories=new WeakMap<AppData,StoryView>();
+  const storyView=()=>worldStories.get(data)||{roleId:data.selected||data.roles[0]?.id||'',premise:''};
+  function screenWorldTools():string {
+    return shell(header('世界扰动')+'<div class="viewport world-tools">'+renderWorldTools(data,worldTab,worldEditing,storyView())+'</div>',false);
+  }
+  function commitWorldTools(change:Parameters<typeof updateWorldTools>[1]):boolean{
+    if(!checkWriteAccess())return false;
+    try{
+      const before=data.worldTools;
+      data.worldTools=updateWorldTools(data,change);
+      if(save())return true;
+      data.worldTools=before;
+      return false;
+    }catch(error){notify(error instanceof Error?error.message:'未保存世界设定');return false;}
+  }
+  async function requestWorldStory(roleId:string,premise:string):Promise<void>{
+    const world=data,current=storyView();
+    if(current.busy||!checkWriteAccess())return;
+    const selected=world.roles.find(r=>r.id===roleId);
+    if(!selected)return notify('请选择当前身份下的角色');
+    let messages:ReturnType<typeof alternateStoryMessages>;
+    try{messages=alternateStoryMessages(world,selected,premise,now());}
+    catch(error){notify(error instanceof Error?error.message:'请输入故事前情');return;}
+    const operation:StoryView={roleId,premise,busy:true,...(current.roleId===roleId&&current.premise===premise&&current.result?{result:current.result}:{})};
+    worldStories.set(world,operation);render(false);
+    const connection=apiConnectionVersion,credential=token,settings={...world.settings};
+    const valid=()=>data===world&&world.roles.includes(selected)&&worldStories.get(world)===operation&&connection===apiConnectionVersion&&saveSession.current();
+    try{
+      if(!credential.trim()||!canUseRealModel(settings))throw Error('尚未连接模型，请到终端配置 API。');
+      const result=await readModelBeforeDeadline(async signal=>{
+        const response=await postModel('parallel-world',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
+          method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
+          body:{model:settings.model,messages,temperature:settings.temperature,stream:false,...completionLimit(settings,'parallel-world')},
+        });
+        return parseChatResponse(await readObservedChatBody(response));
+      });
+      if(!valid())return;
+      const prose=splitSceneReply(splitTimelineReply(result).text).text.trim();
+      if(!prose)throw Error('模型没有返回可读的独立文案。');
+      operation.result=prose.slice(0,20000);
+    }catch(error){
+      if(valid())operation.error=error instanceof Error?error.message:'平行世界生成失败，请重试。';
+    }finally{
+      operation.busy=false;
+      if(data===world&&view==='worldtools')render(false);
+    }
+  }
+
   function screenHome(): string {
     const r = role()!;
     const a = activity(r, now());
@@ -3376,10 +3436,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
    ['diary', '日记'],
    ['monitor', '监控'],
    ['presets', '预设'],
+   ['worldtools', '世界扰动'],
  ]
    .map(([id, name]) => appTile(id, name))
    .join('')}</div>
- </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控与预设"><span></span></button></nav>`
+ </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控、预设与世界扰动"><span></span></button></nav>`
     );
   }
 
@@ -5543,6 +5604,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         ? screenDeleteRole()
         : view === 'home'
         ? screenHome()
+        : view === 'worldtools'
+        ? screenWorldTools()
         : view === 'chat'
         ? screenChat()
         : view === 'diary'
@@ -5664,7 +5727,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(v!=='chat')setChatPanel('');
     if (
       !settlingScene && role() && saveSession.current() &&
-      !['landing', 'roleform', 'userprofile', 'deleterole'].includes(v)
+      !['landing', 'roleform', 'userprofile', 'deleterole','worldtools'].includes(v)
     ) {
       simulate(role()!);
       deliverPending(role());
@@ -7102,8 +7165,32 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       link.href=url;link.download='Elsewhere-未确认语音.'+ext;link.click();
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
+    if(act?.startsWith('world-')&&view==='worldtools'){
+      const id=b.dataset.id||'';
+      if(act==='world-tab'&&['rules','memories','story'].includes(b.dataset.worldTab||'')){
+        worldTab=b.dataset.worldTab as WorldTab;worldEditing=undefined;render(false);return;
+      }
+      if(act==='world-edit'||act==='world-cancel-edit'){
+        worldEditing=act==='world-edit'?id:undefined;render(false);
+        document.getElementById('world-tool-title')?.focus();return;
+      }
+      if(act==='world-copy-story'){
+        const result=storyView().result;
+        if(result&&navigator.clipboard?.writeText)void navigator.clipboard.writeText(result).then(()=>notify('已复制文案'),()=>notify('未能复制，可长按选择正文'));
+        else if(result)notify('未能复制，可长按选择正文');
+        return;
+      }
+      if(act==='world-toggle'||act==='world-delete'){
+        if(act==='world-delete'&&!window.confirm(worldTab==='rules'?'删除这条世界扰动？':'删除这条未注入的草稿？'))return;
+        if(commitWorldTools({op:act==='world-toggle'?'toggle':'remove',kind:worldTab==='rules'?'rules':'templates',id})){
+          if(worldEditing===id)worldEditing=undefined;
+          render(false);
+        }
+        return;
+      }
+    }
     if (act === 'view') {
-      go(b.dataset.view || 'home');
+      go(b.dataset.view||'home',undefined,b.dataset.view!=='worldtools');
       return;
     }
     if (act === 'home') {
@@ -7919,6 +8006,22 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     e.preventDefault();
     const f = e.target as HTMLFormElement;
     const fd = new FormData(f);
+    if(view==='worldtools'){
+      if(f.id==='world-rule-form'||f.id==='world-memory-form'){
+        if(commitWorldTools({op:'save',kind:f.id==='world-rule-form'?'rules':'templates',id:f.dataset.id||undefined,title:String(fd.get('title')||''),text:String(fd.get('text')||'')})){
+          worldEditing=undefined;render(false);
+        }
+        return;
+      }
+      if(f.hasAttribute('data-world-inject')){
+        const roleIds=fd.getAll('roleIds').map(String);
+        if(!roleIds.length)return notify('先选择要注入的角色');
+        if(!window.confirm('选中的角色会在下次正常回复时收到；注入后不能撤回。继续吗？'))return;
+        if(commitWorldTools({op:'inject',id:f.dataset.id||'',roleIds,at:now()}))render(false);
+        return;
+      }
+      if(f.id==='world-story-form'){void requestWorldStory(String(fd.get('roleId')||''),String(fd.get('premise')||''));return;}
+    }
     if(f.id==='role-freeze-form'){
       const r=role();if(!r||!checkWriteAccess())return;
       const before=structuredClone(r.freeze),at=Date.parse(String(fd.get('start')||''));

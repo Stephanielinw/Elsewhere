@@ -2650,3 +2650,11 @@ button.bubble-quote{display:block;text-align:left;font-family:inherit;border-top
 .avatar-crop-actions [data-avatar-confirm]{background:var(--accent);color:var(--on-accent)}
 
 .frame-thumb-img.frame-thumb-fitted{inset:auto;left:50%;top:50%;width:38px;height:38px;transform:translate(calc(-50% + var(--frame-x,0%)),calc(-50% + var(--frame-y,0%))) scale(var(--frame-size,1.21))}
+
+/* World tools use the same cards and controls as the existing phone apps. */
+.world-tools .world-tabs{position:sticky;top:0;z-index:1;display:flex;gap:6px;margin-bottom:10px;padding:4px 0;background:var(--surface)}
+.world-tools .world-tabs .btn{flex:1;min-width:0;white-space:normal;padding-inline:6px}
+.world-tools .world-prose{white-space:pre-wrap;overflow-wrap:anywhere}
+.world-tools .world-targets{display:grid;gap:9px;margin:10px 0;padding:8px 0;border:0}
+.world-tools .world-targets label{display:flex;gap:8px;align-items:center}
+.world-tools textarea{min-height:94px}

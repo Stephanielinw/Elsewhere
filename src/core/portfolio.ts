@@ -19,8 +19,8 @@ export function withPlayerIdentity(user:UserProfileData):UserProfileData {
 }
 
 export function capturePortfolioWorld(data:AppData):PortfolioWorld {
- const {diaryWorldId,worldTimeZone,draftWorldId,offset,roles,user,selected,sampleMigrated,focus,sharedTasks,logs}=data;
- return {diaryWorldId,worldTimeZone,draftWorldId,offset,roles,user,selected,sampleMigrated,focus,sharedTasks,logs};
+ const {diaryWorldId,worldTimeZone,draftWorldId,offset,roles,user,selected,sampleMigrated,focus,sharedTasks,logs,worldTools}=data;
+ return {diaryWorldId,worldTimeZone,draftWorldId,offset,roles,user,selected,sampleMigrated,focus,sharedTasks,logs,worldTools};
 }
 
 /** Active projection deliberately leaves device settings, appearance libraries and connector configuration shared. */

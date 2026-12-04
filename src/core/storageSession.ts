@@ -6,6 +6,7 @@ import {validateCallMessages} from './phoneCall';
 import {validateRoleFreeze} from './roleFreeze';
 import {validateRemoteState} from './roleRemote';
 import {validatePhotoMessages} from './chatPhotos';
+import {validateWorldTools,validateImprintReply} from './worldTools';
 
 type Store=Pick<Storage,'getItem'|'setItem'>;
 export const SAVE_ACCESS_EVENT='elsewhere-save-access';
@@ -43,6 +44,7 @@ function validateSingleWorld(value:unknown):Record<string,unknown> {
   if(autonomousLife!==undefined&&typeof autonomousLife!=='boolean')throw Error('生活推进开关必须是布尔值');
   if(!arrays(value,['customFrames','customFonts','bubblePresets','logs']))throw Error('存档列表无效');
   validateStickerPacks(value.stickerPacks);
+  validateWorldTools(value.worldTools);
   if(value.sharedTasks!==undefined&&(!object(value.sharedTasks)||!arrays(value.sharedTasks,['ddl','todo'])))throw Error('待办结构无效');
   if(value.focus!=null){
     const focus=value.focus;
@@ -74,6 +76,7 @@ function validateSingleWorld(value:unknown):Record<string,unknown> {
     && (typeof entry.wordCount!=='number'||!Number.isSafeInteger(entry.wordCount)||entry.wordCount<0))))throw Error('日记归档字数无效');
   for(const role of value.roles){
     validateRoleFreeze(role.freeze);
+    for(const job of role.pendingReplies||[])validateImprintReply(job?.imprintReply);
     validateRemoteState(role.remote);
     validateCallMessages(role.chats);
     validatePhotoMessages(role.chats);

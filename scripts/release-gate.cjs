@@ -111,6 +111,7 @@ function releaseSuites(pages, offline) {
     ['align18-identity-roundtrip',pages,1,2],
     ['native-text-preset',pages,1,2],
     ['relevant-recall',pages,1,5],
+    ['world-tools',pages,1,4],
   ];
 }
 

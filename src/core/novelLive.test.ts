@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRole,defaults} from './defaults';
-import {compileNovelConversation} from './prompt';
+import {compileNativeConversation,compileNovelConversation} from './prompt';
 import {createNativeState} from './nativePrompt/preset';
 import {nativePreset} from './nativePrompt/nativePreset';
 import {requestMessages} from './conversationPrompt';
+import {builtinPreset} from './elsewherePreset';
 import {NativeMacroResolver} from './nativePrompt/macros';
 import {createNovelTasks,prepareNovelRegeneration,commitNovelReply,readNovelResponse} from './novelGeneration';
 import {retractMessage} from './revisions';
@@ -58,4 +59,28 @@ test('an existing utterance remains a single actual user turn with native archiv
  const {data,r}=fixture();r.events=[{id:'same-turn-event',kind:'scene',title:'当前发言',detail:'REAL_INPUT',at:now-1000,source:r.scene!.id,messageId:'u',speaker:'me',knownBy:[r.id]}];
  const result=compileNovelConversation(data,r,'scene','REAL_INPUT',{preset:nativePreset('meeting'),profile:createNativeState().profiles.meeting,nowTs:now});
  assert.equal(requestMessages(result).filter(m=>m.role==='user'&&m.content.includes('REAL_INPUT')).length,1);
+});
+
+
+test('theatre request gives existing supporting roles agency and integrates only viewpoint-appropriate thoughts',()=>{
+ const {data,r}=fixture();
+ r.play!.world='STAGE_WORLD，采用旅店老板的限知第三人称视角。';
+ r.play!.messages[0].text='STAGE_INPUT 信使推开了门。';
+ r.chats=[{id:'phone-only',speaker:'me',text:'PRIVATE_MAINLINE',at:now-1500}];
+ const preset={...builtinPreset(),id:'fiction-custom',entries:[{id:'custom-style',name:'文风',role:'system' as const,enabled:true,content:'CUSTOM_STYLE 不切换叙事视角。'}]};
+ const compiled=compileNovelConversation(data,r,'play','STAGE_INPUT',{nowTs:now,preset:nativePreset('theatre'),profile:createNativeState().profiles.theatre,elsewherePreset:preset});
+ const wire=requestMessages(compiled),rule=wire.find(m=>m.content.startsWith('【戏内叙事】'));
+ assert.equal(rule?.role,'system');
+ assert.match(rule!.content,/非玩家角色.*说话、行动、作出反应.*彼此互动/);
+ assert.match(rule!.content,/沿用剧本和前文的叙事视角.*可被观察的言行/);
+ assert.match(rule!.content,/简短融入正文，不要求每轮都写，不另设心声小节/);
+ assert.match(rule!.content,/用户扮演的角色只由用户控制.*说话、行动、决定、感受或思考/);
+ assert.ok(wire.some(m=>m.content.includes('CUSTOM_STYLE')));
+ assert.equal(wire.filter(m=>m.role==='user'&&m.content.includes('信使推开了门')).length,1);
+ const text=wire.map(m=>m.content).join('\n');
+ assert.match(text,/STAGE_WORLD/);assert.doesNotMatch(text,/PRIVATE_MAINLINE|REAL_INPUT/);
+ for(const mode of ['scene','intermission','chat'] as const){
+   const ordinary=requestMessages(compileNativeConversation(data,r,mode,'',{nowTs:now}));
+   assert.ok(ordinary.every(m=>!m.content.includes('【戏内叙事】')),mode);
+ }
 });

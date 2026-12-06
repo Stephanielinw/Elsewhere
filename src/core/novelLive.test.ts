@@ -84,3 +84,52 @@ test('theatre request gives existing supporting roles agency and integrates only
    assert.ok(ordinary.every(m=>!m.content.includes('【戏内叙事】')),mode);
  }
 });
+
+test('ensemble writer sees three independent locally anchored roles without granting attendance to mentions or future revisions',()=>{
+ const {data,r}=fixture();r.play=null;
+ const visitor=createRole('妮娅','','CARDS_PRIVATE_JOB','CARDS_PRIVATE_TRAITS','合成地点');
+ visitor.canonIdentity={name:'妮娅',work:'已确认作品',era:'已确认版本',source:'manual'};
+ visitor.profile='CARDS_PRIVATE_PROFILE';visitor.chats=[{id:'visitor-chat',speaker:'me',text:'CARDS_PRIVATE_CHAT',at:now-1000}];
+ const ambiguous=createRole('老板','','','','');ambiguous.canonIdentity={name:'老板',work:'WRONG_VERSION_CARD',era:'另一版本',source:'manual'};
+ const unseen=createRole('李安','','','','');unseen.canonIdentity={name:'李安',work:'UNSEEN_OTHER_CARD',era:'合成时期',source:'manual'};
+ data.roles.push(visitor,unseen,ambiguous);
+ r.scene!.messages=[
+   {id:'arrive',speaker:'me',text:'妮娅推开了门（本场版本：已确认作品｜已确认版本）。老板：另一版本和 WRONG_VERSION_CARD 写得不错。信使问道：“那钥匙呢？”',at:now-4100},
+   {id:'mention',speaker:'me',text:'我提到李安，但只说：“\n老周走进门。\n” 他以为裴七走进了门。',at:now-3800},
+   {id:'edited',speaker:'me',text:'小余走进门。',at:now-3600,editedAt:now+2000,revisionCount:1},
+   {id:'retracted',speaker:'char',text:'夏凡说：“到这里。”',at:now-3300,status:'retracted'},
+   {id:'leave',speaker:'me',text:'方桐敲了门。方桐离开了房间。',at:now-2900},
+   {id:'u',speaker:'me',text:'我把票放在桌上。',at:now-2500},
+   {id:'reply',speaker:'char',text:'后出的演员说道：“本轮不会保留。”',at:now-1500,replyTo:'u'},
+   {id:'later',speaker:'me',text:'黎明走进门。',at:now-1300},
+ ];
+ r.meetings=[{id:'previous',where:'旧地点',startedAt:now-20000,endedAt:now-10000,messages:[{id:'older',speaker:'me',text:'宋七走进门。',at:now-17000}]}];
+ const options={nowTs:now,preset:nativePreset('meeting'),profile:createNativeState().profiles.meeting};
+ const suffix=(compiled:ReturnType<typeof compileNovelConversation>)=>requestMessages(compiled).find(m=>m.content.startsWith('【面对面叙事】'))!.content;
+ const current=suffix(compileNovelConversation(data,r,'scene','',options));
+ assert.match(current,/各有动机、说话方式和知情范围/);
+ assert.match(current,/主动发起冲突.*即使主角和玩家没有参与/);
+ assert.match(current,/叙述者知道的事，不等于每个人物已经看到、听到或知道/);
+ assert.match(current,/简短融入正文，不要求每轮都写/);
+ assert.match(current,/\"version\":\{\"work\":\"已确认作品\",\"era\":\"已确认版本\"\}/);
+ assert.equal((current.match(/"version":/g)||[]).length,1);
+ for(const name of ['妮娅','老板','信使','黎明','已确认版本'])assert.ok(current.includes(name),name);
+ for(const unknown of ['李安','老周','裴七','方桐','小余','夏凡','宋七','CARDS_PRIVATE','UNSEEN_OTHER_CARD'])assert.ok(!current.includes(unknown),unknown);
+ const roll=prepareNovelRegeneration(r,'scene','reply');assert.ok(roll);
+ const reroll=suffix(compileNovelConversation(data,roll.role,'scene',roll.input,{...options,nowTs:roll.targetAt,historicalNovel:true}));
+ for(const name of ['妮娅','老板','信使'])assert.ok(reroll.includes(name),name);
+ assert.doesNotMatch(reroll,/黎明|后出的演员|\"version\"/);
+ assert.equal(r.scene!.messages.length,8);
+});
+
+test('closed theatre anchors supporting players in its script and active prose without reading real role cards',()=>{
+ const {data,r}=fixture();
+ r.play!.world='巡夜人推开了门。老板：报上名来。明天使者会到。';
+ r.play!.messages=[{id:'active-cast',speaker:'me',text:'信使走进门。旅人：请讲。',at:now-2000},{id:'deleted-cast',speaker:'char',text:'旧掌柜走进门。',at:now-1800,status:'retracted'}];
+ r.play!.user='旅人';
+ const visitor=createRole('信使','','','','');visitor.canonIdentity={name:'信使',work:'REAL_CARD_FORBIDDEN',era:'今天版本',source:'manual'};data.roles.push(visitor);
+ const read=(result:ReturnType<typeof compileNovelConversation>)=>requestMessages(result).find(m=>m.content.startsWith('【戏内叙事】'))!.content;
+ const got=read(compileNovelConversation(data,r,'play','信使走进门。',{nowTs:now,preset:nativePreset('theatre'),profile:createNativeState().profiles.theatre}));
+ for(const name of ['巡夜人','老板','信使'])assert.ok(got.includes(name),name);
+ assert.doesNotMatch(got,/旧掌柜|旅人|REAL_CARD_FORBIDDEN|使者/);
+});

@@ -1,6 +1,7 @@
-import {roleCanonBoundary} from './canonIdentity';
+import {roleCanonBoundary,storedCanonIdentity} from './canonIdentity';
+import {novelCastLines,novelCastNameKey,type CastLine} from './novelCast';
 import {validWorldZone,worldDate,worldHour} from './worldClock';
-import {matchesMessageSource,phoneMessagesAt,scenePlaceAt,stageMessagesAt} from './messageProvenance';
+import {matchesMessageSource,phoneMessagesAt,sceneMessagesAt,scenePlaceAt,stageMessagesAt} from './messageProvenance';
 import {meetingPlan,encounterHistory,encounterEntryContext} from './encounter';
 import {compileConversationPrompt,requestMessages,type ConversationCompilation,type ConversationContext} from './conversationPrompt';
 import {nativePreset} from './nativePrompt/nativePreset';
@@ -16,7 +17,7 @@ import type { AppData, EventRecord, RoleData, ChatMessage } from './types';
 import { formatMessageContentForModel } from './revisions';
 import { getRoleKnownEvents, getSharedUserDiariesForRole } from './diary';
 
-const theatreNarrativeRule = '【戏内叙事】已出场的非玩家角色可以按各自性格和动机说话、行动、作出反应，也可以彼此互动；不必让每次互动都绕回主角，不强行加人或切换视角。沿用剧本和前文的叙事视角；其他人物的内心若当前视角无法知道，就用他们可被观察的言行表现。适合时，把当前视角人物有依据的念头、迟疑或情绪变化简短融入正文，不要求每轮都写，不另设心声小节。用户扮演的角色只由用户控制，不替其说话、行动、决定、感受或思考。';
+const novelNarrativeRule = '把场景当小说写：主角可以是叙述镜头的落点，不是剧情的唯一主人。已出场的非玩家角色各有动机、说话方式和知情范围；可以按各自性格说话、行动、作出反应，也可以彼此互动、主动发起冲突、作出选择、追求自己的目标或发展彼此的关系，即使主角和玩家没有参与。叙述者知道的事，不等于每个人物已经看到、听到或知道。未到的人不要因被提到就自动出现；想象、转述、邀约和未来安排不算到场。沿用剧本和前文的叙事视角，不为交代每个人而突然换视角；其他人物的内心若当前视角无法知道，就用他们可被观察的言行表现。适合时把当前视角人物有依据的念头、迟疑或情绪变化简短融入正文，不要求每轮都写，不另设心声小节。用户扮演的角色只由用户控制，不替其说话、行动、决定、感受或思考。';
 
 export const dt = (t: number): string =>
   new Date(t).toLocaleString('zh-CN', {
@@ -151,6 +152,31 @@ export function buildNativeContext(
   const safeContent=(m:ChatMessage)=>formatMessageContentForModel(kind==='chat'&&m.quote&&memory.supersededSources.has(m.quote.id)?{...m,quote:null}:m,kind==='play'?r.play!.char:r.name,kind==='play'?r.play!.user:userName);
   const withheld=kind==='chat'?withheldRecallSources(memoryRole,nowTs,messageIndex):new Set<string>();
   const recentMessages=(kind==='scene'?encounterHistory(r,raw,nowTs):stageMessagesAt(raw,nowTs)).filter(m=>m.speaker!=='note'&&!withheld.has(m.id)&&(kind!=='chat'||!memory.supersededSources.has(m.id))).slice(kind==='chat'&&!past?-16:-30);
+  let novelRule:string|undefined;
+  if(kind==='scene'||kind==='play'){
+    const stage=kind==='play'?r.play:r.scene;
+    const lines:CastLine[]=(kind==='play'
+      ?stageMessagesAt(r.play?.messages,nowTs)
+      :sceneMessagesAt(r,r.scene?.messages,nowTs))
+      .filter(m=>m.speaker!=='note'&&!m.sourceMessageId&&m.at>=(stage?.startedAt??Infinity))
+      .slice(-30).map(m=>({text:m.text.slice(-1800),source:'当前场景' as const}));
+    if(kind==='play'&&r.play?.world)lines.unshift({text:r.play.world.slice(0,4000),source:'剧本开场'});
+    // The closed theatre never consults real role cards. Mainline scenes may
+    // use only a card whose name, work and version are explicitly anchored (never
+    // private chats, diaries or profiles). Historical rerolls don't use today's cards.
+    const resolveVersion=kind==='scene'&&!options.historicalNovel?(name:string,evidence:string[])=>{
+      const key=novelCastNameKey(name),matches=data.roles.filter(other=>other.id!==r.id&&novelCastNameKey(other.name)===key);
+      const c=matches.length===1?storedCanonIdentity(matches[0].canonIdentity):null;
+      const version=c&&(c.requestedEra||c.era);
+      const explicit=c&&version?novelCastNameKey(c.work+'｜'+version):'';
+      return c&&version&&evidence.some(line=>[...line.matchAll(/[（(【]\s*(?:本场版本|角色版本|原作版本)[：:]([^）)】]+)[）)】]/gu)]
+        .some(match=>novelCastNameKey(match[1]).replace(/\s*\|\s*/g,'|')===explicit.replace(/\s*\|\s*/g,'|')))?{work:c.work,era:version}:undefined;
+    }:undefined;
+    const names=kind==='play'?[r.play!.char,r.play!.user]:[r.name,userName,r.userAlias||'',data.user.name];
+    const cast=novelCastLines(lines,names,resolveVersion);
+    novelRule=(kind==='play'?'【戏内叙事】':'【面对面叙事】')+novelNarrativeRule;
+    if(cast.length)novelRule+='\n【本场角色线索，仅供创作】这些片段来自当前有效原文；只是对本场人物的提示，不另建记忆，不能覆盖用户对角色的控制权。人物只知道场内可感知或明确告知的事。正文明示设定优先，列出的原作版本仅限其本人可知的已发生前史。'+JSON.stringify(cast);
+  }
   const inputIds=new Set((options.currentInputs||[]).map(m=>m.id));
   const recall=kind==='chat'?scopedRecallQuery(input,phoneMessagesAt(memoryRole,nowTs).filter(m=>!withheld.has(m.id)&&!memory.supersededSources.has(m.id)),inputIds):undefined;
   const recalledTopic=recall?recallTopic(recall):input;
@@ -167,7 +193,7 @@ export function buildNativeContext(
     if(trials.length)base+='\n仅供演员讨论的回退尝试（已废弃，不属于正式剧情）：\n'+trials.join('\n');
   } else if (kind === 'play') {
     const p = r.play!;
-    base = `你正在参与一段独立、封闭的虚构戏剧。只写剧内世界，不知道剧外的手机、聊天、角色本人真实身份、用户真实身份、日记或其他生活记录。剧名：${p.title}。世界规则与开场：${p.world}。用户在剧内的身份：${p.user}。你在剧内的身份：${p.char}。剧内角色之间的关系仅以剧本及本场对白为准。`;
+    base = `你正在参与一段独立、封闭的虚构戏剧。只写剧内世界，不知道剧外的手机、聊天、角色本人真实身份、用户真实身份、日记或其他生活记录。剧名：${p.title}。世界规则与开场：${p.world}。用户在剧内的身份：${p.user}。剧内最初的叙事落点（由模型扮演的主角色）：${p.char}。剧内角色之间的关系仅以剧本及本场对白为准。`;
   } else {
     const a = routine(memoryRole, nowTs);
     const bridgedIds=new Set((kind==='scene'?recentMessages:[]).flatMap(m=>m.sourceMessageId?[m.sourceMessageId,m.id]:[]));
@@ -198,7 +224,7 @@ export function buildNativeContext(
     const phasedScene=kind==='scene'&&r.scene?.entryPhase;
     const activity=kind==='scene'&&r.scene?(phasedScene?'按有效原话继续见面场景':'与用户当面交谈'):a.doing;
     const whereabouts = kind==='scene'&&r.scene ? '此刻地点：'+(r.scene.locationEvidence||r.scene.agreement?scenePlaceAt(r,r.scene,nowTs):r.scene.where) : a.label.startsWith('最近：') ? '此刻地点：地点尚未确认。最近记录的地点：'+a.where : '此刻地点：'+a.where;
-    base = `你在扮演名为${r.name}的虚构人物（不是AI助手），有独立生活、工作、偏好和主观感受。身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}。用户身份设定：${userIdentity}。你和用户目前的关系：${relationshipContext(memoryRole,nowTs,memory)}。${whereabouts}。${a.label.startsWith('最近：')&&kind==='chat'?'活动记录':'正在做'}：${activity}。当前日期时间：${promptNow}。保持人设一致，但不要机械附和，不替用户决定行为。禁止假装知道没有获悉的私事。所附历史是有来源的部分检索结果，不确定时不要编造。职业与世界设定只约束可能的活动，不代表当下已经发生；不得为所有角色套用固定的统一日程或编造具体行程。`;
+    base = `${kind==='scene'?'续写本场小说，虚构人物「'+r.name+'」是初始叙事落点，拥有自己的生活、工作、偏好和主观感受。':'你在扮演名为'+r.name+'的虚构人物（不是AI助手），有独立生活、工作、偏好和主观感受。'}身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}。用户身份设定：${userIdentity}。你和用户目前的关系：${relationshipContext(memoryRole,nowTs,memory)}。${whereabouts}。${a.label.startsWith('最近：')&&kind==='chat'?'活动记录':'正在做'}：${activity}。当前日期时间：${promptNow}。保持人设一致，但不要机械附和，不替用户决定行为。禁止假装知道没有获悉的私事。所附历史是有来源的部分检索结果，不确定时不要编造。职业与世界设定只约束可能的活动，不代表当下已经发生；不得为所有角色套用固定的统一日程或编造具体行程。`;
     const entry=kind==='scene'?encounterEntryContext(r,nowTs):undefined;
     if(entry)base+='\n\n'+entry;
     const agreement=r.scene?.agreement;
@@ -235,8 +261,8 @@ export function buildNativeContext(
   const values={char:kind==='play'?r.play!.char:r.name,user:kind==='play'?r.play!.user:userName,time:zone?worldHour(nowTs,zone):hm(nowTs),date:zone?worldDate(nowTs,zone):dateStr(nowTs),personality:kind==='play'?r.play!.char:r.traits,description:kind==='play'?r.play!.world:r.profile,
     native_bubbles:nativeBubbleRule,
     native_life:kind==='chat'?'这段交流发生在你自己的生活中。从已有经历、关系与关切形成自己的判断，再决定此刻值得说什么；可以同意、保留意见、纠正自己或谈起自己的事，也可以只简短回应。认真参与对方正在讨论的事，不为展示自主性强行转题。私人关注不等于需要公开，打算不等于已经做过。':isFocused?'当前处于「专心聊」状态，双方都在手机前专注交谈，请自然连贯地回应；仍保有自己的性格与主见。':'你仍在照常生活，不必总是立刻有空；但不要声称已执行未发生的行动。',
-    native_novel_rule:kind==='play'?'使用中文进行自然的沉浸式叙事，承接本场前文。':'你正在和用户面对面相处，采用文字小说式描写场景与自己的言语动作。回复使用自然中文。只写你自己的回应，不替用户行动。',
-    native_output_rule:kind==='play'?'这是独立戏剧世界，严格遵守本剧角色人设；不要透露戏外知识。':'这是面对面的文字小说，仅描述自己和环境，不替用户行动。'};
+    native_novel_rule:kind==='play'?'使用中文进行自然的沉浸式叙事，承接本场前文。':'你正在续写与用户面对面的场景。使用自然中文的小说叙事，承接本场前文。',
+    native_output_rule:kind==='play'?'这是独立戏剧世界，严格遵守本剧角色人设；不要透露戏外知识。':'这是面对面的文字小说；遵循当前场景视角，不替用户行动。'};
   if(options.profile&&!options.elsewherePreset&&(kind==='scene'||kind==='play'))values.native_output_rule+=`目标 ${options.profile.length.min}–${options.profile.length.max} 字，按剧情自然取舍，不凑字数。${options.profile.style?`文风：${options.profile.style}。`:''}`;
   const factsForContext:NativeContext['facts']=[
     ...(kind!=='play'?[{id:'role-memory:'+r.id,text:sharedText,layer:'currentState' as const,at:nowTs,scope,knownBy:[r.id],active:true,revisionValid:true}]:[]),
@@ -266,7 +292,7 @@ export function buildNativeContext(
     const life=collectRoleLife(memoryRole,nowTs);
     memoryTrace.push({id:'personal-state:'+r.id,layer:'currentState',sourceIds:[...new Set([...life.events.filter(e=>ownContext.includes('[生活记录 '+e.id+' ·')).map(e=>e.id),...life.threads.filter(t=>ownContext.includes('['+t.id+' ·')).flatMap(t=>[t.id,...t.sources.map(s=>s.id)]),...personalDiaries(memoryRole,nowTs).filter(d=>ownContext.includes('['+d.id+' ·')).map(d=>d.id)])],reason:'current-state-projection'});
   }
-  const context:ConversationContext={source:'native-live',mode,memoryDenied:kind!=='play'?memory.denied.map(f=>({id:f.id,value:f.value})):[],actorId:r.id,scope,now:nowTs,user:values.user,char:values.char,facts:factsForContext,history,examples:[],capabilities:{keywordRetrieval:true,semanticRetrieval:false,completeRevisionChain:false},native:{factFragments,memoryTrace,protectedText:options.openingTask?base+'\n'+options.openingTask:base,values,currentInputs,suffix:kind==='play'?theatreNarrativeRule:kind==='intermission'?'你一直是同一个戏外角色本人，刚才只是在和对方玩角色扮演。你记得已经演过的内容。现在直接用普通消息聊天，可以吐槽、开玩笑、表示不满、聊共同的现实经历或换话题。无需解释幕间、出戏、恢复意识或人格转换。不要写小说旁白、舞台动作或固定开场。戏内剧情继续冻结，不替用户决定。':undefined}};
+  const context:ConversationContext={source:'native-live',mode,memoryDenied:kind!=='play'?memory.denied.map(f=>({id:f.id,value:f.value})):[],actorId:r.id,scope,now:nowTs,user:values.user,char:values.char,facts:factsForContext,history,examples:[],capabilities:{keywordRetrieval:true,semanticRetrieval:false,completeRevisionChain:false},native:{factFragments,memoryTrace,protectedText:options.openingTask?base+'\n'+options.openingTask:base,values,currentInputs,suffix:novelRule||(kind==='intermission'?'你一直是同一个戏外角色本人，刚才只是在和对方玩角色扮演。你记得已经演过的内容。现在直接用普通消息聊天，可以吐槽、开玩笑、表示不满、聊共同的现实经历或换话题。无需解释幕间、出戏、恢复意识或人格转换。不要写小说旁白、舞台动作或固定开场。戏内剧情继续冻结，不替用户决定。':undefined)}};
   return context;
 }
 export function compileNativeConversation(data:AppData,r:RoleData,kind:'chat'|'scene'|'play'|'intermission',input:string,options:NativePromptOptions={}):ConversationCompilation {
@@ -276,7 +302,7 @@ export function compileNativeConversation(data:AppData,r:RoleData,kind:'chat'|'s
 export function compileNovelConversation(data:AppData,r:RoleData,kind:'scene'|'play',input:string,options:NativePromptOptions&{preset:NativePreset}):ConversationCompilation {
   return compileNativeConversation(data,r,kind,input,options);
 }
-export interface NativePromptOptions {usePhoneTextPreset?:boolean;elsewherePreset?:import('./elsewherePreset').ElsewherePreset;isFocused?:boolean;nowTs?:number;profile?:NativeProfile;currentInputs?:ChatMessage[];openingTask?:string;preferredPlayId?:string}
+export interface NativePromptOptions {usePhoneTextPreset?:boolean;elsewherePreset?:import('./elsewherePreset').ElsewherePreset;isFocused?:boolean;nowTs?:number;profile?:NativeProfile;currentInputs?:ChatMessage[];openingTask?:string;preferredPlayId?:string;historicalNovel?:boolean}
 export function compileOpeningPrompt(data:AppData,r:RoleData,at:number,options:NativePromptOptions={}){
  const copy={...r,chats:[],events:[]};
  return compileNativeConversation(data,copy,'chat','',{...options,usePhoneTextPreset:true,nowTs:at,openingTask:`所在区域/世界观：${r.place||'以角色设定为准'}。\n向对方发送第一条手机消息，由你主动发出。必须严格符合性格、关系起点和已有前史，不假装已经有过未发生的对话。采用自然的纯手机消息格式，按本人的打字习惯决定是否分条，不写环境旁白或动作括号，不使用千篇一律的客服寒暄。`});

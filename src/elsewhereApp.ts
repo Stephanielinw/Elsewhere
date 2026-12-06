@@ -5786,7 +5786,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const source=regeneration?.role||draft,at=regeneration?.targetAt??now(),selected:{value?:RequestPromptOptions;compiled?:ConversationCompilation}={};
       const messages=await compileRequest(r,kind,options=>{
         selected.value=options;
-        const result=compileNovelConversation(data,source,kind,input,{...options,nowTs:at});
+        const result=compileNovelConversation(data,source,kind,input,{...options,nowTs:at,historicalNovel:!!regeneration});
         selected.compiled=result;return result;
       },valid,{signal:task.controller.signal,stage:update});
       const options=selected.value;if(!options?.profile||!valid())throw new Error('场景来源已变化，未发送');

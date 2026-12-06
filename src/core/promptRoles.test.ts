@@ -57,7 +57,7 @@ test('active assistant claims remain in history and distinct summaries, while re
  const after=buildMessagesForModel(data,r,'chat','格式规范',{nowTs:at+3000});
  assert.ok(after.every(m=>!m.content.includes(claim)));
 });
-test('retired presets cannot inject a system tail; native scene controls remain unchanged',()=>{
+test('retired presets cannot inject a system tail; native scenes keep the player agency boundary',()=>{
  const {data,r}=fixture();r.chats=[{id:'u1',speaker:'me',text:'真实测试输入',at}];
  data.preset={name:'合成旧预设',prompts:[{identifier:'tail',role:'system',enabled:true,content:'显式旧预设控制'}]};
  const original=structuredClone(data.preset);
@@ -66,5 +66,7 @@ test('retired presets cannot inject a system tail; native scene controls remain 
  assert.equal(messages.find(m=>m.content==='真实测试输入')?.role,'user');
  assert.deepEqual(data.preset,original);
  data.preset=null;r.scene={id:'scene',where:'合成场景',startedAt:at,messages:[]};
- assert.deepEqual(buildMessagesForModel(data,r,'scene','测试',{nowTs:at+1000}).at(-1),{role:'system',content:'这是面对面的文字小说，仅描述自己和环境，不替用户行动。'});
+ const tail=buildMessagesForModel(data,r,'scene','测试',{nowTs:at+1000}).at(-1);
+ assert.equal(tail?.role,'system');assert.match(tail!.content,/^【面对面叙事】.*用户扮演的角色只由用户控制，不替其说话、行动、决定、感受或思考。/);
+ assert.doesNotMatch(tail!.content,/显式旧预设控制|仅描述自己和环境/);
 });

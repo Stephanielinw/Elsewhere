@@ -55,12 +55,17 @@ const wait=async(fn,phase)=>{const until=Date.now()+10000;while(Date.now()<until
   const ready=()=>p.locator('#app[data-storage-state=ready]').waitFor();
   const edit=()=>p.getByRole('button',{name:'编辑资料',exact:true}).click();
   const create=p.locator('#portfolio-create-form');
+  const switcherRoot=p.getByTestId('landing-portfolio');
+  const profileCard=p.getByTestId('card-my-profile');
+  const summary=switcherRoot.locator('summary');
   const select=async id=>{
-   const switcher=p.locator('form[data-portfolios-switch]');
-   await switcher.locator('[name=portfolioId]').selectOption(id);
-   return switcher.getByRole('button',{name:'切换身份',exact:true});
+   if((await switcherRoot.getAttribute('open'))===null)await summary.click();
+   return switcherRoot.locator(`[data-id="${id}"]`);
   };
   await p.reload();await ready();
+  assert.equal((await switcherRoot.innerText()).trim(),'旧身份','a single identity is visible without a dropdown');
+  assert.equal(await summary.count(),0);
+  assert.doesNotMatch(await profileCard.innerText(),/切换身份/);
   await p.locator('[data-action=enter][data-id=original-counterpart]').click();
   await p.locator('.dock [data-view=chat]').click();
   await p.locator('#message-input').fill('PRIVATE_UNSENT_DRAFT');
@@ -85,6 +90,21 @@ const wait=async(fn,phase)=>{const until=Date.now()+10000;while(Date.now()<until
   assert.equal(created.portfolio.inactive[0].world.roles[0].chats[0].text,'PRIVATE_OLD_CHAT');
   assert.notEqual(created.draftWorldId,beforeFault.draftWorldId);
   assert.equal(await p.locator('[data-action=enter]').count(),0);
+  assert.match(await summary.innerText(),/我的原作玩家/);
+  const button=await summary.boundingBox(),header=await p.locator('.landing-heading').boundingBox();
+  assert.ok(button.width>=44&&button.height>=44&&button.x>header.x+header.width/2,'top-right trigger is touch-sized');
+  await summary.click();
+  assert.equal(await switcherRoot.getByText('旧身份',{exact:true}).isVisible(),true);
+  await p.keyboard.press('Escape');
+  assert.equal(await switcherRoot.getByText('旧身份',{exact:true}).isVisible(),false);
+  await summary.click();
+  await p.getByRole('heading',{name:'欢迎回来。'}).click();
+  assert.equal(await switcherRoot.getByText('旧身份',{exact:true}).isVisible(),false);
+  assert.doesNotMatch(await profileCard.innerText(),/切换身份/);
+  await edit();
+  assert.doesNotMatch(await p.locator('#app').innerText(),/切换身份/);
+  await p.getByRole('button',{name:'取消修改并返回'}).click();
+
   await p.getByTestId('create-role-btn').click();
   const originalChoice=p.getByRole('button',{name:/^(原创角色|创建原创角色|从头填写原创角色)/}).first();
   if(await originalChoice.isVisible())await originalChoice.click();

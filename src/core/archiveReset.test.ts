@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaults} from './defaults';
+import {makePortfolioEntry,switchPortfolio} from './portfolio';
+import {resetSingleWorld} from './archiveReset';
+import {validateStoredWorld} from './storageSession';
+
+test('reset starts a fresh Elsewhere world while preserving shared configuration',()=>{
+ const initial=defaults();
+ initial.user.name='private name';
+ initial.roles[0].name='private character';
+ initial.draftWorldId='old-draft';
+ initial.diaryWorldId='old-diary';
+ const data=switchPortfolio(initial,makePortfolioEntry({kind:'self',name:'second identity',work:'',era:''}));
+ data.settings={...data.settings,model:'fake-model'};
+ data.theme='night';
+ data.wallpaperMediaId='wallpaper';
+ data.bubblePresets=[{id:'bubble',name:'bubble',css:''}];
+ data.stickerPacks=[{id:'pack',name:'saved sticker pack',items:[{id:'sticker',caption:'test',mediaId:'sticker-asset'}]}];
+ const result=resetSingleWorld(data);
+ assert.deepEqual(result.settings,data.settings);
+ assert.equal(result.theme,'night');
+ assert.equal(result.wallpaperMediaId,'wallpaper');
+ assert.deepEqual(result.bubblePresets,data.bubblePresets);
+ assert.deepEqual(result.stickerPacks,data.stickerPacks);
+ assert.equal(result.user.name,'');
+ assert.deepEqual(result.roles.map(role=>role.name),['奈恩']);
+ assert.equal(result.roles[0].chats.length,0);
+ assert.equal(result.portfolio,undefined);
+ assert.notEqual(result.draftWorldId,data.draftWorldId);
+ assert.notEqual(result.diaryWorldId,data.diaryWorldId);
+ assert.equal(data.portfolio?.inactive[0].world.user.name,'private name');
+ assert.doesNotThrow(()=>validateStoredWorld(JSON.parse(JSON.stringify(result))));
+});

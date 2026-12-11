@@ -1,3 +1,4 @@
+import {clearOldArchiveData,resetSingleWorld} from './core/archiveReset';
 import {archiveEntries,authoredMemoryEntries,applyNewRelationship,needsFirstOpening,AUTHORED_MEMORY_LIMIT,AUTHORED_MEMORY_LINE_LIMIT,FIRST_MEETING_OPENING_LIMIT,type RelationshipStart} from './core/relationshipStart';
 import {alternateStoryMessages,imprintReply,prepareImprints,settleImprints,updateWorldTools,worldRuleInstruction} from './core/worldTools';
 import {renderWorldTools,type StoryView,type WorldTab} from './worldToolsView';
@@ -2842,6 +2843,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               <p class="lead">选择一个角色，打开你们的手机。</p>
             </div>
           </div>
+          ${renderPortfolioSwitcher()}
         </header>
 
         <section class="landing-card landing-profile-card" data-testid="card-my-profile" aria-label="我的资料">
@@ -2853,7 +2855,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             <button type="button" class="btn small ghost landing-card-action" data-action="view" data-view="userprofile">编辑资料</button>
           </div>
           <div class="landing-card-body landing-profile-scroll" data-testid="profile-scroll-area">
-            ${data.portfolio?renderPortfolioSwitcher():''}
             <button type="button" class="role profile-entry-row" data-action="view" data-view="userprofile">
               ${userAvatarTag(u, 'avatar')}
               <span class="login-role-info">
@@ -2935,6 +2936,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             <button type="button" class="btn small secondary" data-action="export">导出备份</button>
             <label class="btn small ghost landing-restore-btn">恢复备份<input id="landing-backup-file" type="file" accept=".json" hidden></label>
             <button type="button" class="btn small ghost" data-action="downloadstandalone">下载独立离线版 (.html)</button>
+            <button type="button" class="btn small secondary archive-reset-btn" data-action="resetarchives">清空全部存档</button>
           </div>
         </section>
 
@@ -2961,9 +2963,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function renderPortfolioSwitcher():string{
     const rows=portfolioRows(data);
-    return rows.length>1?`<form class="fieldrow" data-portfolios-switch>
-      <label><span>当前身份</span><select class="field" name="portfolioId">${rows.map(({id,user,active})=>`<option value="${esc(id)}"${active?' selected':''}>${esc(user.name||'原有身份')}${user.playerIdentity?`（${PLAYER_IDENTITY_LABELS[user.playerIdentity.kind]}）`:''}</option>`).join('')}</select></label>
-      <button class="btn small secondary" type="submit">切换身份</button></form>`:'';
+    const current=esc(rows[0].user.name.trim()||'我的档案');
+    if(rows.length===1)return `<span class="landing-portfolio landing-portfolio-label" data-testid="landing-portfolio">${current}</span>`;
+    return `<details class="landing-portfolio" data-testid="landing-portfolio">
+      <summary class="landing-portfolio-label" aria-label="当前档案：${current}"><span class="landing-portfolio-name">${current}</span><span aria-hidden="true">${uiIcon('down')}</span></summary>
+      <div class="landing-portfolio-list" aria-label="切换档案">${rows.filter(row=>!row.active).map(({id,user})=>
+        `<button type="button" data-action="switchportfolio" data-id="${esc(id)}">${esc(user.name.trim()||'原有身份')}${user.playerIdentity?`<small>${PLAYER_IDENTITY_LABELS[user.playerIdentity.kind]}</small>`:''}</button>`
+      ).join('')}</div></details>`;
   }
 
   function currentPlayerFields(user:UserProfileData):Record<string,string>{
@@ -3053,7 +3059,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         '我的资料',
         'landing'
       )}<div class="viewport"><div class="h2">在这些世界里，你是谁？</div><p class="sub">当前身份里的角色默认认识这份资料。不同身份各有自己的角色、聊天、日记和关系。针对单个角色的称呼或秘密，仍可在该角色的「人物」页面填写。</p>
-      <div class="card">${renderPortfolioSwitcher()}<details class="portfolio-create-identity"><summary>新增身份</summary>
+      <div class="card"><details class="portfolio-create-identity"><summary>新增身份</summary>
         <form id="portfolio-create-form" class="fieldrow">
           <p class="sub">新身份从自己的空世界开始。旧身份和记录不会改变。</p>
           <label for="portfolio-create-name">名字 / 称呼</label><input id="portfolio-create-name" class="field" name="name" required maxlength="80">
@@ -7023,6 +7029,26 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     go('chat',undefined,false);
   }
 
+  async function resetArchives():Promise<void> {
+    if(portfolioSwitching||!portfolioCanSwitch(false)||!checkWriteAccess())return;
+    const count=portfolioRows(data).length;
+    if(!window.confirm(`清空全部存档 · 1 / 2\n\n将清空这个浏览器里的 ${count} 个 Elsewhere 档案，包括角色、聊天、记忆、日记和档案附件。重建后会有一份全新的初始档（含内置奈恩）。\n\n保留 API、预设和主题。不会影响已导出的备份或 Parallel。此操作无法撤销，需要备份请先取消，再点「导出备份」。`))return;
+    if(window.prompt('清空全部存档 · 2 / 2\n请输入「清空存档」确认。')!=='清空存档')return;
+    if(!checkWriteAccess())return;
+    try{
+      const next=resetSingleWorld(data);
+      const raw=JSON.stringify(next);
+      validateStoredWorld(JSON.parse(raw));
+      if(!saveSession.writeAndSeal(raw)){notify(saveError());refreshSaveAccess();return;}
+      portfolioSwitching=true;
+      try{
+        await clearOldArchiveData(next);
+        window.alert('已清空全部存档。API、预设和主题已保留。');
+      }catch(error){window.alert(error instanceof Error?error.message:'档案已重建，但部分旧数据未能清理。');}
+      window.location.reload();
+    }catch{notify('清档未完成，请重新读取存档后再试。');}
+  }
+
   async function exportData(): Promise<void> {
     if(exportingBackup||restoringBackup||portfolioSwitching)return;
     exportingBackup=true;
@@ -7096,9 +7122,20 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       closeFrameModalInPlace();
       return;
     }
+    const openPortfolio=appRoot.querySelector<HTMLDetailsElement>('details.landing-portfolio[open]');
+    if(openPortfolio&&!openPortfolio.contains(targetEl))openPortfolio.open=false;
     const b = targetEl?.closest<HTMLElement>('[data-action]');
     if (!b) return;
     const act = b.dataset.action;
+    if(act==='switchportfolio'){
+      const menu=b.closest<HTMLDetailsElement>('details.landing-portfolio[open]');
+      if(view==='landing'&&menu&&b.dataset.id){
+        menu.open=false;
+        menu.querySelector<HTMLElement>('summary')?.focus();
+        activatePortfolio(b.dataset.id);
+      }
+      return;
+    }
     if(act==='generate-first-meeting'){
       const r=role();
       if(r&&r.scene&&b.dataset.sceneId===r.scene.id)void generateFirstMeeting(r,true);
@@ -8013,6 +8050,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
     if (act?.startsWith('hometask')) { homeTasks.handle(act,b); return; }
+    if (act === 'resetarchives') {
+      void resetArchives();
+      return;
+    }
     if (act === 'export') {
       exportData();
       return;
@@ -8122,11 +8163,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
 
-    if(f.hasAttribute('data-portfolios-switch')){
-      const id=String(fd.get('portfolioId')||'');
-      if(id&&id!==(data.portfolio?.activeId||'legacy'))activatePortfolio(id);
-      return;
-    }
     if(f.id==='portfolio-create-form'){
       try{activatePortfolio(makePortfolioEntry(portfolioFormFields(fd)));}
       catch(error){notify(error instanceof Error?error.message:'无法创建身份。');}
@@ -8675,6 +8711,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   appRoot.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement;
+    if(e.key==='Escape'){
+      const menu=appRoot.querySelector<HTMLDetailsElement>('details.landing-portfolio[open]');
+      if(menu){menu.open=false;menu.querySelector<HTMLElement>('summary')?.focus();return;}
+    }
     const bubble=target.closest<HTMLElement>('[data-action="openbubbleactions"]');
     if(bubble&&(e.key==='Enter'||e.key===' ')){
       e.preventDefault();

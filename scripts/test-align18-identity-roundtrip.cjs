@@ -87,9 +87,9 @@ async function main(){
   for(const p of newCalls)assert.ok(!p.includes(marker)&&!p.includes('只有旧世界可见的玩家背景'),'no old identity data in new prompt');
   await page.reload();await ready();
   assert.equal((await read()).roles[0].id,nowRole.id);
-  const switcher=page.locator('.landing-profile-scroll [data-portfolios-switch]');
-  await switcher.locator('select').selectOption('legacy');
-  await switcher.getByRole('button',{name:'切换身份'}).click();await ready();
+  const switcher=page.getByTestId('landing-portfolio');
+  await switcher.locator('summary').click();
+  await Promise.all([page.waitForEvent('load'),switcher.locator('[data-id="legacy"]').click()]);await ready();
   const returned=await read();
   assert.equal(returned.user.name,initialName);
   assert.equal(returned.roles[0].id,id);

@@ -240,8 +240,73 @@ button.bubble-quote{display:block;text-align:left;font-family:inherit;border-top
   padding:2px 2px 4px;
   flex-shrink:0;
   color:var(--ink);
+  position:relative;
+  z-index:1;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:8px;
 }
+.landing-portfolio{
+  position:relative;
+  min-width:0;
+  max-width:38%;
+  flex:none;
+}
+.landing-portfolio-label{
+  min-height:44px;
+  box-sizing:border-box;
+  display:flex;
+  align-items:center;
+  gap:5px;
+  padding:0 10px;
+  border-radius:12px;
+  border:1px solid var(--glass-stroke);
+  background:var(--surface);
+  color:var(--ink);
+  font-size:13px;
+  font-weight:680;
+}
+span.landing-portfolio-label,.landing-portfolio-name{
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+span.landing-portfolio-label{display:block;line-height:42px;}
+.landing-portfolio summary{list-style:none;cursor:pointer;}
+.landing-portfolio summary::-webkit-details-marker{display:none;}
+.landing-portfolio summary svg{width:14px;height:14px;display:block;}
+.landing-portfolio-list{
+  position:absolute;
+  z-index:1;
+  inset:calc(100% + 5px) 0 auto auto;
+  width:min(220px,calc(100vw - 32px));
+  max-height:min(224px,40dvh);
+  overflow:auto;
+  padding:4px;
+  border:1px solid var(--glass-stroke);
+  border-radius:12px;
+  box-shadow:0 12px 28px #0003;
+  background:var(--surface);
+}
+.landing-portfolio-list button{
+  appearance:none;
+  width:100%;
+  min-height:44px;
+  border:0;
+  border-radius:8px;
+  padding:8px 10px;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+  text-align:left;
+  overflow-wrap:anywhere;
+  cursor:pointer;
+}
+.landing-portfolio-list button:is(:hover,:focus-visible){background:var(--surface2);}
+.landing-portfolio-list small{margin-inline-start:6px;color:var(--muted);}
 .landing-brand-lockup{
+  min-width:0;
   display:flex;
   align-items:center;
   gap:15px;
@@ -2664,3 +2729,8 @@ button.bubble-quote{display:block;text-align:left;font-family:inherit;border-top
 #role-form:has(#relationship-start option[value="first"]:checked) [data-first-only] { display: block; }
 #role-form:has(#relationship-start option[value="first"]:checked) [data-known-only] { display: none; }
 .role-memory-items { max-height: 16rem; overflow: auto; overflow-wrap: anywhere; }
+
+.landing-backup-actions .archive-reset-btn{
+  border-color:color-mix(in srgb,var(--danger) 58%,transparent);
+  color:var(--danger);
+}

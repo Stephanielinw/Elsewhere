@@ -75,7 +75,7 @@ import {completionLimit} from './core/outputBudget';
 import {estimateTextTokens} from './core/contextBudget';
 import {stickerPacks,stickerById,stickerPrompt,splitStickerBubbles,stickerMessageFields,validateStickerPacks} from './core/stickers';
 import {dogStickerCover,dogStickerImage} from './stickerAssets';
-import {migrateUntouchedNainDemo,resetNainStart,NAIN_BACKUP_PREFIX} from './core/nainStart';
+import {migrateUntouchedNainDemo,NAIN_BACKUP_PREFIX} from './core/nainStart';
 import { createTerminalApi } from './terminalApi';
 import { createNativePresetManager } from './nativePresetManager';
 import type {
@@ -2938,12 +2938,33 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             <button type="button" class="btn small ghost" data-action="downloadstandalone">下载独立离线版 (.html)</button>
             <button type="button" class="btn small secondary archive-reset-btn" data-action="resetarchives">清空全部存档</button>
           </div>
+          ${nainBackupExportSection()}
         </section>
 
         <div class="footer-note">演示仅预设原创角色奈恩；旧版本已有存档不会被强行删除。</div>
       </div>`,
       false
     );
+  }
+
+  function nainBackupKeys(): {key:string;at:number}[] {
+    try{
+      const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i));
+      return keys.flatMap(key=>{
+        if(!key?.startsWith(NAIN_BACKUP_PREFIX))return [];
+        const stamp=key.slice(key.lastIndexOf(':')+1);
+        const at=Number(stamp);
+        return /^\d{1,15}$/.test(stamp)&&Number.isFinite(new Date(at).getTime())?[{key,at}]:[];
+      }).sort((a,b)=>b.at-a.at);
+    }catch{return [];}
+  }
+
+  function nainBackupExportSection():string {
+    const keys=nainBackupKeys();
+    if(!keys.length)return '';
+    return `<details class="landing-legacy-backups"><summary>旧版奈恩恢复副本 · ${keys.length} 份</summary>
+      <p class="tiny muted">这是旧工具保存的整份存档快照。导出不会改动当前存档。</p>
+      <div class="landing-backup-actions">${keys.map(({key,at})=>`<button class="btn small secondary" type="button" data-action="exportnainbackup" data-backup-key="${esc(key)}">导出 ${esc(new Date(at).toLocaleString())}</button>`).join('')}</div></details>`;
   }
 
   function playerFormFields(values:{playerKind?:string;playerWork?:string;playerEra?:string},namePrefix:string):string{
@@ -3464,12 +3485,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
  <div class="home-apps">${[
    ['diary', '日记'],
    ['monitor', '监控'],
+   ['status', '状态'],
    ['presets', '预设'],
    ['worldtools', '世界扰动'],
  ]
    .map(([id, name]) => appTile(id, name))
    .join('')}</div>
- </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控、预设与世界扰动"><span></span></button></nav>`
+ </div></section></div></div><nav class="page-dots" aria-label="桌面分页"><button type="button" data-home-page="0" aria-label="第一页：时钟与任务"><span></span></button><button type="button" data-home-page="1" aria-label="第二页：日记、监控、状态、预设与世界扰动"><span></span></button></nav>`
     );
   }
 
@@ -5198,21 +5220,28 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function freezeSettings(r:RoleData):string{
     const plan=r.freeze?.schedule;
-    return '<section class="card"><h3>角色冻结</h3><p class="sub">仅影响当前角色。历史保留；冻结时停止聊天和生活推进。</p>'+
+    return '<section class="card" aria-labelledby="role-freeze-heading"><h3 id="role-freeze-heading">角色冻结</h3><p class="sub">仅影响当前角色。历史保留；冻结时停止聊天和生活推进。</p>'+
       (roleFrozen(r)?'<button class="btn full" data-action="freeze-resume">解除冻结</button>':
        (plan?'<p>已预约 '+esc(new Date(plan.at).toLocaleString())+'</p><button class="btn small secondary" data-action="freeze-cancel">取消预约</button>':'')+
-       '<button class="btn small secondary" data-action="freeze-now">立即冻结</button><form id="role-freeze-form"><label>预约冻结时间<input type="datetime-local" name="start" required step="60"></label><label><input type="checkbox" name="farewell" checked>离开前允许主动告别</label><button class="btn small">保存预约</button></form>')+'</section>';
+       '<button class="btn small secondary" data-action="freeze-now">立即冻结</button><form id="role-freeze-form"><label>预约冻结时间<input class="field" type="datetime-local" name="start" required step="60"></label><label class="status-farewell"><input type="checkbox" name="farewell" checked>离开前允许主动告别</label><button type="submit" class="btn small">保存预约</button></form>')+'</section>';
   }
   function remoteSettings(r:RoleData):string{
     const latest=r.remote?.events.at(-1);
-    return '<section class="card"><h3>不见面模式</h3><p class="sub">仅限制实际见面；聊天、通话与角色生活继续。原因由角色自行决定。</p><button class="btn small secondary" data-action="remote-toggle" aria-pressed="'+remoteOnly(r)+'">'+(remoteOnly(r)?'关闭仅限线上互动':'开启仅限线上互动')+'</button>'+
+    return '<section class="card" aria-labelledby="remote-mode-heading"><h3 id="remote-mode-heading">不见面模式</h3><p class="sub">仅限制实际见面；聊天、通话与角色生活继续。原因由角色自行决定。</p><button class="btn small secondary" data-action="remote-toggle" aria-pressed="'+remoteOnly(r)+'">'+(remoteOnly(r)?'关闭仅限线上互动':'开启仅限线上互动')+'</button>'+
     (latest?.status==='pending'?'<p class="sub">等待角色生活事件生成（需连接 API）</p>':latest?.status==='attempted'?'<p class="sub">生活事件尚未确认。</p><button class="btn small secondary" data-action="remote-retry">重新尝试生成</button>':'')+'</section>';
+  }
+  function screenRoleStatus():string {
+    const r=role()!,frozen=roleFrozen(r),remote=remoteOnly(r);
+    const mode=frozen?'已冻结':remote?'仅限线上互动':'正常互动';
+    return shell(`${header('状态','home')}<div class="viewport role-status-view"><section class="card role-status-summary" aria-label="当前角色状态">
+      ${avatarTag(r,'avatar large')}<div><p class="label">当前角色</p><h2>${esc(r.name)}</h2><p class="role-status-indicator" data-role-status data-mode="${frozen?'frozen':remote?'remote':'normal'}">当前：${mode}</p></div></section>
+      ${remoteSettings(r)}${freezeSettings(r)}</div>`);
   }
   function screenRoleInfo(): string {
     const r = role()!;
     return shell(
       `${header(
-        '角色资料与手机设置',
+        '角色资料',
         'home'
       )}<div class="viewport"><div class="row" style="margin:10px 0 25px">${avatarTag(
         r,
@@ -5240,14 +5269,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         r.userAlias || ''
       )}" placeholder="该角色怎么称呼我"></div><div class="fieldrow"><label>只对这个角色生效的个人设定</label><textarea class="field" name="notes">${esc(
         r.notes || ''
-      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form>${freezeSettings(r)}${remoteSettings(r)}${nainPreflightCard(r)}${Object.values(phoneSettingsCards()).join('')}</div>`
+      )}</textarea></div><button class="btn small secondary" type="button" data-action="view" data-view="userprofile">修改全局「我的资料」、头像与头像框</button></div><button class="btn full">保存人设与专属身份</button></form></div>`
     );
-  }
-
-  function nainPreflightCard(r:RoleData):string {
-    if(r.name!=='奈恩')return '';
-    const hasBackup=r.demoStartResetAt&&localStorage.getItem(NAIN_BACKUP_PREFIX+r.id+':'+r.demoStartResetAt);
-    return `<section class="card nain-preflight"><h3>奈恩 · 实机前起点</h3><p class="sub">${r.demoStartResetAt?'已完成一次性清档。角色资料、头像与头像框保留。':awaitingFirstMessage(r)&&!r.chats.length?'尚未发出首条消息，等待连接 API。':'仅原厂演示开场会自动清理。其他历史无法自动认定为演示，请核对后再决定。'}</p>${!r.demoStartResetAt?`<p class="sub">一次性清理会移除当前奈恩的全部聊天（${r.chats.length} 条）、日记（${r.diaries.length} 篇）、事件（${r.events.length} 条）及见面／戏剧／待回复／足迹状态。若有真实记录请勿清理。先保存本地恢复副本，不删除媒体或其他角色。</p><button class="btn small secondary" data-action="nainpreflight" ${busy?'disabled':''}>核对后一次性清理奈恩互动</button>`:''}${hasBackup?'<button class="btn small secondary" data-action="exportnainbackup">导出清档前恢复副本（含媒体）</button>':''}</section>`;
   }
 
   function screenPlayDetail(): string {
@@ -5644,6 +5667,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         ? screenFocus()
         : view === 'monitor'
         ? screenMonitor()
+        : view === 'status'
+        ? screenRoleStatus()
         : view === 'drama'
         ? screenDrama()
         : view === 'novel'
@@ -7163,23 +7188,17 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
 
-    if(act==='nainpreflight'){
-      if(!r||busy||diaryQueueBusy||lifeBusy){notify('请等待当前请求结束后再清档。');return;}
-      if(!window.confirm(`仅清理当前奈恩的互动：${r.chats.length} 条聊天、${r.diaries.length} 篇日记、${r.events.length} 条事件，以及见面／戏剧／足迹状态。若有真实记录请取消。角色资料与其他角色保留；先创建恢复副本。本操作仅执行一次，确认继续？`))return;
-      const result=resetNainStart(data,r.id,saveSession.storage,now());
-      if(data!==result.data){suspendVoiceOperations(false);modelPageEpoch++;}
-      data=result.data;
-      if(result.cleaned){clearRoleDrafts(r);render(false);notify('奈恩已恢复到等待 API 首条消息的起点，恢复副本已保存。');}
-      else notify(result.error||'当前角色已经清理过，未重复执行。');
-      return;
-    }
-    if(act==='exportnainbackup'&&r?.demoStartResetAt){
-      const raw=localStorage.getItem(NAIN_BACKUP_PREFIX+r.id+':'+r.demoStartResetAt);
-      if(!raw){notify('未找到清档前恢复副本。');return;}
+    if(act==='exportnainbackup'){
+      const key=b.dataset.backupKey;
+      if(!key||view!=='landing'||exportingBackup||restoringBackup||portfolioSwitching||!nainBackupKeys().some(entry=>entry.key===key))return;
+      exportingBackup=true;
       void(async()=>{try{
+        const raw=localStorage.getItem(key);
+        if(!raw){notify('未找到旧版奈恩恢复副本。');return;}
         const snapshot=JSON.parse(raw) as AppData;
-        notify(await downloadBackup(snapshot,'Elsewhere_奈恩清档前恢复副本.json'));
-      }catch{notify('恢复副本导出失败，原副本仍保留。');}})();return;
+        notify(await downloadBackup(snapshot,'Elsewhere_旧版奈恩恢复副本.json'));
+      }catch{notify('恢复副本导出失败，原副本仍保留。');}finally{exportingBackup=false;}})();
+      return;
     }
     if(act==='cancel-novel'){
       const p=r&&(novelViewKind==='play'?r.play:r.scene),progress=p&&novelProgress.get(p);

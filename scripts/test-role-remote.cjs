@@ -40,12 +40,13 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
    const role=async()=>(await saved()).roles[0];
    const chat=()=>p.locator('.dock [data-view=chat]').click();
    const home=()=>p.locator('.chat-back').click();
-   const settings=()=>p.locator('.home-topbar-button[data-view=roleinfo]').click();
+   const settings=async()=>{await p.locator('[data-home-page="1"]').click();await p.getByRole('button',{name:'打开状态',exact:true}).click();await p.getByRole('heading',{name:'状态',exact:true}).waitFor();};
    const resume=()=>p.locator('[data-action=freeze-resume]').click();
    const schedule=async(value,farewell)=>{await p.locator('#role-freeze-form [name=start]').fill(value);await p.locator('#role-freeze-form [name=farewell]').setChecked(farewell);await p.locator('#role-freeze-form button').click();};
    p.on('dialog',d=>d.accept());
    await p.reload();await enter();
    await settings();await p.locator('[data-action=remote-toggle]').click();
+   assert.equal(await p.locator('[data-role-status]').innerText(),'当前：仅限线上互动');
    await wait(()=>posts.length===1,'start event POST');
    await wait(async()=>(await role()).remote?.events.at(-1)?.status==='confirmed','start event saved');
    assert.equal((await role()).remote.enabled,true);
@@ -63,6 +64,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
    await wait(()=>posts.length===3,'return event POST');
    await wait(async()=>(await role()).remote?.events.at(-1)?.status==='confirmed','return event saved');
    assert.equal((await role()).remote.enabled,false);
+   assert.equal(await p.locator('[data-role-status]').innerText(),'当前：正常互动');
    assert.equal((await role()).remote.events.length,2);
    assert(posts[2].messages.some(m=>m.content.includes('图书馆安排外派整理档案。')));
    const d=await saved();assert.equal(d.roles[1].remote,undefined);assert.deepEqual(d.roles[1].chats.map(m=>m.text),['另一个角色的消息']);

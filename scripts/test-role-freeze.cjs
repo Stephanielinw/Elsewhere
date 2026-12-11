@@ -10,7 +10,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
  let passed=0,allPosts=0;
  try{
  for(const scenario of ['immediate','scheduled','farewell']){
-  const ctx=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Los_Angeles',ignoreHTTPSErrors:true,serviceWorkers:'block'});
+  const ctx=await browser.newContext({viewport:{width:scenario==='scheduled'?320:390,height:844},isMobile:true,hasTouch:true,timezoneId:'America/Los_Angeles',ignoreHTTPSErrors:true,serviceWorkers:'block'});
   const posts=[],errors=[];let seed=true;
   try{
    await ctx.route('**/*',async route=>{
@@ -33,6 +33,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
    r.id='freeze-fixture';other.id='other-fixture';r.chats=[{id:'legacy',speaker:'char',kind:'chat',text:'原有消息',at:at-1000,status:'active'}];
    other.chats=[{id:'other-legacy',speaker:'char',kind:'chat',text:'另一个角色的消息',at:at-1000,status:'active'}];
    r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};
+   if(scenario==='scheduled')world.theme='night';
    world.roles=[r,other];world.selected=null;world.settings={...world.settings,mode:'api',endpoint,model:'mock-freeze',autonomousLife:false};
    await p.goto(url);await p.evaluate(({key,world,endpoint})=>{localStorage.setItem(key,JSON.stringify(world));localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'SYNTHETIC_FREEZE'}));},{key,world,endpoint});
    const enter=async()=>{await p.locator('#app[data-storage-state=ready]').waitFor();await p.locator('[data-action=enter][data-id=freeze-fixture]').click();};
@@ -40,7 +41,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
    const role=async()=>(await saved()).roles[0];
    const chat=()=>p.locator('.dock [data-view=chat]').click();
    const home=()=>p.locator('.chat-back').click();
-   const settings=()=>p.locator('.home-topbar-button[data-view=roleinfo]').click();
+   const settings=async()=>{await p.locator('[data-home-page="1"]').click();await p.getByRole('button',{name:'打开状态',exact:true}).click();await p.getByRole('heading',{name:'状态',exact:true}).waitFor();};
    const resume=()=>p.locator('[data-action=freeze-resume]').click();
    const schedule=async(value,farewell)=>{await p.locator('#role-freeze-form [name=start]').fill(value);await p.locator('#role-freeze-form [name=farewell]').setChecked(farewell);await p.locator('#role-freeze-form button').click();};
    p.on('dialog',d=>d.accept());
@@ -57,7 +58,21 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
     await resume();await p.locator('#message-form').waitFor();
     assert.equal((await role()).freeze.frozenAt,undefined);assert.equal((await role()).freeze.reconnect.from,at);
    }else if(scenario==='scheduled'){
-    await settings();await schedule('2026-11-30T14:10',false);
+    await p.locator('.home-topbar-button[data-view=roleinfo]').click();
+    assert.equal(await p.locator('#role-freeze-form,[data-action=remote-toggle]').count(),0,'role info must not duplicate status controls');
+    await p.locator('.back-btn[data-view=home]').click();
+    await settings();
+    assert.equal(await p.locator('html').getAttribute('data-theme'),'night');
+    assert.equal(await p.locator('[data-role-status]').innerText(),'当前：正常互动');
+    assert.equal(await p.getByRole('region',{name:'不见面模式',exact:true}).count(),1);
+    assert.equal(await p.getByRole('region',{name:'角色冻结',exact:true}).count(),1);
+    const stacked=await p.locator('#role-freeze-form').evaluate(form=>{
+      const [time,flag,save]=[...form.children].map(el=>el.getBoundingClientRect());
+      const entry=form.querySelector('input[type=datetime-local]').getBoundingClientRect();
+      return time.bottom<=flag.top&&flag.bottom<=save.top&&entry.left>=0&&entry.right<=innerWidth+1;
+    });
+    assert.equal(stacked,true,'date field, farewell and submit stack without overflow on 320px');
+    await schedule('2026-11-30T14:10',false);
     assert.equal((await role()).freeze.schedule.at,at+600000);
     await p.locator('[data-action=freeze-cancel]').click();assert.equal((await role()).freeze.schedule,undefined);
     await schedule('2026-11-30T14:20',false);

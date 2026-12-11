@@ -2734,3 +2734,25 @@ span.landing-portfolio-label{display:block;line-height:42px;}
   border-color:color-mix(in srgb,var(--danger) 58%,transparent);
   color:var(--danger);
 }
+
+
+/* Status controls remain single-column and touch-friendly in narrow phone views. */
+.role-status-view .role-status-summary{display:flex;align-items:center;gap:12px}
+.role-status-summary>div{min-width:0;overflow-wrap:anywhere}
+.role-status-summary h2{margin:2px 0 4px}
+.role-status-summary .label{margin:0}
+.role-status-summary .role-status-indicator{display:inline-flex;align-items:center;gap:6px;margin:3px 0 0;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 14%,var(--surface));color:var(--ink);font-size:12px}
+.role-status-indicator::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:var(--success)}
+.role-status-indicator[data-mode=remote]::before{background:var(--accent)}
+.role-status-indicator[data-mode=frozen]::before{background:var(--muted)}
+.role-status-view #role-freeze-form{border-top:1px solid var(--line);display:grid;gap:10px;margin-top:12px;padding-top:12px}
+.role-status-view #role-freeze-form>label:first-child{display:grid;gap:6px;min-width:0}
+.role-status-view #role-freeze-form .field{width:100%;min-width:0;max-width:100%;box-sizing:border-box;color:var(--ink)}
+.role-status-view .status-farewell{display:flex;align-items:center;gap:8px;min-height:36px}
+.role-status-view .status-farewell input{margin:0;accent-color:var(--accent)}
+.role-status-view .btn{max-width:100%;min-height:38px}
+.role-status-view [data-action=freeze-cancel]{margin-inline-end:6px}
+
+.landing-legacy-backups{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.landing-legacy-backups summary{font-size:13px;color:var(--muted);cursor:pointer}
+.landing-legacy-backups p{margin:8px 0}

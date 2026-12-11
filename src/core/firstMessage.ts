@@ -1,3 +1,4 @@
+import {authoredMemoryPrompt} from './relationshipStart';
 import {roleCanonBoundary} from './canonIdentity';
 import {withPlayerIdentity} from './portfolio';
 import type { ApiSettings, ChatMessage, RoleData, UserProfileData } from './types';
@@ -74,6 +75,7 @@ export function buildFirstMessagePrompt(
 完整人物设定与过去：${role.profile || '以基本信息为准'}
 前史与时间线边界：${roleCanonBoundary(role,'以当前设定为准，不剧透尚未发生的未来')}
 你与用户的当前关系与故事起点：${role.relationship || '刚刚建立联系，关系尚待发展'}
+${authoredMemoryPrompt(role,'',true)}
 用户已知信息：${userSummary || '尚不了解详细秘密'}
 当前时间：${nowFormatted}
 

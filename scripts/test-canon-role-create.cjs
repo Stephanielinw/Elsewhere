@@ -32,7 +32,8 @@ const server=http.createServer((req,res)=>{
    requests.push({identify,wire});
    if(hold&&identify)await gate;
    if(httpError&&identify)return route.fulfill({status:503,headers,body:'offline'}).catch(()=>{});
-   const text=identify?JSON.stringify(reply):'{"bubbles":[{"original":"刚收到你的消息。","zh":"刚收到你的消息。"}]}';
+   const first=wire.messages.some(m=>m.content.includes('现在写短开场'));
+   const text=identify?JSON.stringify(reply):first?'渡轮到港。旅伴把地图折起来，看向检票口。':'{"bubbles":[{"original":"刚收到你的消息。","zh":"刚收到你的消息。"}]}';
    return route.fulfill({json:{choices:[{message:{role:'assistant',content:text},finish_reason:'stop'}]},headers}).catch(()=>{});
   });
   try{
@@ -65,7 +66,7 @@ const server=http.createServer((req,res)=>{
  try{
   await run('three required fields then exactly one identification, opening uses selected cutoff',async t=>{
    await t.find('name').fill('Robin');await t.submit();assert.equal(t.identifyCount(),0);
-   assert.equal(await t.form.locator('details').getAttribute('open'),null);
+   assert.equal(await t.form.locator('details').first().getAttribute('open'),null);
    await t.fill();await t.submit();const r=await t.created();
    assert.equal(t.identifyCount(),1);assert.equal(r.name,'ROBIN');assert.equal(r.relationship,'刚刚建立联系');
    assert.equal(r.canonIdentity.source,'model');assert.equal(r.canonIdentity.era,'第二章结束前');
@@ -113,5 +114,61 @@ const server=http.createServer((req,res)=>{
    assert.equal(await t.find('canonWork').count(),0);
    await t.find('name').fill('原创甲');await t.submit();assert.equal((await t.created()).name,'原创甲');assert.equal(t.requests.length,0);
   },{api:false});
+  await run('known person uses user relationship and archived memories in the phone opening',async t=>{
+   await t.page.getByTestId('create-original-role-btn').click();
+   await t.find('name').fill('老朋友');
+   await t.find('relationshipStart').selectOption('known');
+   await t.find('relationship').fill('老同学，在图书馆认识');
+   await t.form.locator('details summary').filter({hasText:'记忆库'}).click();
+   await t.find('authoredMemories').fill('在港口看过鲸鱼。\n我叫阿楠。');
+   await t.submit();
+   assert.deepEqual((await t.created()).authoredMemories,['在港口看过鲸鱼。','我叫阿楠。']);
+   await t.page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).roles[1].chats.length>0,store);
+   assert.equal(t.requests.length,1);
+   const request=JSON.stringify(t.requests[0].wire);
+   assert.match(request,/正式共同记忆/);assert.match(request,/鲸鱼/);assert.match(request,/在图书馆认识/);
+  });
+  await run('memory search shows matching user notes and keeps another role out',async t=>{
+   await t.page.getByTestId('cancel-role-form-btn').click();
+   await t.page.locator('[data-action="editrole"][data-id="old-role"]').click();
+   await t.form.locator('details summary').filter({hasText:'记忆库'}).click();
+   let list=t.page.locator('[data-role-memory-results]');
+   const search=()=>t.page.locator('#role-memory-search');
+   await search().fill('旧角色历史');await list.getByText('旧角色历史仍在').waitFor();
+   await search().fill('鲸鱼');await list.getByText('没有找到相关记忆。').waitFor();
+   await t.find('authoredMemories').fill('在港口看过鲸鱼。');
+   await t.submit();
+   assert.deepEqual((await t.roles())[0].authoredMemories,['在港口看过鲸鱼。']);
+   await t.page.locator('[data-action="editrole"][data-id="old-role"]').click();
+   await t.form.locator('details summary').filter({hasText:'记忆库'}).click();
+   await search().fill('鲸鱼');await list.getByText('在港口看过鲸鱼。').waitFor();
+   assert.equal(await list.getByText('旧角色历史仍在').count(),0);
+  },{api:false});
+  await run('manual first meeting saves exact opening and does not request a phone or AI opening',async t=>{
+   await t.page.getByTestId('create-original-role-btn').click();
+   await t.find('name').fill('陌生人');
+   await t.find('relationshipStart').selectOption('first');
+   const opening='码头的钟敲了两下。\n我停在了渡轮前。';
+   await t.find('firstMeetingOpening').fill(opening);
+   await t.submit();
+   const r=await t.created();assert.equal(r.scene.firstEncounter,'user');
+   assert.equal(r.scene.messages[0].text,opening);assert.deepEqual(r.chats,[]);
+   assert.equal(r.firstMessageState,undefined);assert.equal(t.requests.length,0);
+   await t.page.locator('#scroll-area').getByText('码头的钟敲了两下。',{exact:false}).waitFor();
+  });
+  await run('an AI first meeting sends exactly one scene request and no phone greeting',async t=>{
+   await t.page.getByTestId('create-original-role-btn').click();
+   await t.find('name').fill('旅伴');
+   await t.find('relationshipStart').selectOption('first');
+   await t.find('firstMeetingAuthor').selectOption('ai');
+   await t.find('firstMeetingOpening').fill('渡轮口');
+   await t.submit();await t.created();
+   await t.page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)).roles[1].scene.messages.some(m=>m.speaker==='char'),store);
+   const r=(await t.roles())[1];assert.equal(r.scene.firstEncounter,'ai');
+   assert.deepEqual(r.chats,[]);assert.equal(t.requests.length,1);
+   const request=JSON.stringify(t.requests[0].wire);
+   assert.match(request,/搭到碰面为止/);assert.match(request,/渡轮口/);
+   assert.doesNotMatch(request,/第一条手机消息/);
+  });
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.close());

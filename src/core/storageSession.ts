@@ -1,3 +1,4 @@
+import {AUTHORED_MEMORY_LIMIT,AUTHORED_MEMORY_LINE_LIMIT} from './relationshipStart';
 import {capturePortfolioWorld,LEGACY_PORTFOLIO_ID,projectPortfolioWorld} from './portfolio';
 import {DEFAULT_API_SETTINGS,STORAGE_KEY,normalizeAndMigrateData} from './defaults';
 import {normalizeApiBase} from './modelDiscovery';
@@ -75,6 +76,8 @@ function validateSingleWorld(value:unknown):Record<string,unknown> {
   if(value.roles.some(r=>r.diaries?.some((entry:Record<string,unknown>)=>entry.wordCount!==undefined
     && (typeof entry.wordCount!=='number'||!Number.isSafeInteger(entry.wordCount)||entry.wordCount<0))))throw Error('日记归档字数无效');
   for(const role of value.roles){
+    if(role.authoredMemories!==undefined&&(!Array.isArray(role.authoredMemories)||role.authoredMemories.length>AUTHORED_MEMORY_LIMIT||role.authoredMemories.some((line:unknown)=>typeof line!=='string'||!line.trim()||line.length>AUTHORED_MEMORY_LINE_LIMIT||/[\r\n]/.test(line))))throw Error('用户正式记忆结构无效');
+    if([role.scene,...(role.meetings||[])].some(scene=>object(scene)&&scene.firstEncounter!==undefined&&scene.firstEncounter!=='user'&&scene.firstEncounter!=='ai'))throw Error('初见场景来源无效');
     validateRoleFreeze(role.freeze);
     for(const job of role.pendingReplies||[])validateImprintReply(job?.imprintReply);
     validateRemoteState(role.remote);

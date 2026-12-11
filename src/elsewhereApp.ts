@@ -1,3 +1,4 @@
+import {archiveEntries,authoredMemoryEntries,applyNewRelationship,needsFirstOpening,AUTHORED_MEMORY_LIMIT,AUTHORED_MEMORY_LINE_LIMIT,FIRST_MEETING_OPENING_LIMIT,type RelationshipStart} from './core/relationshipStart';
 import {alternateStoryMessages,imprintReply,prepareImprints,settleImprints,updateWorldTools,worldRuleInstruction} from './core/worldTools';
 import {renderWorldTools,type StoryView,type WorldTab} from './worldToolsView';
 import {chatLocationSummary,formatChatLocation,parseChatLocation} from './core/chatLocation';
@@ -1646,6 +1647,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return getActiveMessages(p.messages).find(m=>m.id===plan.sourceId&&m.speaker==='me');
     }
     const latest=(novelViewKind==='play'?getActiveMessages(p.messages):encounterHistory(r,p.messages)).at(-1);
+    if(novelViewKind==='scene'&&r.scene===p&&needsFirstOpening(r.scene,now())&&!attempt?.inputId&&attempt?.state!=='archived')return {text:''};
     if(latest?.speaker!=='me'||attempt?.state==='archived'||attempt?.inputId&&attempt.inputId!==latest.id||attempt&&latest.editedAt&&latest.editedAt>attempt.at)return;
     if(novelViewKind==='scene'&&r.scene?.opening&&r.scene.opening.status!=='archived'&&!openingSourcesValid(r,r.scene))return;
     return latest;
@@ -3123,6 +3125,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(box)box.innerHTML=renderCanonRoleResult();
   }
 
+  function roleMemoryResults(r:RoleData,query:string):string {
+    const entries=archiveEntries(r,now(),query);
+    if(!entries.length)return '<p class="sub">没有找到相关记忆。</p>';
+    return entries.map(m=>`<p><strong>${m.origin==='author'?'你补写的正式记忆':m.origin==='phone'?'聊天原文':'见面原话'}</strong>${m.at===undefined?'':' · '+esc(dt(m.at))}<br>${esc(m.text)}</p>`).join('');
+  }
   function canonRoleFormSignature(form:HTMLFormElement):string {
     return JSON.stringify([...new FormData(form)].filter(([,value])=>typeof value==='string'));
   }
@@ -3223,6 +3230,22 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       canonWork:'',
       canonEra:'',
     };
+    const initialFields=r?'':`<div class="fieldrow"><label for="relationship-start">你们怎么开始？</label>
+      <select class="field" name="relationshipStart" id="relationship-start">
+        <option value="" ${!fv.relationshipStart?'selected':''}>暂不设置</option><option value="known" ${fv.relationshipStart==='known'?'selected':''}>已经认识</option>
+        <option value="first" ${fv.relationshipStart==='first'?'selected':''}>第一次见面</option>
+      </select></div>
+      <div class="fieldrow" data-first-only><label for="first-meeting-author">谁写开头？</label>
+      <select class="field" name="firstMeetingAuthor" id="first-meeting-author">
+        <option value="user" ${fv.firstMeetingAuthor!=='ai'?'selected':''}>我来写</option><option value="ai" ${fv.firstMeetingAuthor==='ai'?'selected':''}>AI 来写</option>
+      </select><textarea class="field" aria-label="初见开头或场景方向" name="firstMeetingOpening" maxlength="${FIRST_MEETING_OPENING_LIMIT}" placeholder="写下你的开场，或给 AI 一个见面的方向（可选）">${esc(fv.firstMeetingOpening||'')}</textarea>
+      <p class="sub">创建后直接进入面对面，不发首条短信。</p></div>`;
+    const memoryFields=`<details class="card" data-known-only><summary>记忆库</summary>
+      <div class="fieldrow"><label for="role-authored-memory">你写入的正式记忆（可选）</label>
+      <textarea class="field" id="role-authored-memory" name="authoredMemories" maxlength="${AUTHORED_MEMORY_LIMIT*(AUTHORED_MEMORY_LINE_LIMIT+1)}" placeholder="一行一条，例如：我们在旧书店认识。">${esc(fv.authoredMemories??r?.authoredMemories?.join('\n')??'')}</textarea></div>
+      <p class="sub">每行一条（最多 24 条，每条 500 字）。只属于当前身份和这个角色，之后的聊天不会覆盖你写的内容。</p>
+      ${r?`<label for="role-memory-search">搜记忆</label><input class="field" id="role-memory-search" type="search" placeholder="搜前史、聊天或见面原文" maxlength="160"><div class="role-memory-items" data-role-memory-results>${roleMemoryResults(r,'')}</div>`:''}
+    </details>`;
     const hasActiveRoleAvatar = Boolean(
       draftRoleAvatarPreviewUrl || (!draftRoleAvatarRemove && r?.avatarMediaId)
     );
@@ -3281,13 +3304,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }</div><p class="sub">${
         r
           ? '仅修改作者设定、头像与头像框，保留全部聊天、记忆、日记与时间线；未点击保存直接返回不会覆盖原设置。'
-          : '新增一个有独立历史、记忆和生活的角色。创建后将依据角色设定与关系起点由角色主动发送首条消息。'
+          : '新增一个有独立历史、记忆和生活的角色。可以带着前史开始，或直接进入第一次见面。'
       }</p>${r?.canonIdentity?'<p class="sub">原作身份：'+esc(r.canonIdentity.name+' · '+r.canonIdentity.work+' · '+(r.canonIdentity.requestedEra||r.canonIdentity.era))+'</p>':''}<form id="role-form">
         ${quick?`<div class="row"><button class="btn small secondary" type="button" data-action="createoriginalrole" data-testid="create-original-role-btn">创建原创角色</button></div>${nameField}
           <div class="fieldrow"><label for="canon-work">原作作品名</label><input id="canon-work" class="field" name="canonWork" maxlength="120" required value="${esc(fv.canonWork||'')}" placeholder="例如：生化危机 2"></div>
           <div class="fieldrow"><label for="canon-era">剧情节点 / 版本</label><input id="canon-era" class="field" name="canonEra" maxlength="120" required value="${esc(fv.canonEra||'')}" placeholder="例如：重制版，警局初见之前"></div>
-          <div class="fieldrow"><label for="canon-relationship">你们的起始关系（可选）</label><textarea id="canon-relationship" class="field" name="relationship" maxlength="800" placeholder="留空：刚刚建立联系">${esc(fv.relationship)}</textarea></div>
-          <p class="sub">${identifying?'由已连接的 API 识别；结果未经外部核实。即使跳过识别，创建后仍会按原规则生成角色开场。':'尚未连接 API。此处可以按你填写的内容创建，不会发送识别请求。'}</p>
+          <div class="fieldrow" data-known-only><label for="canon-relationship">你们的起始关系（可选）</label><textarea id="canon-relationship" class="field" name="relationship" maxlength="800" placeholder="留空：刚刚建立联系">${esc(fv.relationship)}</textarea></div>
+          <p class="sub">${identifying?'由已连接的 API 识别；结果未经外部核实。角色的开场方式由你下面的选项决定。':'尚未连接 API。此处可以按你填写的内容创建，不会发送识别请求。'}</p>
           <details class="card"><summary>高级设定、头像与头像框</summary>${avatarCard}`:avatarCard+nameField}
 <div class="fieldrow"><label>职业 / 日常身份</label><input class="field" name="job" maxlength="150" value="${esc(
         fv.job
@@ -3297,11 +3320,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         fv.place
       )}"></div><div class="fieldrow"><label>完整角色定义 / 原作设定</label><textarea class="field long-field" name="profile" placeholder="角色完整过去、性格、行动边界、世界观……">${esc(
         fv.profile
-      )}</textarea></div>${quick?'':`<div class="fieldrow"><label>当前关系与故事起点</label><textarea class="field" name="relationship" placeholder="例如：初识的邻居 / 多年前的搭档">${esc(
+      )}</textarea></div>${quick?'':`<div class="fieldrow" data-known-only><label>当前关系与故事起点</label><textarea class="field" name="relationship" placeholder="例如：初识的邻居 / 多年前的搭档">${esc(
         fv.relationship
       )}</textarea></div>`}<div class="fieldrow"><label>背景补充 / 原作时间线说明</label><textarea class="field" name="canonNotes">${esc(
         fv.canonNotes
-      )}</textarea></div>${quick?'</details><div id="canon-role-result" role="status" aria-live="polite">'+renderCanonRoleResult()+'</div>':''}<button class="btn full" type="submit" name="canonSubmit" value="${quick&&!identifying?'manual':'identify'}" data-testid="save-role-form-btn">${
+      )}</textarea></div>${quick?'</details><div id="canon-role-result" role="status" aria-live="polite">'+renderCanonRoleResult()+'</div>':''}${initialFields}${memoryFields}<button class="btn full" type="submit" name="canonSubmit" value="${quick&&!identifying?'manual':'identify'}" data-testid="save-role-form-btn">${
         r ? '保存角色修改' : quick?identifying?'识别并创建':'按填写资料创建':'创建并进入'
       }</button>${identifying?'<button class="btn full secondary" type="submit" name="canonSubmit" value="manual" data-testid="canon-role-manual-btn" style="margin-top:8px">跳过识别，按填写资料创建</button>':''}<button class="btn full secondary" type="button" data-action="cancelroleform" data-testid="cancel-role-form-btn" style="margin-top:8px">取消修改并返回</button></form>${
         r
@@ -4893,6 +4916,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         isPlay ? '落幕' : '结束见面'
       }</button></div>
       ${renderRevisionsDrawer(r, scope)}
+      ${!isPlay&&r.scene&&needsFirstOpening(r.scene,now())?`<button type="button" class="btn small secondary" data-action="generate-first-meeting" data-scene-id="${esc(r.scene.id)}" ${busy?'disabled':''}>${r.scene.novelAttempt?'重试初见开场':'生成初见开场'}</button>`:''}
       <div class="novel" id="scroll-area"><div class="chapter">${
         isPlay ? 'theatre / act one' : 'a moment together'
       }</div><h2 class="scene-title">${esc(title)}</h2>${!isPlay?`<div class="row between"><span data-scene-location>地点：${esc(r.scene!.locationEvidence?scenePlaceAt(r,r.scene!,now()):r.scene!.where)}</span><details><summary>场景选项</summary><button type="button" class="btn small secondary" data-action="edit-meeting-place" data-role-id="${esc(r.id)}" data-scene-id="${esc(p.id)}">备用地点纠错</button></details></div>`:''}${activeMessages
@@ -5792,7 +5816,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const options=selected.value;if(!options?.profile||!valid())throw new Error('场景来源已变化，未发送');
       update('checking');
       let prepared:Awaited<ReturnType<typeof prepareSceneReply>>|undefined;
-      if(kind==='scene'&&!regenerateId&&!source.play&&selected.compiled){const context=buildNativeContext(data,source,'scene',input,{nowTs:at});prepared=await readModelBeforeDeadline(()=>prepareSceneReply(source,data.user,createSceneObservation(source,context,buildNativeContext(data,source,'chat','',{nowTs:at}),identityContext(data,source)),selected.compiled!,{requestId:task.id,now:at}),task.controller.signal,false,30_000);}
+      if(kind==='scene'&&!regenerateId&&!source.play&&selected.compiled&&!(source.scene&&needsFirstOpening(source.scene,at))){const context=buildNativeContext(data,source,'scene',input,{nowTs:at});prepared=await readModelBeforeDeadline(()=>prepareSceneReply(source,data.user,createSceneObservation(source,context,buildNativeContext(data,source,'chat','',{nowTs:at}),identityContext(data,source)),selected.compiled!,{requestId:task.id,now:at}),task.controller.signal,false,30_000);}
       if(!valid())throw new Error('场景来源已变化，未发送');
       if(prepared)includeScenePromptTrace(r);
       if(batch&&scene){
@@ -5908,6 +5932,21 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     scene.messages.push(...batch.sources.map(m=>({...m,id:`${scene.id}:phone:${m.id}`,sourceMessageId:m.id,kind:'scene' as const})));
     scene.opening={roundId:batch.roundId||batch.id,entry:batch.entry,status:'unsent'};
     void runMeetingOpening(r,scene,batch);
+  }
+
+  async function generateFirstMeeting(r:RoleData,manual=false):Promise<void> {
+    const scene=r.scene,world=data;
+    if(!scene||!needsFirstOpening(scene,now())||role()!==r||view!=='novel'||novelViewKind!=='scene'||busy||novelTasks.has(r.id)||!checkWriteAccess())return;
+    if(!token.trim()||!canUseRealModel(data.settings)){
+      if(manual)notify('请先在终端连接 API，初见场景已保存。');
+      return;
+    }
+    if(manual&&!confirmNovelRetry(scene))return;
+    if(data!==world||r.scene!==scene||!saveSession.current()||!needsFirstOpening(scene,now()))return;
+    busy=true;render(false);
+    try{await generateNovelReply(r,'scene','');}
+    catch(error){if(data===world&&role()===r)notify(error instanceof Error?error.message:'初见开场未生成');}
+    finally{if(data===world){busy=novelTasks.has(data.selected||'');if(view==='novel'&&role()===r&&r.scene===scene)render(false);}}
   }
 
   async function generateRoleFirstMessage(r: RoleData): Promise<void> {
@@ -7060,6 +7099,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const b = targetEl?.closest<HTMLElement>('[data-action]');
     if (!b) return;
     const act = b.dataset.action;
+    if(act==='generate-first-meeting'){
+      const r=role();
+      if(r&&r.scene&&b.dataset.sceneId===r.scene.id)void generateFirstMeeting(r,true);
+      return;
+    }
+
     let r = role();
     if(r&&act==='remote-toggle'){toggleRemote(r);return;}
     if(r&&act==='remote-retry'){if(remoteBusy(r)||!checkWriteAccess())return notify('当前互动尚未结束');if(!window.confirm('旧请求可能已计费，确定重新生成生活事件？'))return;const before=structuredClone(r.remote);if(retryRemoteEvent(r)){if(!save())r.remote=before;else{render(false);void pumpRemoteEvents();}}return;}
@@ -8146,6 +8191,17 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       let r=isNew?undefined:data.roles.find(x=>x.id===editingRoleId);
       if(!isNew&&!r)return;
       const isCanon=isNew&&roleCreationKind==='canon',signature=canonRoleFormSignature(f);
+      const startPicked=String(fd.get('relationshipStart')||'');
+      const memoryDraft=String(fd.get('authoredMemories')||'');
+      const memoryDraftLines=[...new Set(memoryDraft.split(/\r?\n/).map(line=>line.trim()).filter(Boolean))];
+      if((!isNew||startPicked!=='first')&&(memoryDraftLines.length>AUTHORED_MEMORY_LIMIT||memoryDraftLines.some(line=>line.length>AUTHORED_MEMORY_LINE_LIMIT))){notify(`记忆库最多 ${AUTHORED_MEMORY_LIMIT} 条，每条 ${AUTHORED_MEMORY_LINE_LIMIT} 字；资料未保存。`);return;}
+      const start:RelationshipStart={
+        kind:fd.get('relationshipStart')==='first'?'first':'known',
+        author:fd.get('firstMeetingAuthor')==='ai'?'ai':'user',
+        opening:String(fd.get('firstMeetingOpening')||'').slice(0,FIRST_MEETING_OPENING_LIMIT)
+      };
+      if(isNew&&start.kind==='first'&&start.author==='user'&&!start.opening.trim()){notify('先写下初见开头，或选择让 AI 来写。');return;}
+
       const currentDraft=()=>data===world&&version===roleAvatarUploadVersion&&f.isConnected&&view==='roleform'&&formMode!=='edit'&&roleCreationKind==='canon';
       let canonIdentity:RoleCanonIdentity|null=null;
       if(isCanon){
@@ -8189,7 +8245,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           .trim()
           .slice(0, 20000);
       }
-      if(canonIdentity){r.canonIdentity=canonIdentity;r.name=name;if(!r.relationship)r.relationship=DEFAULT_CANON_RELATIONSHIP;}
+      if(canonIdentity){r.canonIdentity=canonIdentity;r.name=name;if(!startPicked&&!r.relationship)r.relationship=DEFAULT_CANON_RELATIONSHIP;}
+      if(!isNew||start.kind==='known')r.authoredMemories=authoredMemoryEntries(memoryDraft);
+      if(isNew&&startPicked)applyNewRelationship(r,start,now(),uid());
       if(avatarId!==undefined){r.avatarMediaId=avatarId;r.avatarCrop=avatarId?draftRoleAvatarCrop:undefined;}
       if (draftRoleFrame) {
         const wrap = document.getElementById('frame-adjust-role');
@@ -8217,8 +8275,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         return;
       }
       resetRoleAvatarDraft();
+      if(isNew&&start.kind==='first'){
+        go('novel','scene',false);
+        notify(`已创建角色 ${r.name}，进入初次见面`);
+        if(start.author==='ai'&&token.trim()&&canUseRealModel(data.settings))void generateFirstMeeting(r);
+        return;
+      }
       go(isNew?'home':roleFormReturnView,undefined,false);
-      notify(formMode === 'edit' ? '角色资料与头像框修改已保存' : `已创建角色 ${r.name}`);
+      notify(isNew?`已创建角色 ${r.name}`:'角色资料与记忆已保存');
       if (isNew && canUseRealModel(data.settings)) {
         generateRoleFirstMessage(r);
       }
@@ -8554,6 +8618,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   appRoot.addEventListener('input', (e) => {
     const el = e.target as HTMLTextAreaElement | HTMLInputElement;
+    if(el.id==='role-memory-search'){const owner=data.roles.find(r=>r.id===editingRoleId),results=appRoot.querySelector('[data-role-memory-results]');if(owner&&results)results.innerHTML=roleMemoryResults(owner,el.value);return;}
     if(el.hasAttribute('data-scoped-draft')){captureDrafts(el);return;}
     if (el.id === 'focus-task-input') {
       focusTaskInputDraft = el.value;

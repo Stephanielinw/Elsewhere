@@ -197,6 +197,7 @@ export interface SceneData {
   endedAt?: number;
   where: string;
   entryPhase?: EncounterPhase;
+  firstEncounter?: 'user'|'ai';
   agreement?: MeetingPlan;
   locationEvidence?: {origin:'agreement'|'generated'|'movement'|'unknown'|'manual'|'life';lifeEventId?:string;at:number;sources:MeetingPlan['sources'];contextIds?:string[]};
   lifeEntry?:{eventId:string;label:string;startedAt:number};
@@ -399,6 +400,7 @@ export interface RoleData {
   place: string;
   profile: string;
   relationship: string;
+  authoredMemories?: string[];
   canonNotes?: string;
   canonIdentity?: import('./canonIdentity').RoleCanonIdentity;
   notes: string;

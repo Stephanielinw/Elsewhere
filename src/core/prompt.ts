@@ -1,3 +1,4 @@
+import {firstMeetingContext} from './relationshipStart';
 import {roleCanonBoundary,storedCanonIdentity} from './canonIdentity';
 import {novelCastLines,novelCastNameKey,type CastLine} from './novelCast';
 import {validWorldZone,worldDate,worldHour} from './worldClock';
@@ -227,6 +228,7 @@ export function buildNativeContext(
     base = `${kind==='scene'?'续写本场小说，虚构人物「'+r.name+'」是初始叙事落点，拥有自己的生活、工作、偏好和主观感受。':'你在扮演名为'+r.name+'的虚构人物（不是AI助手），有独立生活、工作、偏好和主观感受。'}身份：${r.job}。所在区域与世界观：${r.place}。性格：${r.traits}。人设：${r.profile}。前史节点与未发生剧情边界：${roleCanonBoundary(r,'以用户设定为准')}。用户身份设定：${userIdentity}。你和用户目前的关系：${relationshipContext(memoryRole,nowTs,memory)}。${whereabouts}。${a.label.startsWith('最近：')&&kind==='chat'?'活动记录':'正在做'}：${activity}。当前日期时间：${promptNow}。保持人设一致，但不要机械附和，不替用户决定行为。禁止假装知道没有获悉的私事。所附历史是有来源的部分检索结果，不确定时不要编造。职业与世界设定只约束可能的活动，不代表当下已经发生；不得为所有角色套用固定的统一日程或编造具体行程。`;
     const entry=kind==='scene'?encounterEntryContext(r,nowTs):undefined;
     if(entry)base+='\n\n'+entry;
+    if(kind==='scene'&&r.scene){const first=firstMeetingContext(r.scene,nowTs);if(first)base+='\n\n'+first;}
     const agreement=r.scene?.agreement;
     const plan=kind==='chat'?meetingPlan(r,nowTs):agreement?.sources.every(source=>phoneMessagesAt(r,nowTs).some(m=>matchesMessageSource(m,source)))?agreement:undefined;
     if(plan)base+=`\n\n约见记录（来自有效手机原话，不等于已经见面）：${plan.status}；地点：${plan.where||'未约定'}；时间：${plan.timeText||'未约定'}${plan.scheduledAt!==undefined?'（'+(zone?'世界 ':'本地 ')+(zone?worldDate(plan.scheduledAt,zone)+' '+worldHour(plan.scheduledAt,zone):dt(plan.scheduledAt))+'）':''}；来源消息：${plan.sources.map(m=>m.id).join('、')}。角色可以协商或拒绝；不能把提出邀请当成已接受或已到达。`;
@@ -244,7 +246,7 @@ export function buildNativeContext(
   for(const e of recalled)if(e.kind==='chat'&&e.messageId&&messageIndex.get(e.messageId)?.text===r.events.find(old=>old.id===e.id)?.detail)episodeOptions.excludeMessageIds.add(e.messageId);
   const sharedMemory=kind!=='play'?readRoleMemory(memoryRole,nowTs,input,episodeOptions):undefined;
   const continuity=sharedMemory?.episodes||{facts:[],messageIds:new Set<string>()};
-  const sharedText=sharedMemory?roleMemoryText(memoryRole,nowTs,input,{...episodeOptions,includePrivate:kind!=='chat'},sharedMemory):'';
+  const sharedText=sharedMemory?roleMemoryText(memoryRole,nowTs,input,{...episodeOptions,includePrivate:kind!=='chat',includeAuthored:!options.historicalNovel,authoredOpening:Boolean(options.openingTask)},sharedMemory):'';
   if(sharedText)base+='\n\n'+sharedText;
   if(kind==='chat'&&recall?.explicit&&(recalled.length||continuity.facts.length))base+='\n回忆边界：有几个可能的真实经历时，不要合并日期或细节。可以按原话自然提及不同经历，或问用户在说哪一次。只有与有效来源吻合的用户明确细节才可澄清；角色自己先前的猜测、单独的「对」及未证实的细节不是事实。';
   const memoryFragments:Record<string,string>={};

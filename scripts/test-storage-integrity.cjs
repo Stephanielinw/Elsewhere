@@ -354,7 +354,14 @@ async function main() {
       }
     });
     const edit = p=>p.locator('[data-action=editrole][data-id=fixture-role]').click();
-    const submitRole = p=>p.getByTestId('save-role-form-btn').click();
+    const submitRole = async p=>{
+      const step=p.getByRole('button',{name:'3. 初次互动',exact:true});
+      if(await step.count()){
+        await step.click();
+        await p.locator('#role-relationship').selectOption('known');
+      }
+      await p.getByTestId('save-role-form-btn').click();
+    };
     const uploadAvatar=async p=>{
       await p.locator('#role-avatar-input').setInputFiles(file(incomingPhoto));
       await p.locator('[data-avatar-confirm]').click();
@@ -435,14 +442,14 @@ async function main() {
       assert.deepEqual(exported._media.find(item=>item.id===sent[1].mediaId),asAttachment(sent[1].mediaId,incomingPhoto));
     });
     await run('role creation failure keeps form and does not dispatch an opening POST',async p=>{
-      await p.getByTestId('create-role-btn').click();await p.getByTestId('create-original-role-btn').click();const field=p.locator('#role-form [name=name]');
+      await p.getByTestId('create-role-btn').click();const field=p.locator('#role-form [name=name]');
       await field.fill('失败后保留角色草稿');const before=await raw(p);
       await arm(p,{main:'before'});await submitRole(p);await toast(p,'存档未保存');
       assert.equal(await field.inputValue(),'失败后保留角色草稿');assert.equal(await raw(p),before);
       await reload(p);assert.equal((await stored(p)).roles.length,1);
     },{api:true});
     await run('role creation retry yields one record',async p=>{
-      await p.getByTestId('create-role-btn').click();await p.getByTestId('create-original-role-btn').click();
+      await p.getByTestId('create-role-btn').click();
       await p.locator('#role-form [name=name]').fill('合成新角色');const before=await raw(p);
       await arm(p,{main:'before'});await submitRole(p);await toast(p,'存档未保存');
       assert.equal(await raw(p),before);await arm(p);
@@ -531,7 +538,6 @@ async function main() {
       const b=await otherPage(p);
       assert.equal(await raw(b),await raw(p));
       await Promise.all([p.getByTestId('create-role-btn').click(),b.getByTestId('create-role-btn').click()]);
-      await Promise.all([p.getByTestId('create-original-role-btn').click(),b.getByTestId('create-original-role-btn').click()]);
       await Promise.all([roleName(p).fill('唯一已提交角色'),roleName(b).fill('未提交角色草稿')]);
       await Promise.all([submitRole(p),submitRole(b)]);
       await toast(p,'已创建角色');
@@ -592,7 +598,7 @@ async function main() {
 
     for(const capability of ['no-locks','lock-denied','no-idb'])await run('F04 capability '+capability,async p=>{
       const before=await raw(p);
-      await p.getByTestId('create-role-btn').click();await p.getByTestId('create-original-role-btn').click();await roleName(p).fill('权限测试角色');await submitRole(p);
+      await p.getByTestId('create-role-btn').click();await roleName(p).fill('权限测试角色');await submitRole(p);
       if(capability==='no-idb'){
         await toast(p,'已创建角色');assert.equal(await writerState(p),'writer');
         assert.equal((await stored(p)).roles.at(-1).name,'权限测试角色');

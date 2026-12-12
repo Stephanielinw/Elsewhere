@@ -1,3 +1,4 @@
+import type {IndexedHistory,RoleActivation} from './roleCreation';
 import type {AvatarCrop} from './avatarCrop';
 import type {DiaryEvidence} from './diaryEvidence';
 import type {ThoughtRecord,TimelineTicket} from './worldTimeline';
@@ -401,6 +402,8 @@ export interface RoleData {
   profile: string;
   relationship: string;
   authoredMemories?: string[];
+  importedHistory?: IndexedHistory[];
+  activation?: RoleActivation;
   canonNotes?: string;
   canonIdentity?: import('./canonIdentity').RoleCanonIdentity;
   notes: string;

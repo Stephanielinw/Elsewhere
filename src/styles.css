@@ -2756,3 +2756,13 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 .landing-legacy-backups{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
 .landing-legacy-backups summary{font-size:13px;color:var(--muted);cursor:pointer}
 .landing-legacy-backups p{margin:8px 0}
+
+/* Character creation only: reuse theme tokens and existing form controls. */
+.role-create-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:0 0 16px; }
+.role-create-tabs .btn { min-width:0; white-space:normal; padding-inline:4px; }
+.role-create [hidden] { display:none !important; }
+.role-create .role-canon-toggle { display:flex; gap:8px; align-items:center; margin:0 0 14px; min-height:36px; }
+.role-create .role-canon-toggle input { flex:none; }
+.role-create-actions,.role-preparing { display:grid; gap:8px; }
+.role-create-actions { margin-top:14px; }
+.role-create details p,.role-preparing p { overflow-wrap:anywhere; }

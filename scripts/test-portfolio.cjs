@@ -106,23 +106,24 @@ const wait=async(fn,phase)=>{const until=Date.now()+10000;while(Date.now()<until
   await p.getByRole('button',{name:'取消修改并返回'}).click();
 
   await p.getByTestId('create-role-btn').click();
-  const originalChoice=p.getByRole('button',{name:/^(原创角色|创建原创角色|从头填写原创角色)/}).first();
-  if(await originalChoice.isVisible())await originalChoice.click();
   const roleForm=p.locator('#role-form');
   await roleForm.locator('[name=name]').fill('同名伴侣');
-  await roleForm.locator('[name=relationship]').fill('普通邻居');
+  await p.getByRole('button',{name:'3. 初次互动',exact:true}).click();
+  await roleForm.locator('[name=relationshipStart]').selectOption('known');
   await p.getByTestId('save-role-form-btn').click();
+  await p.locator('[data-action=enter]').filter({hasText:'同名伴侣'}).click();
   await wait(()=>posts.length===1,'same-name counterpart opening request');
   const request=posts[0].messages.map(m=>m.content).join('\n');
   assert.match(request,/我的原作玩家/);assert.match(request,/合成作品/);assert.match(request,/第二部以后/);
   assert.doesNotMatch(request,/PRIVATE_/,'new profile API sees no old chat, identity, relationship or private override');
+  await p.locator('[data-action=view][data-view=home]').first().click();
   await p.getByRole('button',{name:'切换角色',exact:true}).click();
   await (await select('legacy')).click();
   assert.equal((await saved()).portfolio.activeId,newId,'do not switch while an API request is active');
   finishOpening();
   const opening=await wait(async()=>{const d=await saved();return d.roles[0]?.chats.some(m=>m.text==='NEW_OPENING')?d:null;},'mock opening stays in new counterpart');
   const newRoleId=opening.roles[0].id;
-  assert.notEqual(newRoleId,r.id);assert.equal(opening.roles[0].relationship,'普通邻居');
+  assert.notEqual(newRoleId,r.id);assert.match(opening.roles[0].relationship,/你们已经认识/);
   let switcher=await select('legacy');
   await Promise.all([p.waitForEvent('load'),switcher.click()]);await ready();
   const restored=await saved();assert.equal(restored.user.name,'旧身份');

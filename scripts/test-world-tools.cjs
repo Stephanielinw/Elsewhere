@@ -24,9 +24,9 @@ async function wait(f,label){
     assert.equal(req.method(),'POST');
     const body=req.postDataJSON(),prompt=body.messages.map(x=>x.content).join('\n');posts.push(prompt);
     let content;
-    if(prompt.includes('平行世界设定／前情')){
+    if(prompt.includes('分支名称')){
      if(++storyAttempts===1)return route.fulfill({status:503,headers,json:{error:{message:'SYNTHETIC_TEMPORARY_FAILURE'}}});
-     content='假设中的旧码头下起碎银一样的雨。';
+     content=storyAttempts===2?'假设中的旧码头下起碎银一样的雨。':'屋里的灯亮了。';
     }else{
      content=JSON.stringify({bubbles:[{original:'这是普通回复 '+posts.length,zh:''}]});
      const bound=prompt.match(/<elsewhere_private_state>(\{"requestId":[^<]+\})<\/elsewhere_private_state>。每条/);
@@ -70,21 +70,36 @@ async function wait(f,label){
   assert.deepEqual(await p.getByRole('checkbox',{name:'甲角色'}).count(),0);
   assert.equal(await p.getByRole('checkbox',{name:'乙角色'}).count(),1);
   await tab('story');
-  let story=p.locator('#world-story-form');
+  await p.locator('[data-action=world-story-new]').click();
+  const story=p.locator('#world-story-form');
+  await story.locator('[name=name]').fill('渡口的另一夜');
+  await story.locator('[name=roleId]').selectOption(one.id);
   await story.locator('[name=premise]').fill('如果灯塔管理员和我在旧码头交换过钥匙。');
+  await story.getByRole('button',{name:'保存开头'}).click();
+  assert.equal(posts.length,0,'saving opening does not dispatch');
+  await p.locator('[data-action=world-story-open]').click();
   const before=await saved();
-  await story.getByRole('button',{name:'生成独立文案'}).click();
+  await p.getByRole('button',{name:'开始故事',exact:true}).click();
   await wait(()=>posts.length===1,'single story attempt');
   await p.getByRole('alert').waitFor();
-  assert.deepEqual(await saved(),before,'failed story leaves mainline as before');
+  assert.deepEqual(await saved(),before,'failed story does not alter archive or mainline');
   assert.match(posts[0],/灯塔管理员的旧搭档/);
   assert.doesNotMatch(posts[0],/DISTINCT_OTHER_ROLE_PRIVATE|玻璃月亮|紫色的雨/);
-  story=p.locator('#world-story-form');
-  assert.match(await story.locator('[name=premise]').inputValue(),/交换过钥匙/);
-  await story.getByRole('button',{name:'重新生成'}).click();
-  await p.getByTestId('world-story-result').waitFor();
-  assert.equal(await p.getByTestId('world-story-result').textContent(),'假设中的旧码头下起碎银一样的雨。');
-  assert.deepEqual(await saved(),before,'even successful story has no writes to mainline or the active profile');
+  await p.getByRole('button',{name:'一键重试',exact:true}).click();
+  await p.getByText('假设中的旧码头下起碎银一样的雨。',{exact:true}).waitFor();
+  await p.locator('#world-story-next').fill('我把灯挂在门边。');
+  await p.getByRole('button',{name:'发送续写',exact:true}).click();
+  await p.getByText('屋里的灯亮了。',{exact:true}).waitFor();
+  assert.match(posts[2],/下起碎银一样的雨/);
+  assert.match(posts[2],/我把灯挂在门边/);
+  const after=await saved(),branch=after.worldTools.branches[0];
+  assert.deepEqual(branch.turns.map(t=>t.role),['assistant','user','assistant']);
+  assert.deepEqual(after.roles,before.roles,'branch writes never touch mainline role state');
+  assert.deepEqual(after.worldTools.imprints,before.worldTools.imprints);
+  await p.reload();await enter();await open();await tab('story');
+  await p.locator('[data-action=world-story-open]').click();
+  await p.getByText('屋里的灯亮了。',{exact:true}).waitFor();
+  assert.equal(posts.length,3,'reopening saved fiction does not dispatch');
   await p.locator('.top [data-view=home]').click();
   await p.locator('.dock [data-view=chat]').click();
   const send=async(value,postsCount)=>{
@@ -94,20 +109,28 @@ async function wait(f,label){
    await wait(()=>posts.length===postsCount,'ordinary chat POST');
    await wait(async()=>(await saved()).roles[0].chats.some(x=>x.text==='这是普通回复 '+postsCount),'ordinary reply saved');
   };
-  await send('你今天过得怎么样？',3);
-  assert.match(posts[2],/虚构的玻璃月亮/);
-  assert.match(posts[2],/灯塔里下着紫色的雨/);
+  await send('你今天过得怎么样？',4);
+  assert.match(posts[3],/虚构的玻璃月亮/);
+  assert.match(posts[3],/灯塔里下着紫色的雨/);
   const first=await saved();
   assert.equal(first.worldTools.imprints[0].seen.text,'我觉得这像值夜班后的一场梦。');
   assert.doesNotMatch(JSON.stringify(first.roles),/elsewhere_private_state|紫色的雨|值夜班后的一场梦|碎银一样的雨/);
   await p.locator('.chat-back').click();
-  await open();await tab('rules');await p.locator('[data-action=world-toggle]').click();
+  await open();await p.getByRole('button',{name:'返回故事列表'}).click();await tab('rules');await p.locator('[data-action=world-toggle]').click();
   await p.locator('.top [data-view=home]').click();await p.locator('.dock [data-view=chat]').click();
-  await send('晚饭吃了吗？',4);
-  assert.doesNotMatch(posts[3],/虚构的玻璃月亮|灯塔里下着紫色的雨/);
+  await send('晚饭吃了吗？',5);
+  assert.doesNotMatch(posts[4],/虚构的玻璃月亮|灯塔里下着紫色的雨|我把灯挂在门边|屋里的灯亮了/);
   assert.equal((await saved()).roles[1].chats.length,1);
+  await p.locator('.chat-back').click();await open();await tab('story');
+  await p.locator('[data-action=world-story-open]').click();
+  if(process.env.WORLD_VIEW_SCREENSHOT)await p.screenshot({path:process.env.WORLD_VIEW_SCREENSHOT});
+  const final=await saved();
+  await p.getByRole('button',{name:'删除故事',exact:true}).click();
+  assert.deepEqual((await saved()).worldTools.branches,[]);
+  assert.deepEqual((await saved()).roles,final.roles,'delete only removes the isolated branch');
+
   assert.deepEqual(errors,[]);
-  console.log('PASS mobile world rules, silent recipient, source-isolated standalone story & fail/retry | POST='+posts.length);
+  console.log('PASS mobile world rules, silent recipient, persistent source-isolated branch with continuation & fail/retry | POST='+posts.length);
   console.log(JSON.stringify({passed:1,posts:posts.length,failures:0}));
  }finally{await ctx.close();await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

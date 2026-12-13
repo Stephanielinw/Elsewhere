@@ -1,8 +1,9 @@
 import type {AppData} from './core/types';
-import {worldTools,WORLD_PREMISE_LIMIT,WORLD_TEXT_LIMIT} from './core/worldTools';
+import {worldTools,WORLD_TEXT_LIMIT} from './core/worldTools';
+import {branches,branchRoleLabel,BRANCH_NAME_LIMIT,BRANCH_PREMISE_LIMIT,BRANCH_INPUT_LIMIT} from './core/parallelStory';
 
 export type WorldTab='rules'|'memories'|'story';
-export type StoryView={roleId:string;premise:string;busy?:boolean;error?:string;result?:string};
+export type StoryView={stage:'list'|'create'|'thread';id?:string;name?:string;roleId?:string;premise?:string;draft?:string;busy?:boolean;error?:string};
 const tabs:Record<WorldTab,string>={rules:'世界扰动',memories:'记忆注入',story:'平行世界'};
 const esc=(s:unknown)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export function renderWorldTools(d:AppData,tab:WorldTab,editing:string|undefined,story:StoryView):string{
@@ -31,8 +32,37 @@ export function renderWorldTools(d:AppData,tab:WorldTab,editing:string|undefined
       ${remaining.length?`<details><summary>选择注入角色</summary><form id="world-inject-form-${esc(entry.id)}" data-world-inject data-id="${esc(entry.id)}"><fieldset class="world-targets"><legend>只注入选中的角色</legend>${remaining.map(r=>`<label><input type="checkbox" name="roleIds" value="${esc(r.id)}"> ${esc(r.name)}</label>`).join('')}</fieldset><button class="btn small" type="submit">确认注入</button></form></details>`:''}</article>`;
    }).join('');
  }else{
-  content=`<p class="sub">借用选中角色的主线记忆写一篇独立文案。不会续演，也不会写回聊天、日记或关系。</p><form class="card" id="world-story-form"><div class="fieldrow"><label for="world-story-role">角色</label><select id="world-story-role" class="field" name="roleId" required ${story.busy?'disabled':''}>${d.roles.map(r=>`<option value="${esc(r.id)}" ${story.roleId===r.id?'selected':''}>${esc(r.name)}</option>`).join('')}</select></div><div class="fieldrow"><label for="world-story-premise">设定或故事前情</label><textarea id="world-story-premise" class="field" name="premise" maxlength="${WORLD_PREMISE_LIMIT}" required ${story.busy?'disabled':''}>${esc(story.premise)}</textarea></div><button class="btn small" type="submit" ${story.busy||!d.roles.length?'disabled':''}>${story.busy?'正在写…':story.error?'重新生成':'生成独立文案'}</button></form>
-  ${story.error?`<p class="sub" role="alert">${esc(story.error)}</p>`:''}${story.result?`<article class="card"><h3>平行世界文案</h3><p class="world-prose" data-testid="world-story-result">${esc(story.result)}</p><button class="btn small secondary" type="button" data-action="world-copy-story">复制文案</button></article>`:''}`;
+  content=renderParallelStory(d,story);
  }
- return nav+content;
+ return (tab==='story'&&story.stage!=='list'?'':nav)+content;
+}
+
+function renderParallelStory(d:AppData,page:StoryView):string{
+ const back='<button class="btn small ghost" type="button" data-action="world-story-list">‹ 返回故事列表</button>';
+ const error=page.error?`<p class="world-error" role="alert">${esc(page.error)}</p>`:'';
+ const available=d.roles.filter(r=>!r.activation);
+ if(page.stage==='create')return `${back}<form class="card world-story-card" id="world-story-form">
+  <h2>新建平行世界</h2><p class="sub">先保存开头，进入后再开始写。保存不调用模型。</p>
+  <div class="fieldrow"><label for="world-story-name">名称</label><input class="field" id="world-story-name" name="name" maxlength="${BRANCH_NAME_LIMIT}" required placeholder="例如：雨夜的便利店" value="${esc(page.name)}"></div>
+  <div class="fieldrow"><label for="world-story-role">角色</label><select id="world-story-role" class="field" name="roleId" required><option value="">请选择角色</option>${available.map(r=>`<option value="${esc(r.id)}" ${page.roleId===r.id?'selected':''}>${esc(branchRoleLabel(r))}</option>`).join('')}</select></div>
+  <div class="fieldrow"><label for="world-story-premise">故事开头</label><textarea id="world-story-premise" class="field" name="premise" maxlength="${BRANCH_PREMISE_LIMIT}" required placeholder="这一次，故事从哪里开始？">${esc(page.premise)}</textarea></div>
+  ${error}<button class="btn full" type="submit" ${available.length?'':'disabled'}>保存开头</button></form>`;
+ const s=branches(d).find(b=>b.id===page.id);
+ if(page.stage==='thread'&&s){
+  const active=available.some(r=>r.id===s.roleId),first=!s.turns.length;
+  const turn=(name:string,text:string,me=false)=>`<article class="world-story-turn${me?' world-story-me':''}"><strong>${esc(name)}</strong><div class="world-prose">${esc(text)}</div></article>`;
+  return `${back}<div class="world-story-heading"><h2>${esc(s.name)}</h2><p class="sub">${esc(s.roleName)} · 不写入主线</p></div>
+  <div class="world-story-transcript" aria-label="故事正文" tabindex="0">${turn('故事开头',s.premise)}${s.turns.map(t=>turn(t.role==='user'?d.user.name||'你':s.roleName,t.text,t.role==='user')).join('')}</div>
+  ${error}${!active?'<p class="sub">角色已不在此档案，仍可阅读这篇故事。</p>':''}
+  <form id="world-story-turn-form" class="world-story-compose" data-id="${esc(s.id)}">
+   ${active&&!first?`<label for="world-story-next">接着写</label><textarea id="world-story-next" class="field" name="continuation" maxlength="${BRANCH_INPUT_LIMIT}" required placeholder="接着写……" ${page.busy?'disabled':''}>${esc(page.draft)}</textarea>`:''}
+   <div class="row"><button type="button" class="btn small secondary" data-action="world-story-delete" data-id="${esc(s.id)}" ${page.busy?'disabled':''}>删除故事</button>
+   ${active?`<button class="btn small" type="submit" ${page.busy?'disabled':''}>${page.busy?'正在写…':page.error?'一键重试':first?'开始故事':'发送续写'}</button>`:''}</div>
+  </form>`;
+ }
+ const stories=[...branches(d)].sort((a,b)=>b.updatedAt-a.updatedAt);
+ return `<div class="world-story-heading"><h2>平行世界</h2><p class="sub">借用主线记忆，写另一种可能。这里发生的事只留在这篇故事里。</p></div>
+  <div class="world-story-list" aria-label="已保存的平行世界">${stories.length?stories.map(row=>`<button type="button" class="world-story-link" data-action="world-story-open" data-id="${esc(row.id)}"><span><strong>${esc(row.name)}</strong><small>${esc(row.roleName)}${row.turns.length?'':' · 尚未开篇'}</small></span><span aria-hidden="true">›</span></button>`).join(''):'<p class="world-story-empty">还没有故事。写个开头，看看它会走到哪里。</p>'}</div>
+  <button class="btn full" type="button" data-action="world-story-new" ${available.length?'':'disabled'}>＋ 新建平行世界</button>
+  ${available.length?'':'<p class="sub">先进入角色手机激活角色，再来开始新故事。</p>'}`;
 }

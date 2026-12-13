@@ -95,8 +95,8 @@ test('alternate prose reads only selected mainline without writing; render escap
  assert.match(wire,/如果我们在灯塔交换过钥匙/);
  assert.doesNotMatch(wire,/OTHER_PRIVATE|RULE_SIDE_EFFECT/);
  assert.equal(JSON.stringify(d),before);
- const html=renderWorldTools(d,'story',undefined,{roleId:one.id,premise:'</textarea><img src=x>',result:'<script>alert(1)</script>'});
+ const html=renderWorldTools(d,'story',undefined,{stage:'create',roleId:one.id,premise:'</textarea><img src=x>',name:'<script>alert(1)</script>'});
  assert.doesNotMatch(html,/<script>|<img src=x>/);
  assert.match(html,/&lt;script&gt;/);
- assert.doesNotMatch(renderWorldTools(d,'rules',undefined,{roleId:'',premise:''}),/<img src=x/);
+ assert.doesNotMatch(renderWorldTools(d,'rules',undefined,{stage:'list'}),/<img src=x/);
 });

@@ -1,6 +1,7 @@
 import {clearOldArchiveData,resetSingleWorld} from './core/archiveReset';
 import {archiveEntries,authoredMemoryEntries,applyNewRelationship,needsFirstOpening,AUTHORED_MEMORY_LIMIT,AUTHORED_MEMORY_LINE_LIMIT,FIRST_MEETING_OPENING_LIMIT} from './core/relationshipStart';
-import {alternateStoryMessages,imprintReply,prepareImprints,settleImprints,updateWorldTools,worldRuleInstruction} from './core/worldTools';
+import {imprintReply,prepareImprints,settleImprints,updateWorldTools,worldRuleInstruction,worldTools} from './core/worldTools';
+import {branches,createBranch,continueBranch,branchConversation,branchProse,BRANCH_INPUT_LIMIT,type ParallelBranch} from './core/parallelStory';
 import {renderWorldTools,type StoryView,type WorldTab} from './worldToolsView';
 import {chatLocationSummary,formatChatLocation,parseChatLocation} from './core/chatLocation';
 import {mountPhoneTextPresetEditor} from './phoneTextPresetEditor';
@@ -3310,7 +3311,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   let worldTab:WorldTab='rules',worldEditing:string|undefined;
   const worldStories=new WeakMap<AppData,StoryView>();
-  const storyView=()=>worldStories.get(data)||{roleId:data.selected||data.roles[0]?.id||'',premise:''};
+  const storyView=():StoryView=>worldStories.get(data)||{stage:'list'};
+  function showStory(page:StoryView):void {
+    worldStories.set(data,page);render(false);
+    if(page.stage==='thread'){
+      const area=document.querySelector<HTMLElement>('.world-story-transcript');
+      if(area)area.scrollTop=area.scrollHeight;
+    }
+  }
   function screenWorldTools():string {
     return shell(header('世界扰动')+'<div class="viewport world-tools">'+renderWorldTools(data,worldTab,worldEditing,storyView())+'</div>',false);
   }
@@ -3324,37 +3332,48 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return false;
     }catch(error){notify(error instanceof Error?error.message:'未保存世界设定');return false;}
   }
-  async function requestWorldStory(roleId:string,premise:string):Promise<void>{
-    const world=data,current=storyView();
-    if(current.busy||!checkWriteAccess())return;
-    const selected=world.roles.find(r=>r.id===roleId);
-    if(!selected)return notify('请选择当前身份下的角色');
-    if(selected.activation)return notify('请先进入角色手机激活这个角色。');
-    let messages:ReturnType<typeof alternateStoryMessages>;
-    try{messages=alternateStoryMessages(world,selected,premise,now());}
-    catch(error){notify(error instanceof Error?error.message:'请输入故事前情');return;}
-    const operation:StoryView={roleId,premise,busy:true,...(current.roleId===roleId&&current.premise===premise&&current.result?{result:current.result}:{})};
-    worldStories.set(world,operation);render(false);
+  function saveStoryBranches(world:AppData,rows:ParallelBranch[]):boolean {
+    const before=world.worldTools;
+    world.worldTools={...worldTools(world),branches:rows};
+    if(save())return true;
+    world.worldTools=before;return false;
+  }
+  async function requestWorldStory(id:string,draft:string):Promise<void>{
+    const world=data,current=storyView(),input=draft.trim();
+    if(current.id!==id||current.stage!=='thread'||current.busy||!checkWriteAccess())return;
+    const branch=branches(world).find(s=>s.id===id);
+    const selected=world.roles.find(r=>!r.activation&&r.id===branch?.roleId);
+    if(!selected||!branch)return notify('角色或故事已不在当前档案。');
+    if(branch.turns.length&&(!input||input.length>BRANCH_INPUT_LIMIT))return notify('请填写要接续的内容。');
+    const operation:StoryView={stage:'thread',id,draft,busy:true};
+    showStory(operation);
     const connection=apiConnectionVersion,credential=token,settings={...world.settings};
-    const valid=()=>data===world&&world.roles.includes(selected)&&worldStories.get(world)===operation&&connection===apiConnectionVersion&&saveSession.current();
+    const owned=()=>data===world&&worldStories.get(world)===operation;
+    const valid=()=>owned()&&world.roles.includes(selected)&&branches(world).find(s=>s.id===id)===branch&&
+      connection===apiConnectionVersion&&credential===token&&saveSession.current();
     try{
       if(!credential.trim()||!canUseRealModel(settings))throw Error('尚未连接模型，请到终端配置 API。');
       const result=await readModelBeforeDeadline(async signal=>{
+        // This branch uses the face-to-face writing preset, but not the real meeting or its availability gates.
+        const preset=await loadRequestPreset('meeting',selected.id,signal);
+        if(!valid()||signal.aborted)throw Error('档案或故事已变化，未发送请求。');
+        const messages=requestMessages(branchConversation(world,selected,branch,branch.turns.length?input:'',now(),preset));
+        if(!valid()||signal.aborted)throw Error('档案或故事已变化，未发送请求。');
         const response=await postModel('parallel-world',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
           method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
           body:{model:settings.model,messages,temperature:settings.temperature,stream:false,...completionLimit(settings,'parallel-world')},
         });
         return parseChatResponse(await readObservedChatBody(response));
       });
-      if(!valid())return;
-      const prose=splitSceneReply(splitTimelineReply(result).text).text.trim();
-      if(!prose)throw Error('模型没有返回可读的独立文案。');
-      operation.result=prose.slice(0,20000);
+      if(!valid())throw Error('档案、API 或故事已变化，未采用这次回复。');
+      const next=continueBranch(branch,branch.turns.length?input:'',branchProse(result),now());
+      if(!saveStoryBranches(world,branches(world).map(s=>s===branch?next:s)))throw Error('未能保存这次续写，旧正文已保留。');
+      operation.draft='';
     }catch(error){
-      if(valid())operation.error=error instanceof Error?error.message:'平行世界生成失败，请重试。';
+      if(owned())operation.error='续写失败：'+(error instanceof Error?error.message:'请重试。');
     }finally{
       operation.busy=false;
-      if(data===world&&view==='worldtools')render(false);
+      if(owned()&&view==='worldtools'&&worldTab==='story')showStory(operation);
     }
   }
 
@@ -7285,10 +7304,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         worldEditing=act==='world-edit'?id:undefined;render(false);
         document.getElementById('world-tool-title')?.focus();return;
       }
-      if(act==='world-copy-story'){
-        const result=storyView().result;
-        if(result&&navigator.clipboard?.writeText)void navigator.clipboard.writeText(result).then(()=>notify('已复制文案'),()=>notify('未能复制，可长按选择正文'));
-        else if(result)notify('未能复制，可长按选择正文');
+      if(act.startsWith('world-story-')){
+        if(worldTab!=='story'||storyView().busy)return;
+        if(act==='world-story-list')showStory({stage:'list'});
+        else if(act==='world-story-new')showStory({stage:'create'});
+        else if(act==='world-story-open'&&branches(data).some(s=>s.id===id))showStory({stage:'thread',id});
+        else if(act==='world-story-delete'&&id===storyView().id&&checkWriteAccess()&&
+          window.confirm('删除这篇平行世界和它的续写？主线记录不会改变。')){
+          if(saveStoryBranches(data,branches(data).filter(s=>s.id!==id)))showStory({stage:'list'});
+        }
         return;
       }
       if(act==='world-toggle'||act==='world-delete'){
@@ -8137,7 +8161,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         if(commitWorldTools({op:'inject',id:f.dataset.id||'',roleIds,at:now()}))render(false);
         return;
       }
-      if(f.id==='world-story-form'){void requestWorldStory(String(fd.get('roleId')||''),String(fd.get('premise')||''));return;}
+      if(f.id==='world-story-form'&&worldTab==='story'&&storyView().stage==='create'){
+        if(!checkWriteAccess())return;
+        const next:StoryView={stage:'create',name:String(fd.get('name')||''),roleId:String(fd.get('roleId')||''),premise:String(fd.get('premise')||'')};
+        try{
+          const branch=createBranch(data,next.roleId||'',next.name||'',next.premise||'',now(),uid());
+          if(saveStoryBranches(data,[...branches(data),branch]))showStory({stage:'list'});
+        }catch(error){showStory({...next,error:(error as Error).message});}
+        return;
+      }
+      if(f.id==='world-story-turn-form'&&worldTab==='story'){void requestWorldStory(f.dataset.id||'',String(fd.get('continuation')||''));return;}
     }
     if(f.id==='role-freeze-form'){
       const r=role();if(!r||!checkWriteAccess())return;
@@ -8708,6 +8741,15 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   appRoot.addEventListener('input', (e) => {
     const el = e.target as HTMLTextAreaElement | HTMLInputElement;
+    if(view==='worldtools'&&worldTab==='story'){
+      const page=worldStories.get(data);
+      if(page?.stage==='thread'&&!page.busy&&el.id==='world-story-next')page.draft=el.value;
+      if(page?.stage==='create'){
+        if(el.id==='world-story-name')page.name=el.value;
+        if(el.id==='world-story-role')page.roleId=el.value;
+        if(el.id==='world-story-premise')page.premise=el.value;
+      }
+    }
     if(view==='roleform'&&formMode==='new'&&el.closest('#role-form'))draftRoleFormValues=captureFormValues('role-form');
     if(el.id==='role-memory-search'){const owner=data.roles.find(r=>r.id===editingRoleId),results=appRoot.querySelector('[data-role-memory-results]');if(owner&&results)results.innerHTML=roleMemoryResults(owner,el.value);return;}
     if(el.hasAttribute('data-scoped-draft')){captureDrafts(el);return;}

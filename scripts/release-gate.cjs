@@ -112,7 +112,7 @@ function releaseSuites(pages, offline) {
     ['canon-role-create',pages,4,5],
     ['native-text-preset',pages,1,2],
     ['relevant-recall',pages,1,5],
-    ['world-tools',pages,1,4],
+    ['world-tools',pages,1,5],
   ];
 }
 

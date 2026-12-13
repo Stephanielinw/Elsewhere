@@ -2766,3 +2766,29 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 .role-create-actions,.role-preparing { display:grid; gap:8px; }
 .role-create-actions { margin-top:14px; }
 .role-create details p,.role-preparing p { overflow-wrap:anywhere; }
+
+/* Elsewhere world tools: theme-native tabs and compact, independent story views. */
+.world-tools .world-tabs {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+  margin:4px 0 16px;padding:4px;border-radius:15px;
+  border:1px solid var(--surface2);background:color-mix(in srgb,var(--surface) 78%,transparent);
+}
+.world-tools .world-tabs .btn {min-height:38px;border:0;border-radius:11px}
+.world-tools .world-tabs .btn[aria-pressed="false"]{background:transparent;color:var(--ink)}
+.world-tools .fieldrow{margin-bottom:12px}
+.world-tools .card h3,.world-tools .world-story-heading h2{margin:0 0 6px}
+.world-tools .world-story-heading{margin:10px 0 14px}
+.world-tools .world-story-heading .sub{margin:0}
+.world-tools .world-story-card h2{margin-top:0}
+.world-tools .world-story-list{display:grid;gap:7px;margin:0 0 14px;max-height:18rem;overflow-y:auto}
+.world-tools .world-story-link{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;padding:10px 12px;min-height:56px;border-radius:14px;border:1px solid var(--surface2);background:var(--surface);color:var(--ink);font:inherit;overflow-wrap:anywhere}
+.world-tools .world-story-link small{display:block;color:var(--muted);margin-top:3px}
+.world-tools .world-story-empty{margin:0;padding:14px;border:1px dashed var(--surface2);border-radius:14px;color:var(--muted)}
+.world-tools .world-story-transcript{display:grid;gap:8px;overflow:auto;max-height:min(50dvh,32rem);padding:2px}
+.world-tools .world-story-turn{border:1px solid var(--surface2);border-radius:13px;background:var(--surface);color:var(--ink);padding:10px 12px;max-width:94%;justify-self:start;min-width:0}
+.world-tools .world-story-me{justify-self:end;background:color-mix(in srgb,var(--accent) 14%,var(--surface))}
+.world-tools .world-story-turn strong{display:block;margin-bottom:5px;font-size:.82rem;color:var(--muted)}
+.world-tools .world-story-compose{margin-top:12px;display:grid;gap:8px}
+.world-tools .world-story-compose textarea{min-height:65px}
+.world-tools .world-story-compose .row{justify-content:space-between;gap:6px}
+.world-tools .world-error{overflow-wrap:anywhere;color:var(--danger)}

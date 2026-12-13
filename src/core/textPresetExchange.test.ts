@@ -23,11 +23,12 @@ test('only explicit ordinary-phone path injects enabled preset entries and retai
  const d=defaults(),r=createRole('sample','','','','');d.roles=[r];
  const at=Date.UTC(2026,1,1);
  const baseline=requestMessages(compileOpeningPrompt(d,r,at));
+ const defaultsOnly=compileOpeningPrompt(d,r,at).messages.filter(m=>m.sourceId.startsWith('preset:')).map(m=>m.content);
  d.phoneTextPreset=selectTextPreset(readTextPresetPack(raw([make('chat','CUSTOM_USER',1,'user'),make('chat','CUSTOM_ASSIST',2,'assistant'),make('chat','DISABLED_SENTINEL',3,'system',false)],['chat'])),'chat').preset;
  const custom=requestMessages(compileOpeningPrompt(d,r,at));
  assert.deepEqual(custom.filter(m=>m.content.includes('CUSTOM_')).map(m=>m.role),['user','assistant']);
  assert.ok(!custom.some(m=>m.content.includes('DISABLED_SENTINEL')));
- assert.deepEqual(custom.filter(m=>!m.content.includes('CUSTOM_')),baseline);
+ assert.deepEqual(custom.filter(m=>!m.content.includes('CUSTOM_')),baseline.filter(m=>!defaultsOnly.includes(m.content)));
  assert.ok(!requestMessages(compileNativeConversation(d,r,'chat','', {nowTs:at,openingTask:'other phone activity'})).some(m=>m.content.includes('CUSTOM_')));
 });
 test('all 200 shared meeting rows fit the native novel format, retain groups and disabled rows, and export without clipping',()=>{

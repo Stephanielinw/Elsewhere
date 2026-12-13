@@ -35,7 +35,10 @@ test('batch inputs keep individual IDs, timestamps and quotes; controls stay bef
   {id:'b2',speaker:'me',text:'当前第二条',at:at+3000,quote:{id:'h2',speaker:'char',text:'历史回答',at:at+1000}}];
  enqueueChat(r,'b1',at+2000);enqueueChat(r,'b2',at+3000);prepareChatDue(r,at+63000,()=>0);
  const batch=claimChatBatch(r,at+63000,true)!;
- const messages=buildChatBatchMessages(data,r,batch,at+63000);
+ const wire=buildChatBatchMessages(data,r,batch,at+63000);
+ const controls=wire.slice(0,-4);
+ assert.ok(controls.length>1&&controls.every(m=>m.role==='system'));
+ const messages=[controls[0],...wire.slice(-4)];
  assert.deepEqual(messages.map(m=>m.role),['system','user','assistant','user','user']);
  for(const [index,id] of ['b1','b2'].entries()){
   const source=r.chats[index+2],message=messages[index+3];

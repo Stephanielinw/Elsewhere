@@ -1,11 +1,11 @@
+import {dogtopia} from './core/dogtopia';
 import {validateElsewherePreset,type ElsewherePreset,type PresetItem} from './core/elsewherePreset';
 import {novelToTextPreset,omittedTextPresetScopes,readTextPresetPack,selectTextPreset,textPresetBytes} from './core/textPresetExchange';
 
-const empty=():ElsewherePreset=>({format:'elsewhere-preset',schemaVersion:1,id:'phone-standalone',name:'普通手机聊天',description:'',entries:[]});
 const esc=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const button=(name:string,action:string)=>`<button class="btn small secondary" type="button" data-phone-action="${action}">${name}</button>`;
 export function mountPhoneTextPresetEditor(host:HTMLElement,load:()=>ElsewherePreset|undefined,commit:(value:ElsewherePreset|undefined)=>boolean) {
- let draft=structuredClone(load()||empty()),operation=0;
+ let draft=structuredClone(load()||dogtopia('chat')),operation=0;
  const min=0;
  const status=(text:string)=>{const el=host.querySelector('[data-phone-status]');if(el)el.textContent=text;};
  function draw(message='') {
@@ -29,7 +29,7 @@ export function mountPhoneTextPresetEditor(host:HTMLElement,load:()=>ElsewherePr
  host.addEventListener('submit',event=>{
    if(!(event.target instanceof HTMLFormElement)||!event.target.matches('[data-phone-preset]'))return;
    event.preventDefault();event.stopPropagation();operation++;
-   try{const next=validateElsewherePreset(collect());if(commit(next.entries.length?next:undefined)){draft=structuredClone(load()||empty());draw(next.entries.length?'已保存，仅用于普通手机聊天。':'已恢复内置默认。');}else status('保存失败，没有更改已生效的预设。');}
+   try{const next=validateElsewherePreset(collect());if(!next.entries.length)throw Error('请至少保留一个条目，或点击恢复内置默认。');if(commit(next)){draft=structuredClone(load()||dogtopia('chat'));draw('已保存，仅用于普通手机聊天。');}else status('保存失败，没有更改已生效的预设。');}
    catch(error){status(error instanceof Error?error.message:'无法保存预设');}
  });
  host.addEventListener('input',()=>{operation++;});
@@ -38,15 +38,15 @@ export function mountPhoneTextPresetEditor(host:HTMLElement,load:()=>ElsewherePr
    if(!el)return;
    operation++;
    const action=el.dataset.phoneAction;
-   if(action==='cancel'){draft=structuredClone(load()||empty());draw('已取消未保存的修改。');return;}
+   if(action==='cancel'){draft=structuredClone(load()||dogtopia('chat'));draw('已取消未保存的修改。');return;}
    if(action==='reset'){
-    if(!window.confirm('恢复普通手机聊天的内置默认预设？'))return;
-    if(commit(undefined)){draft=empty();draw('已恢复内置默认。');}else status('恢复失败，原设置未改变。');
+    if(!window.confirm('确认恢复 Dogtopia V2.0？将替换普通手机聊天的自定义预设和未保存修改。面对面和戏中戏不变。'))return;
+    if(commit(undefined)){draft=dogtopia('chat');draw('已恢复内置默认。');}else status('恢复失败，原设置未改变。');
     return;
    }
    if(action==='export'){
     try{
-     const current=load();if(!current)throw Error('没有已保存的自定义聊天预设可导出');
+     const current=load()??dogtopia('chat');
      const bytes=textPresetBytes(novelToTextPreset(current,'chat'));
      const url=URL.createObjectURL(new Blob([Uint8Array.from(bytes)],{type:'application/json'})),a=document.createElement('a');
      a.href=url;a.download='Elsewhere-普通手机聊天预设.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

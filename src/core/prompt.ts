@@ -1,3 +1,4 @@
+import {dogtopia} from './dogtopia';
 import {firstMeetingContext} from './relationshipStart';
 import {roleCanonBoundary,storedCanonIdentity} from './canonIdentity';
 import {novelCastLines,novelCastNameKey,type CastLine} from './novelCast';
@@ -299,7 +300,7 @@ export function buildNativeContext(
 }
 export function compileNativeConversation(data:AppData,r:RoleData,kind:'chat'|'scene'|'play'|'intermission',input:string,options:NativePromptOptions={}):ConversationCompilation {
   const profile=options.profile||createNativeState().profiles.meeting;
-  return compileConversationPrompt(nativePreset(kind==='play'||kind==='intermission'?'theatre':'meeting'),kind==='chat'?projectChatVoiceProfile(profile,chatVoiceChoice(r.chatVoice)):profile,buildNativeContext(data,r,kind,input,options),{purpose:'request',elsewherePreset:options.elsewherePreset,phoneTextPreset:kind==='chat'&&options.usePhoneTextPreset?data.phoneTextPreset:undefined});
+  return compileConversationPrompt(nativePreset(kind==='play'||kind==='intermission'?'theatre':'meeting'),kind==='chat'?projectChatVoiceProfile(profile,chatVoiceChoice(r.chatVoice)):profile,buildNativeContext(data,r,kind,input,options),{purpose:'request',elsewherePreset:options.elsewherePreset,phoneTextPreset:kind==='chat'&&options.usePhoneTextPreset?data.phoneTextPreset??dogtopia('chat'):undefined});
 }
 export function compileNovelConversation(data:AppData,r:RoleData,kind:'scene'|'play',input:string,options:NativePromptOptions&{preset:NativePreset}):ConversationCompilation {
   return compileNativeConversation(data,r,kind,input,options);

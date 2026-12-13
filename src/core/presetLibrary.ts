@@ -1,3 +1,4 @@
+import {meetingPreset} from './dogtopia';
 import {createNativeState,validateProfile} from './nativePrompt/preset';
 import {nativePreset,type ConversationMode} from './nativePrompt/nativePreset';
 import {PresetPreparationError} from './nativePrompt/presetIssue';
@@ -161,7 +162,7 @@ export class ElsewherePresetRepository {
 }
 export async function loadElsewhereRequestPreset(mode:ConversationMode,roleId:string,signal?:AbortSignal){
  const l=await new ElsewherePresetRepository().load(signal),slot=mode==='theatre'||mode==='intermission'?'theatre':'meeting';
- const novel=mode==='meeting'||mode==='theatre',p=novel?resolvePreset(l,roleId):undefined;
+ const novel=mode==='meeting'||mode==='theatre',p=mode==='meeting'?meetingPreset(l,roleId):novel?resolvePreset(l,roleId):undefined;
  const hash=p?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),b=>b.toString(16).padStart(2,'0')).join(''):'native';
  const profile=novel?createNativeState().profiles[slot]:taskProfiles(l.taskProfiles)[slot];
  return {profile,preset:nativePreset(slot),elsewherePreset:p,revision:l.revision,requestedPresetId:p?.id||'native',actualPresetId:p?.id||'native',roleId,configSource:novel?'elsewhere-v1':'native-task',presetHash:hash,profileBaseHash:hash};

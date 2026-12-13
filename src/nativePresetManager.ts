@@ -1,3 +1,4 @@
+import {meetingPreset} from './core/dogtopia';
 import {isTextPresetPack,novelToTextPreset,omittedTextPresetScopes,readTextPresetPack,selectTextPreset,textPresetBytes} from './core/textPresetExchange';
 import {escHtml as esc} from './core/footprints';
 import {builtinPreset, readElsewherePresetFile, unifyElsewherePreset, validateElsewherePreset, validatePresetLibrary, resolvePreset, importElsewherePreset, replaceSharedPreset, deletePreset, presetOverride, presetFilename, PRESET_MAX_BYTES, presetObject, type ElsewherePreset, type LegacyElsewherePreset, type ElsewherePresetLibrary, type PresetItem} from './core/elsewherePreset';
@@ -14,14 +15,14 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
   let actor: Actor | null = null;
   let library: ElsewherePresetLibrary | null = null;
   let upgrade: PresetUpgradeBackup | undefined;
-  let scope: 'role' | 'shared' = 'role';
+  let scope: 'role' | 'shared' | 'meeting' = 'role';
   let busy = false, reload = true, status = '', search = '', onlyEnabled = false, dragId = '', fileRead = 0;
   let dialog: HTMLDialogElement | null = null;
 
   const effective = () => resolvePreset(library!, actor!.id);
   const base = () => library!.presets.find(p => p.id === effective().id)!;
-  const key = () => JSON.stringify([actor?.id, actor && library ? effective().id : '', scope]);
-  const original = () => scope === 'shared' ? base() : effective();
+  const key = () => JSON.stringify([actor?.id, scope==='meeting'?'meeting':actor && library ? effective().id : '', scope]);
+  const original = () => scope === 'meeting' ? meetingPreset(library!,actor!.id) : scope === 'shared' ? base() : effective();
   const edited = () => drafts.get(key())?.edited || original();
   const locked = () => scope === 'shared' && base().id === 'native';
   const error = (e: unknown) => e instanceof Error ? e.message : '操作未完成，原数据保留。';
@@ -58,7 +59,7 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
   function renderList(focusId?: string) {
     const list = host?.querySelector('[data-terminal-list]');
     const vp = viewport(), scroll = vp?.scrollTop || 0;
-    if (list) list.innerHTML = renderNativePromptList(edited(), base(), locked());
+    if (list) list.innerHTML = renderNativePromptList(edited(), scope === 'meeting' ? original() : base(), locked());
     filter();
     feedback();
     if (focusId) {
@@ -81,8 +82,17 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
       return;
     }
     const p = edited();
+    const meeting = meetingPreset(library,actor.id);
+    const separate = Object.hasOwn(library.meetingOnly || {}, actor.id);
     host.innerHTML = `<div class="terminal-presets native-preset-panel"><section class="terminal-current">
-      <div class="terminal-select-line"><label class="grow">${esc(actor.name)}的小说预设<select class="field" data-preset-select aria-label="角色小说预设">${options(library.bindings[actor.id]?.presetId || 'inherit', true)}</select></label></div>
+      <p class="terminal-caption">面对面与平行世界：${esc(meeting.name)}${separate?'（独立）':''}。戏中戏沿用共用小说预设。</p>
+      <div class="terminal-preset-tools">
+        ${toolbar('meeting',scope==='meeting'?'返回共用小说预设':'编辑面对面预设')}
+        ${toolbar('dogtopia','恢复面对面默认')}
+        ${separate?toolbar('rejoin','面对面跟随共用'):''}
+      </div>
+      <div class="terminal-select-line" ${scope==='meeting'?'hidden style="display:none"':''}><label class="grow">${esc(actor.name)}的小说预设<select class="field" data-preset-select aria-label="角色小说预设">${options(library.bindings[actor.id]?.presetId || 'inherit', true)}</select></label></div>
+      ${scope==='meeting'?'<p class="terminal-caption">仅编辑此角色的面对面预设，保存后独立于共用小说预设。</p>':''}
       <h3 class="native-preset-title">${esc(p.name)}</h3>
       ${scope === 'shared' ? `<p class="terminal-caption" data-preset-scope-notice>正在修改共享本体。使用角色：${esc(references().join('、') || '无')}。</p>${toolbar('scope', '返回角色编辑')}` : ''}
       ${locked() ? `<p class="terminal-caption">内置预设可复制后编辑。</p>` : ''}
@@ -95,13 +105,13 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
       <div class="terminal-prompt-list" data-terminal-list></div>
       <details class="terminal-profile-settings" data-preset-tools ${toolsOpen ? 'open' : ''}><summary>预设管理</summary>
         <div class="terminal-preset-tools">
-          ${toolbar('new','新建空白预设')}${toolbar('copy','复制预设')}${toolbar('scope',scope === 'shared' ? '返回角色编辑' : '编辑共享本体')}
+          ${scope==='meeting'?'':`${toolbar('new','新建空白预设')}${toolbar('copy','复制预设')}${toolbar('scope',scope === 'shared' ? '返回角色编辑' : '编辑共享本体')}
           ${scope === 'shared' && !locked() ? toolbar('metadata','名称与简介') : ''}
-          ${scope === 'role' ? toolbar('inherit','恢复角色继承值') : ''}
+          ${scope === 'role' ? toolbar('inherit','恢复角色继承值') : ''}`}
           <label class="preset-button terminal-import">导入预设<input type="file" data-native-import aria-label="导入原生预设" accept=".json,application/json"></label>
-          ${p.entries.length?toolbar('export','导出 JSON'):''}${p.id !== 'native' ? toolbar('delete','删除预设') : ''}
+          ${p.entries.length?toolbar('export','导出 JSON'):''}${scope !== 'meeting' && p.id !== 'native' ? toolbar('delete','删除预设') : ''}
         </div>
-        <label class="terminal-label">全局默认预设<select class="field" data-preset-default>${options(library.defaultPresetId)}</select></label>
+        <label class="terminal-label" ${scope==='meeting'?'hidden style="display:none"':''}>全局默认预设<select class="field" data-preset-default>${options(library.defaultPresetId)}</select></label>
       </details>
       <details class="terminal-profile-settings" data-preset-backups ${backupOpen ? 'open' : ''}><summary>原生预设备份与恢复</summary>
         ${upgrade ? '<p class="terminal-caption">已沿用选定的旧配置。升级前的面对面和戏中戏设置均可恢复。</p>' : ''}
@@ -174,7 +184,7 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
         if (!library || !actor || editKey !== key() || busy || locked()) throw Error('编辑对象已变化，请重新打开条目');
         const next = structuredClone(edited());
         if (action === 'delete') {
-          if (!window.confirm(`删除「${entry!.name}」？${scope === 'role' ? '仅修改此角色。' : '保存后会影响使用此共享预设的角色。'}`)) return;
+          if (!window.confirm(`删除「${entry!.name}」？${scope !== 'shared' ? '仅修改此角色。' : '保存后会影响使用此共享预设的角色。'}`)) return;
           next.entries = next.entries.filter(e => e.id !== id);
         } else {
           if (!form.reportValidity()) return;
@@ -237,7 +247,10 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
       if (await choose('配置已经更新', '重新读取后发现当前配置有变化。确认后，当前草稿将替换这份配置。', [['save', '用草稿替换'], ['cancel', '继续核对']]) !== 'save') return false;
     }
     let next: ElsewherePresetLibrary;
-    if (scope === 'shared') next = replaceSharedPreset(library!, draft.edited);
+    if (scope === 'meeting') {
+      next = structuredClone(library!);
+      (next.meetingOnly ??= {})[actor!.id] = draft.edited;
+    } else if (scope === 'shared') next = replaceSharedPreset(library!, draft.edited);
     else {
       next = structuredClone(library!);
       const presetId = next.bindings[actor!.id]?.presetId || 'inherit';
@@ -278,6 +291,21 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
       return;
     }
     if (!library || !actor) return;
+    if (action === 'meeting') {
+      scope = scope==='meeting'?'role':'meeting';
+      search=''; onlyEnabled=false; status=''; render(); return;
+    }
+    if (action === 'dogtopia' || action === 'rejoin') {
+      const reset = action === 'dogtopia';
+      if (await choose(reset?'恢复面对面默认':'面对面跟随共用',
+        `将替换「${actor.name}」的面对面预设与该模式草稿，平行世界也将使用${reset?'Dogtopia V2.0':'共用预设（内置基础为空时使用 Dogtopia）'}。普通聊天、戏中戏与其他角色不变。`,
+        [['yes',reset?'确认恢复':'确认跟随'],['cancel','取消']])!=='yes') return;
+      const next = structuredClone(library);
+      if(reset)(next.meetingOnly??={})[actor.id]='default';
+      else if(next.meetingOnly)delete next.meetingOnly[actor.id];
+      if(await commit(next)){scope='meeting'; drafts.delete(key()); render();}
+      return;
+    }
     if (action === 'new' || action === 'copy') {
       const preset = action === 'new' ? {...builtinPreset(), name: '未命名预设', description: ''} : {...edited(), name: edited().name.slice(0, 198) + '副本'};
       await addPreset({...preset, id: crypto.randomUUID()});
@@ -355,13 +383,21 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
     }
     const exchange=isTextPresetPack(bytes)?selectTextPreset(readTextPresetPack(bytes),'meeting'):null;
     const imported:ElsewherePreset|LegacyElsewherePreset = exchange?.preset || readElsewherePresetFile(bytes);
+    if(!exchange && scope==='meeting')throw Error('共用小说文件请返回共用小说预设后导入。');
     const previous = 'settings' in imported ? (imported as LegacyElsewherePreset).settings : undefined;
     const differs = previous && JSON.stringify(previous.meeting) !== JSON.stringify(previous.theatre);
-    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。${exchange?'见面条目将用作 Elsewhere 共用小说预设，不会影响普通聊天。'+omittedTextPresetScopes(exchange.omitted):''}`;
+    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。${exchange?'将替换面对面预设与草稿，平行世界同步使用，不影响普通聊天和戏中戏。'+omittedTextPresetScopes(exchange.omitted):''}`;
     const choices: [string, string][] = [['meeting','确认导入']];
     if (differs) choices.push(['theatre','沿用原戏中戏']);
     const option = await choose('导入原生预设', description, [...choices, ['cancel','取消']]);
-    if (option !== 'cancel') await addPreset(unifyElsewherePreset(imported, option === 'theatre' ? 'theatre' : 'meeting'));
+    if (option === 'cancel') return;
+    if (exchange) {
+      const next=structuredClone(library!);
+      (next.meetingOnly??={})[actor!.id]=exchange.preset;
+      if(await commit(next)){scope='meeting';drafts.delete(key());render();}
+      return;
+    }
+    await addPreset(unifyElsewherePreset(imported, option === 'theatre' ? 'theatre' : 'meeting'));
   }
   async function changeSelection(select: HTMLSelectElement) {
     if (!library || !actor) return;

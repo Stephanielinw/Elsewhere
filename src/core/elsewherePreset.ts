@@ -30,6 +30,7 @@ export interface ElsewherePresetLibrary {
   presets: ElsewherePreset[];
   defaultPresetId: string;
   bindings: Record<string, PresetBinding>;
+  meetingOnly?: Record<string, ElsewherePreset | 'default'>;
   taskProfiles?: unknown;
   legacyNotice?: boolean;
 }
@@ -202,7 +203,7 @@ function legacyBinding(value: unknown, presets: (ElsewherePreset | LegacyElsewhe
 }
 export function validatePresetLibrary(v: unknown, source: PresetMode = 'meeting'): ElsewherePresetLibrary {
   const legacy = presetObject(v) && v.schemaVersion === 1;
-  fields(v, ['schemaVersion', 'revision', 'presets', legacy ? 'defaults' : 'defaultPresetId', 'bindings', 'taskProfiles', 'legacyNotice'], '预设库');
+  fields(v, ['schemaVersion', 'revision', 'presets', legacy ? 'defaults' : 'defaultPresetId', 'bindings', 'taskProfiles', 'legacyNotice', ...(legacy ? [] : ['meetingOnly'])], '预设库');
   if ((!legacy && v.schemaVersion !== 2) || !Number.isSafeInteger(v.revision) || Number(v.revision) < 0 || !Array.isArray(v.presets) || !v.presets.length || v.presets.length > 20 || !presetObject(v.bindings) || Object.keys(v.bindings).length > 500) throw Error('预设库结构无效，原数据保留');
   const old = v.presets.map(legacy ? readPreset : validateElsewherePreset);
   if (legacy && old.some(p => !('settings' in p))) throw Error('旧预设缺少模式设置');
@@ -222,6 +223,14 @@ export function validatePresetLibrary(v: unknown, source: PresetMode = 'meeting'
   }
   if (!presetId(defaultPresetId) || !presets.some(p => p.id === defaultPresetId)) throw Error('默认预设不存在');
   const result: ElsewherePresetLibrary = {schemaVersion: 2, revision: Number(v.revision), presets, defaultPresetId, bindings: {}, ...(v.taskProfiles === undefined ? {} : {taskProfiles: structuredClone(v.taskProfiles)}), ...(v.legacyNotice === true ? {legacyNotice: true} : {})};
+  if (v.meetingOnly !== undefined) {
+    if (!presetObject(v.meetingOnly) || Object.keys(v.meetingOnly).length > 500) throw Error('面对面预设无效');
+    result.meetingOnly = {};
+    for (const [roleId, value] of Object.entries(v.meetingOnly)) {
+      if (!presetId(roleId)) throw Error('角色 ID 无效');
+      result.meetingOnly[roleId] = value === 'default' ? value : validateElsewherePreset(value);
+    }
+  }
   for (const [roleId, value] of Object.entries(v.bindings)) {
     if (!presetId(roleId)) throw Error('角色 ID 无效');
     if (legacy) {

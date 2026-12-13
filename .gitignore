@@ -6,6 +6,7 @@
 !/.env.example
 !/index.html
 !/metadata.json
+!/src/core/dogtopia.json
 !/package.json
 !/package-lock.json
 !/tsconfig.json
@@ -95,6 +96,7 @@
 # Arbitrarily named private JSON exports remain excluded, including inside src.
 **/*.json
 !/metadata.json
+!/src/core/dogtopia.json
 !/package.json
 !/package-lock.json
 !/tsconfig.json

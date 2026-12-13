@@ -2997,7 +2997,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function currentPlayerFields(user:UserProfileData):Record<string,string>{
     const player=user.playerIdentity;
     return {
-      name:user.name||'',pronouns:user.pronouns||'',identity:user.identity||'',background:user.background||'',notes:user.notes||'',
+      name:user.name||'',pronouns:user.pronouns||'',background:user.background||'',notes:user.notes||'',
       playerKind:player?.kind||'self',playerWork:player?.kind==='canon'?player.work:'',playerEra:player?.kind==='canon'?player.era:''
     };
   }
@@ -3123,9 +3123,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           fv.name
         )}" maxlength="80" placeholder="角色应该怎样叫我？"></div><div class="fieldrow"><label>代词 / 称谓（可选）</label><input class="field" name="pronouns" value="${esc(
         fv.pronouns
-      )}" maxlength="100" placeholder="例如：她 / 他 / TA"></div><div class="fieldrow"><label>我的性格、身份与自我介绍</label><textarea class="field long-field" name="identity" placeholder="我是谁、我的性格、习惯、边界……">${esc(
-        fv.identity
-      )}</textarea></div><div class="fieldrow"><label>过往经历 / 背景</label><textarea class="field long-field" name="background" placeholder="角色应该知道的背景……">${esc(
+      )}" maxlength="100" placeholder="例如：她 / 他 / TA"></div><div class="fieldrow"><label>过往经历 / 背景</label><textarea class="field long-field" name="background" placeholder="角色应该知道的背景……">${esc(
         fv.background
       )}</textarea></div><div class="fieldrow"><label>其他补充</label><textarea class="field" name="notes" placeholder="补充描述……">${esc(
         fv.notes
@@ -8220,7 +8218,6 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       for (const k of [
         'name',
         'pronouns',
-        'identity',
         'background',
         'notes',
       ] as const) {

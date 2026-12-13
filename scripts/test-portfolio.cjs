@@ -130,6 +130,14 @@ const wait=async(fn,phase)=>{const until=Date.now()+10000;while(Date.now()<until
   assert.equal(restored.roles[0].notes,'PRIVATE_ROLE_OVERRIDE');assert.equal(restored.roles[0].relationship,'PRIVATE_RELATIONSHIP');
   assert.equal(restored.roles[0].chats[0].text,'PRIVATE_OLD_CHAT');assert.equal(restored.roles[0].diaries[0].text,'PRIVATE_OLD_DIARY');
   assert.equal(restored.portfolio.inactive[0].world.roles[0].id,newRoleId);
+  await edit();
+  const profile=p.locator('#user-profile-form');
+  assert.equal(await profile.locator('[name=identity]').count(),0,'personality field is no longer in My Profile');
+  await profile.locator('[name=background]').fill('仍可修改背景');
+  await p.getByTestId('save-user-profile-btn').click();
+  const edited=await saved();
+  assert.equal(edited.user.background,'仍可修改背景');
+  assert.equal(edited.user.identity,'PRIVATE_OLD_IDENTITY','saving visible fields retains old identity text');
   await p.locator('[data-action=enter][data-id=original-counterpart]').click();
   await p.locator('.dock [data-view=chat]').click();
   assert.equal(await p.locator('#message-input').inputValue(),'PRIVATE_UNSENT_DRAFT');

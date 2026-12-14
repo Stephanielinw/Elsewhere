@@ -5271,7 +5271,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         <button type="button" data-writing-preset-tab="chat" aria-controls="phone-preset-root">线上聊天</button>
         <button type="button" data-writing-preset-tab="novel" aria-controls="native-preset-root">小说</button>
       </div>
-      <div id="phone-preset-root" class="terminal-page" hidden></div><div id="native-preset-root" hidden></div>
+      <div id="phone-preset-root" hidden></div><div id="native-preset-root" hidden></div>
     </div>`);
   }
   function phoneSettingsCards() {
@@ -5651,19 +5651,23 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     clearMediaURLs();
     if(view==='terminal'){terminalApi.mount(document.getElementById('terminal-api-root'));terminalAppearance.mount(document.querySelector('.terminal-page'));}
     const phonePresetRoot=app.querySelector<HTMLElement>('#phone-preset-root');
-    if(phonePresetRoot)mountPhoneTextPresetEditor(phonePresetRoot,()=>data.phoneTextPreset,next=>{
-      if(!checkWriteAccess())return false;
-      const old=data.phoneTextPreset;
-      if(next)data.phoneTextPreset=next;else delete data.phoneTextPreset;
-      if(save())return true;
-      if(old)data.phoneTextPreset=old;else delete data.phoneTextPreset;
-      return false;
-    });
     if(view==='presets'){
       const novelRoot=app.querySelector<HTMLElement>('#native-preset-root');
       const tabs=app.querySelectorAll<HTMLButtonElement>('[data-writing-preset-tab]');
       nativePresetManager.mount(novelRoot);
+      let phoneMounted=false;
       const showWritingPresetTab=()=>{
+        if(writingPresetTab==='chat'&&phonePresetRoot&&!phoneMounted){
+          phoneMounted=true;
+          mountPhoneTextPresetEditor(phonePresetRoot,()=>data.phoneTextPreset,next=>{
+            if(!checkWriteAccess())return false;
+            const old=data.phoneTextPreset;
+            if(next)data.phoneTextPreset=next;else delete data.phoneTextPreset;
+            if(save())return true;
+            if(old)data.phoneTextPreset=old;else delete data.phoneTextPreset;
+            return false;
+          });
+        }
         if(phonePresetRoot)phonePresetRoot.hidden=writingPresetTab!=='chat';
         if(novelRoot)novelRoot.hidden=writingPresetTab!=='novel';
         for(const tab of tabs){

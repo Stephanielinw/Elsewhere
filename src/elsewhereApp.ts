@@ -240,6 +240,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   let view = 'landing';
   let lastRenderedView = 'landing';
+  let writingPresetTab: 'chat'|'novel' = 'novel';
   let roleFormReturnView: 'chat' | 'roleinfo' | 'landing' = 'landing';
   let pendingScrollAnchorSelector = '';
   let diaryTab: 'char' | 'me' = 'char';
@@ -5262,10 +5263,16 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   function screenTerminal(): string {
     const cards = phoneSettingsCards();
-    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details><details class="card terminal-settings"><summary><span>05｜普通手机聊天预设</span>${uiIcon('down')}</summary><div id="phone-preset-root"></div></details></div>`);
+    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
   }
   function screenPresets(): string {
-    return shell(`${header('预设','home')}<div class="viewport"><div id="native-preset-root"></div></div>`);
+    return shell(`${header('预设','home')}<div class="viewport">
+      <div class="tabs" role="group" aria-label="文字预设类别">
+        <button type="button" data-writing-preset-tab="chat" aria-controls="phone-preset-root">线上聊天</button>
+        <button type="button" data-writing-preset-tab="novel" aria-controls="native-preset-root">小说</button>
+      </div>
+      <div id="phone-preset-root" class="terminal-page" hidden></div><div id="native-preset-root" hidden></div>
+    </div>`);
   }
   function phoneSettingsCards() {
     const r=role()!;
@@ -5652,7 +5659,26 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(old)data.phoneTextPreset=old;else delete data.phoneTextPreset;
       return false;
     });
-    if(view==='presets')nativePresetManager.mount(document.getElementById('native-preset-root'));
+    if(view==='presets'){
+      const novelRoot=app.querySelector<HTMLElement>('#native-preset-root');
+      const tabs=app.querySelectorAll<HTMLButtonElement>('[data-writing-preset-tab]');
+      nativePresetManager.mount(novelRoot);
+      const showWritingPresetTab=()=>{
+        if(phonePresetRoot)phonePresetRoot.hidden=writingPresetTab!=='chat';
+        if(novelRoot)novelRoot.hidden=writingPresetTab!=='novel';
+        for(const tab of tabs){
+          const active=tab.dataset.writingPresetTab===writingPresetTab;
+          tab.classList.toggle('active',active);
+          tab.setAttribute('aria-pressed',String(active));
+        }
+      };
+      for(const tab of tabs)tab.addEventListener('click',()=>{
+        writingPresetTab=tab.dataset.writingPresetTab==='chat'?'chat':'novel';
+        showWritingPresetTab();
+        app.querySelector<HTMLElement>('.viewport')?.scrollTo({top:0});
+      });
+      showWritingPresetTab();
+    }
     const launcher=view==='home'?app.querySelector<HTMLElement>('.home-view'):null;
     if(launcher)homePager.mount(launcher);
     restoreUIState(uiSnap, !scroll, document, sameView);

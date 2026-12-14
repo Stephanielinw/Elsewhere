@@ -42,16 +42,20 @@ const server=http.createServer((req,res)=>{
    await page.locator('#app[data-storage-state=ready][data-write-access=writer]').waitFor();
    await page.locator('[data-action=enter][data-id=fixture-role]').click();
   };
-  const openTerminal=async()=>{
-   await page.locator('.dock [data-view=terminal]').click();
-   const summary=page.locator('summary').filter({hasText:'普通手机聊天预设'});
-   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
+  const openPresets=async()=>{
+   await page.locator('[data-home-page="1"]').click();
+   await page.getByRole('button',{name:'打开预设',exact:true}).click();
+  };
+  const mode=label=>page.getByRole('button',{name:label,exact:true});
+  const openChatPresets=async()=>{
+   await openPresets();
+   await mode('线上聊天').click();
   };
   const saved=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)).phoneTextPreset,store);
   const upload=async data=>page.locator('[data-phone-import]').setInputFiles({name:'parallel.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
   const fixture=(modes,entries)=>({format:'parallel-text-preset',schemaVersion:1,name:'来自 Parallel',exportedAt:'2026-12-02T16:00:00Z',modes,entries});
   const item=(mode,name,role,sort_order,enabled=true)=>({mode,name,role,sort_order,enabled,content:name,group:'口吻'});
-  await page.goto(origin);await enter();await openTerminal();
+  await page.goto(origin);await enter();await openChatPresets();
   const dog=require('../src/core/dogtopia.json');
   const chat=dog.entries.filter(e=>e.mode==='chat');
   assert.equal(await page.locator('[data-entry-content]').count(),chat.length);
@@ -63,6 +67,12 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('button',{name:'保存普通聊天预设'}).click();
   assert.equal((await saved()).entries[0].content,'EDITED_TEXT');
   await page.locator('[data-entry-content]').first().fill('UNSAVED_CHANGE');
+  await mode('小说').click();
+  await page.locator('#native-preset-root .native-preset-title').filter({hasText:dog.name}).waitFor();
+  assert.equal(await page.locator('#phone-preset-root').isVisible(),false);
+  assert.equal((await saved()).entries[0].content,'EDITED_TEXT');
+  await mode('线上聊天').click();
+  assert.equal(await page.locator('[data-entry-content]').first().inputValue(),'UNSAVED_CHANGE');
   await page.getByRole('button',{name:'取消编辑'}).click();
   assert.equal(await page.locator('[data-entry-content]').first().inputValue(),'EDITED_TEXT');
   await upload(fixture(['call'],[item('call','CALL_ONLY','system',0)]));
@@ -76,7 +86,7 @@ const server=http.createServer((req,res)=>{
   const dl=await dlPromise,body=JSON.parse(fs.readFileSync(await dl.path(),'utf8'));
   assert.deepEqual(body.modes,['chat']);assert.deepEqual(body.entries.map(e=>[e.name,e.group,e.enabled]),[['ACTIVE_USER','口吻',true],['ACTIVE_ASSISTANT','口吻',true],['DISABLED_CHAT','口吻',false]]);
   assert.doesNotMatch(JSON.stringify(body),/synthetic-key|NOVEL_ONLY|CALL_ONLY/);
-  await page.reload();await enter();await openTerminal();
+  await page.reload();await enter();await openChatPresets();
   assert.equal(await page.locator('[data-entry-content]').first().inputValue(),'ACTIVE_USER');
   const send=async text=>{
    const n=wires.length;
@@ -96,7 +106,7 @@ const server=http.createServer((req,res)=>{
   assert.match(JSON.stringify(withPreset),/实际发给角色的文本/);
   assert.doesNotMatch(JSON.stringify(withPreset),/DISABLED_CHAT|NOVEL_ONLY|CALL_ONLY/);
   await page.locator('[data-action=home]').first().click();
-  await openTerminal();
+  await openChatPresets();
   await page.getByRole('button',{name:'恢复内置默认'}).click();
   assert.equal(await saved(),undefined);
   const reset=await send('恢复默认后的手机信息');
@@ -104,8 +114,8 @@ const server=http.createServer((req,res)=>{
   for(const row of chat.filter(e=>e.enabled))assert.ok(reset.some(m=>m.content===row.content));
   assert.match(JSON.stringify(reset),/恢复默认后的手机信息/);
   await page.locator('[data-action=home]').first().click();
-  await page.locator('[data-home-page="1"]').click();
-  await page.getByRole('button',{name:'打开预设',exact:true}).click();
+  await openPresets();
+  await mode('小说').click();
   const tools=page.locator('details[data-preset-tools]');
   await tools.locator('summary').click();
   const novelUpload=async data=>page.locator('[data-native-import]').setInputFiles({name:'novel.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});

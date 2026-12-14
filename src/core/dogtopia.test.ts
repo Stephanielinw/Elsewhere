@@ -4,6 +4,7 @@ import {compileOpeningPrompt,compileNativeConversation} from './prompt';
 import {defaults,createRole} from './defaults';
 import {requestMessages} from './conversationPrompt';
 import {dogtopia,meetingPreset} from './dogtopia';
+import {requestWritingPreset} from "./presetLibrary";
 import {emptyPresetLibrary,resolvePreset,validatePresetLibrary} from './elsewherePreset';
 import {novelToTextPreset,selectTextPreset,textPresetBytes,readTextPresetPack} from './textPresetExchange';
 import {branchConversation,createBranch} from './parallelStory';
@@ -67,4 +68,29 @@ test('public defaults retain all approved sections and original examples without
  assert.equal(plain.enabled,false);
  assert.match(plain.content,/原创例句/);
  assert.doesNotMatch(JSON.stringify(meeting.entries),/_____685745cf|HIGH_TENSION_DIRTY_TALK|STYLE_CARD_CINEMATIC_CRISP|造梦犬|高邮|明海|茉莉|\bLin\b/);
+});
+
+test('scene, parallel and theatre share one novel preset, without taking over chat or intermission',()=>{
+ const library=emptyPresetLibrary();
+ const d=defaults(),r=createRole('REAL_ACTOR','','','',''); d.user.name='REAL_PLAYER'; d.roles=[r];
+ const t=Date.now();
+ r.scene={id:'scene',where:'场地',startedAt:t-1000,messages:[]};
+ r.play={id:'play',title:'戏内',world:'STAGE_ONLY',char:'STAGE_ACTOR',user:'STAGE_PLAYER',startedAt:t-1000,messages:[]};
+ const custom=(id:string,content:string)=>({...dogtopia('meeting'),id,entries:[{id:'one',name:'文风',enabled:true,role:'system' as const,content}]});
+ const legacy=custom('legacy-novel','LEGACY_STYLE');
+ library.presets.push(legacy); library.defaultPresetId=legacy.id;
+ const scoped=custom('current-novel','SHARED_NOVEL {{char}} / {{user}}');
+ library.meetingOnly={[r.id]:scoped};
+ const before=JSON.stringify(library);
+ assert.deepEqual(requestWritingPreset(library,'meeting',r.id),scoped);
+ assert.deepEqual(requestWritingPreset(library,'theatre',r.id),scoped);
+ assert.deepEqual(requestWritingPreset(library,'theatre','other-role'),legacy);
+ assert.equal(requestWritingPreset(library,'chat',r.id),undefined);
+ assert.equal(requestWritingPreset(library,'intermission',r.id),undefined);
+ const theatre=compileNativeConversation(d,r,'play','本轮',{nowTs:t,elsewherePreset:requestWritingPreset(library,'theatre',r.id)});
+ const prompt=requestMessages(theatre).map(m=>m.content).join('\n');
+ assert.match(prompt,/SHARED_NOVEL STAGE_ACTOR \/ STAGE_PLAYER/);
+ assert.match(prompt,/STAGE_ONLY/);
+ assert.doesNotMatch(prompt,/LEGACY_STYLE|REAL_ACTOR|REAL_PLAYER/);
+ assert.equal(JSON.stringify(library),before);
 });

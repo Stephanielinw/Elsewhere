@@ -160,9 +160,14 @@ export class ElsewherePresetRepository {
   }finally{db.close();}
  }
 }
+// Only writing rules are shared. Each native mode retains its own context and format.
+export function requestWritingPreset(library:ElsewherePresetLibrary,mode:ConversationMode,roleId:string){
+ return mode==='meeting'||mode==='theatre'?meetingPreset(library,roleId):undefined;
+}
+
 export async function loadElsewhereRequestPreset(mode:ConversationMode,roleId:string,signal?:AbortSignal){
  const l=await new ElsewherePresetRepository().load(signal),slot=mode==='theatre'||mode==='intermission'?'theatre':'meeting';
- const novel=mode==='meeting'||mode==='theatre',p=mode==='meeting'?meetingPreset(l,roleId):novel?resolvePreset(l,roleId):undefined;
+ const novel=mode==='meeting'||mode==='theatre',p=requestWritingPreset(l,mode,roleId);
  const hash=p?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(p)))),b=>b.toString(16).padStart(2,'0')).join(''):'native';
  const profile=novel?createNativeState().profiles[slot]:taskProfiles(l.taskProfiles)[slot];
  return {profile,preset:nativePreset(slot),elsewherePreset:p,revision:l.revision,requestedPresetId:p?.id||'native',actualPresetId:p?.id||'native',roleId,configSource:novel?'elsewhere-v1':'native-task',presetHash:hash,profileBaseHash:hash};

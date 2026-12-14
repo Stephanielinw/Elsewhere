@@ -112,7 +112,7 @@ export function compileConversationPrompt(preset:NativePreset,rawProfile:NativeP
   const firstPartyPreset=context.mode==='chat'?options.phoneTextPreset:context.mode==='meeting'||context.mode==='theatre'?options.elsewherePreset:undefined;
   if(firstPartyPreset){
     const p=validateElsewherePreset(firstPartyPreset);
-    const entries=p.entries.filter(e=>e.enabled&&e.content.trim()).map((e,index)=>({role:e.role,content:context.mode==='theatre'?e.content:e.content.replace(/\{\{(user|char)\}\}/g,(_,key)=>key==='user'?context.user:context.char),sourceId:'preset:'+p.id+':'+e.id,sourceName:e.name,orderIndex:index}));
+    const entries=p.entries.filter(e=>e.enabled&&e.content.trim()).map((e,index)=>({role:e.role,content:e.content.replace(/\{\{(user|char)\}\}/g,(_,key)=>key==='user'?context.user:context.char),sourceId:'preset:'+p.id+':'+e.id,sourceName:e.name,orderIndex:index}));
     for(const e of entries)for(const conflict of memoryRuleConflicts(e.content,context.memoryDenied||[]))result.diagnostics.push({code:'memory-config-conflict',severity:'error',sourceId:e.sourceId,message:'预设条目与用户已确认纠正冲突：'+conflict});
     const index=result.messages.findIndex(m=>m.marker==='chatHistory'||m.sourceId==='native-format'||m.sourceId==='current-input');
     result.messages.splice(index<0?result.messages.length:index,0,...entries);

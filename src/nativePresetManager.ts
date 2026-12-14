@@ -15,7 +15,7 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
   let actor: Actor | null = null;
   let library: ElsewherePresetLibrary | null = null;
   let upgrade: PresetUpgradeBackup | undefined;
-  let scope: 'role' | 'shared' | 'meeting' = 'role';
+  let scope: 'role' | 'shared' | 'meeting' = 'meeting';
   let busy = false, reload = true, status = '', search = '', onlyEnabled = false, dragId = '', fileRead = 0;
   let dialog: HTMLDialogElement | null = null;
 
@@ -85,14 +85,14 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
     const meeting = meetingPreset(library,actor.id);
     const separate = Object.hasOwn(library.meetingOnly || {}, actor.id);
     host.innerHTML = `<div class="terminal-presets native-preset-panel"><section class="terminal-current">
-      <p class="terminal-caption">面对面与平行世界：${esc(meeting.name)}${separate?'（独立）':''}。戏中戏沿用共用小说预设。</p>
+      <p class="terminal-caption">当前小说预设：${esc(meeting.name)}${separate?'（角色独立）':''}。面对面、戏中戏和平行宇宙共用写作规则，剧情和记忆各自独立。</p>
       <div class="terminal-preset-tools">
-        ${toolbar('meeting',scope==='meeting'?'返回共用小说预设':'编辑面对面预设')}
-        ${toolbar('dogtopia','恢复面对面默认')}
-        ${separate?toolbar('rejoin','面对面跟随共用'):''}
+        ${toolbar('meeting',scope==='meeting'?'查看旧版共用库':'返回当前小说预设')}
+        ${toolbar('dogtopia','恢复小说默认')}
+        ${separate?toolbar('rejoin','小说跟随旧共用库'):''}
       </div>
       <div class="terminal-select-line" ${scope==='meeting'?'hidden style="display:none"':''}><label class="grow">${esc(actor.name)}的小说预设<select class="field" data-preset-select aria-label="角色小说预设">${options(library.bindings[actor.id]?.presetId || 'inherit', true)}</select></label></div>
-      ${scope==='meeting'?'<p class="terminal-caption">仅编辑此角色的面对面预设，保存后独立于共用小说预设。</p>':''}
+      ${scope==='meeting'?'<p class="terminal-caption">只编辑当前角色的小说预设。</p>':''}
       <h3 class="native-preset-title">${esc(p.name)}</h3>
       ${scope === 'shared' ? `<p class="terminal-caption" data-preset-scope-notice>正在修改共享本体。使用角色：${esc(references().join('、') || '无')}。</p>${toolbar('scope', '返回角色编辑')}` : ''}
       ${locked() ? `<p class="terminal-caption">内置预设可复制后编辑。</p>` : ''}
@@ -297,8 +297,8 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
     }
     if (action === 'dogtopia' || action === 'rejoin') {
       const reset = action === 'dogtopia';
-      if (await choose(reset?'恢复面对面默认':'面对面跟随共用',
-        `将替换「${actor.name}」的面对面预设与该模式草稿，平行世界也将使用${reset?'Dogtopia V2.0':'共用预设（内置基础为空时使用 Dogtopia）'}。普通聊天、戏中戏与其他角色不变。`,
+      if (await choose(reset?'恢复小说默认':'小说跟随旧共用库',
+        `「${actor.name}」的三种小说模式将使用${reset?' Dogtopia V2.0':'旧共用库（内置基础为空时用 Dogtopia）'}。当前小说预设与草稿将被替换；旧共用库、线上聊天及其他角色不变。`,
         [['yes',reset?'确认恢复':'确认跟随'],['cancel','取消']])!=='yes') return;
       const next = structuredClone(library);
       if(reset)(next.meetingOnly??={})[actor.id]='default';
@@ -383,10 +383,10 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
     }
     const exchange=isTextPresetPack(bytes)?selectTextPreset(readTextPresetPack(bytes),'meeting'):null;
     const imported:ElsewherePreset|LegacyElsewherePreset = exchange?.preset || readElsewherePresetFile(bytes);
-    if(!exchange && scope==='meeting')throw Error('共用小说文件请返回共用小说预设后导入。');
+    if(!exchange && scope==='meeting')throw Error('旧版 Elsewhere 原生文件请在「查看旧版共用库」中导入。');
     const previous = 'settings' in imported ? (imported as LegacyElsewherePreset).settings : undefined;
     const differs = previous && JSON.stringify(previous.meeting) !== JSON.stringify(previous.theatre);
-    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。${exchange?'将替换面对面预设与草稿，平行世界同步使用，不影响普通聊天和戏中戏。'+omittedTextPresetScopes(exchange.omitted):''}`;
+    const description = `${imported.name} · ${imported.entries.length} 条 Prompt。${differs ? '两种旧设置不同。默认将面对面篇幅与文风转换为普通条目。' : ''}导入后用于当前角色。${exchange?'将替换当前小说预设与草稿，面对面、戏中戏和平行宇宙同步使用，不影响线上聊天或旧共用库。'+omittedTextPresetScopes(exchange.omitted):''}`;
     const choices: [string, string][] = [['meeting','确认导入']];
     if (differs) choices.push(['theatre','沿用原戏中戏']);
     const option = await choose('导入原生预设', description, [...choices, ['cancel','取消']]);
@@ -490,14 +490,14 @@ export function createNativePresetManager(context: {currentRole: () => Actor | n
       if (drafts.size && await choose('有未保存的修改', '保留当前标签页草稿并离开，或继续编辑。', [['leave','保留草稿并离开'], ['cancel','继续编辑']]) !== 'leave') return false;
       ++fileRead;
       dialog?.close();
-      scope = 'role'; search = ''; onlyEnabled = false; collapsed.clear(); reload = true;
+      scope = 'meeting'; search = ''; onlyEnabled = false; collapsed.clear(); reload = true;
       return true;
     },
     mount(element: HTMLElement | null) {
       detach(); host = element;
       if (!host) return;
       const current = context.currentRole();
-      if (actor?.id !== current?.id) { dialog?.close(); scope = 'role'; reload = true; }
+      if (actor?.id !== current?.id) { dialog?.close(); scope = 'meeting'; reload = true; }
       actor = current;
       host.addEventListener('click', click); host.addEventListener('change', change); host.addEventListener('input', input);
       host.addEventListener('dragstart', dragstart); host.addEventListener('dragover', dragover); host.addEventListener('drop', drop); host.addEventListener('dragend', dragend);

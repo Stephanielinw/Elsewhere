@@ -14,6 +14,11 @@ test('Dogtopia is the ordinary phone default, not a background or theatre prompt
  const text=requestMessages(compileOpeningPrompt(d,r,Date.now()));
  const rows=dogtopia('chat').entries.filter(e=>e.enabled);
  assert.ok(rows.length);
+ const openingText=text.map(m=>m.content).join('\n');
+ assert.match(openingText,/真有后续时可以接回之前的话题/);
+ assert.match(openingText,/不把事情讲成自己已经做过/);
+ assert.doesNotMatch(JSON.stringify(dogtopia('meeting')),/真有后续时可以接回之前的话题/);
+
  assert.deepEqual(text.filter(m=>rows.some(e=>e.content===m.content)).map(m=>m.content),rows.map(e=>e.content));
  const t=Date.now();
  r.play={id:'play',title:'合成剧',world:'THEATRE_WORLD',user:'戏内访客',char:'戏内守灯人',startedAt:t-1000,messages:[]};

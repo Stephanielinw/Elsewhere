@@ -4,8 +4,8 @@ import {frameStyle} from './core/avatarAppearance';
 import {findPresetFrameByIdOrUrl,isAllowedFrameSource} from './core/avatarFrames';
 import {escHtml as esc} from './core/footprints';
 
-type AvatarOwner=AvatarFrameFields&{id?:string;name?:string;avatarMediaId?:string;avatarCrop?:AvatarCrop};
-export interface AvatarOptions {previewUrl?:string;removed?:boolean;fallbackName?:string;framePreviewUrl?:string;loadedUrl?:string}
+type AvatarOwner=AvatarFrameFields&{id?:string;name?:string;avatarMediaId?:string;avatarCrop?:AvatarCrop;demoSample?:boolean};
+export interface AvatarOptions {previewUrl?:string;removed?:boolean;fallbackName?:string;framePreviewUrl?:string;loadedUrl?:string;defaultSrc?:string}
 
 export function renderAvatarFrameHtml(owner?:AvatarFrameFields|null,previewUrl=''):string {
  if(!owner)return '';
@@ -15,13 +15,18 @@ export function renderAvatarFrameHtml(owner?:AvatarFrameFields|null,previewUrl='
  return src?`<img class="avatar-frame" alt="" src="${esc(src)}" loading="eager" data-frame-id="${id}" style="${style}">`:'';
 }
 
+export const hasStockNineAvatar=(owner:AvatarOwner|null|undefined):boolean=>owner?.demoSample===true;
+
 export function avatarView(owner:AvatarOwner|null|undefined,kind:'role'|'user',classes:string,opts:AvatarOptions={}):string {
  const name=opts.fallbackName??owner?.name??(kind==='user'?'我':'?'),fallback=Array.from(name.trim()||(kind==='user'?'我':'?'))[0];
- const mediaId=opts.removed?'':owner?.avatarMediaId,src=opts.previewUrl||opts.loadedUrl;
+ const mediaId=opts.removed?'':owner?.avatarMediaId;
+ const customSrc=opts.previewUrl||(!opts.removed?opts.loadedUrl:undefined);
+ const stockSrc=kind==='role'&&hasStockNineAvatar(owner)&&!mediaId&&!customSrc?opts.defaultSrc:undefined;
+ const src=customSrc||stockSrc;
  const frame=renderAvatarFrameHtml(owner,opts.framePreviewUrl);
- const crop=avatarCropStyle(owner?.avatarCrop);
+ const crop=stockSrc?'':avatarCropStyle(owner?.avatarCrop);
  const photo=src||mediaId?`${crop?'<span class="avatar-crop-mask">':''}<img class="avatar-img${crop?' avatar-img-cropped':''}" ${crop?`style="${crop}"`:''} ${src?`src="${esc(src)}"`:""} ${mediaId&&!opts.previewUrl?`data-media-id="${esc(mediaId)}" ${src?`data-hydrated-key="${esc(mediaId)}"`:""}`:""} alt="${esc(name)}">${crop?'</span>':''}`:'';
- const key=JSON.stringify([kind,owner?.id,classes,name,mediaId,src,opts.framePreviewUrl,frame,crop]);
+ const key=JSON.stringify([kind,owner?.id,classes,name,mediaId,stockSrc?'stock-nine-portrait':src,opts.framePreviewUrl,frame,crop]);
  return `<span class="${classes}${photo?' has-avatar-img':''}${src?' avatar-loaded':''}${frame?' has-avatar-frame':''}" data-avatar-box="${kind}" ${kind==='role'?`data-role-id="${esc(owner?.id||'')}"`:''} data-avatar-render-key="${esc(key)}"><span class="avatar-fallback">${esc(fallback)}</span>${photo}${frame}</span>`;
 }
 

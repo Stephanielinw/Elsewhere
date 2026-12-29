@@ -22,7 +22,8 @@ import type {PhoneCallKind} from './core/types';
 import {SAVE_ACCESS_EVENT,normalizeStoredWorld,traceStorage,validateStoredWorld,type SaveSession} from './core/storageSession';
 import {backupImpact,downloadBackup,prepareBackup,readBackupFile} from './core/backup';
 import {openAvatarCrop,type AvatarCrop} from './core/avatarCrop';
-import {avatarView,renderWithAvatars} from './avatarView';
+import {avatarView,hasStockNineAvatar,renderWithAvatars} from './avatarView';
+import ninePortrait from './assets/nine-portrait.jpg';
 import {createChatHistory} from './chatHistoryView';
 import {frameDraft,frameStyle,saveFrameOnly,DEFAULT_FRAME_SCALE,type FrameDraft,type AvatarFrameFields} from './core/avatarAppearance';
 import {archiveMeeting} from './core/meetingHistory';
@@ -559,7 +560,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   const userAvatarTag = (u?: UserProfileData | null, cl='avatar', opts?: Parameters<typeof avatarView>[3]) => avatarView(u,'user',cl,{...opts,loadedUrl:opts?.removed||opts?.previewUrl?undefined:mediaSources.peek(u?.avatarMediaId||'')});
-  const avatarTag = (r?: RoleData | null, cl='avatar', opts?: Parameters<typeof avatarView>[3]) => avatarView(r,'role',cl,{...opts,loadedUrl:opts?.removed||opts?.previewUrl?undefined:mediaSources.peek(r?.avatarMediaId||'')});
+  const avatarTag = (r?: RoleData | null, cl='avatar', opts?: Parameters<typeof avatarView>[3]) => avatarView(r,'role',cl,{...opts,defaultSrc:ninePortrait,loadedUrl:opts?.removed||opts?.previewUrl?undefined:mediaSources.peek(r?.avatarMediaId||'')});
 
   function syncModalAdjustInputsToStaged(
     ownerType: 'role' | 'user',
@@ -3224,13 +3225,14 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const hasActiveRoleAvatar = Boolean(
       draftRoleAvatarPreviewUrl || (!draftRoleAvatarRemove && r?.avatarMediaId)
     );
+    const stockAvatar=hasStockNineAvatar(r);
     const roleAvatarStatus = draftRoleAvatarPreviewUrl
       ? '已选择新角色头像（点击下方保存按钮后生效）'
       : draftRoleAvatarRemove
-      ? '已标记删除头像（保存后恢复角色名首字占位头像）'
+      ? (stockAvatar?'已标记恢复内置默认头像（保存后生效）':'已标记删除头像（保存后恢复角色名首字占位头像）')
       : r?.avatarMediaId
       ? '当前已设置该角色专属头像'
-      : '默认首字占位头像 · 支持独立上传与更换';
+      : stockAvatar?'内置默认头像 · 支持独立上传与更换':'默认首字占位头像 · 支持独立上传与更换';
     const roleFrameSummary = formatFrameDraftSummary(stagedFrame, r);
 
     const avatarCard=`        <div class="card avatar-editor-card" data-testid="role-avatar-editor">
@@ -3250,13 +3252,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               )}</div>
               <div class="avatar-editor-actions">
                 <label class="btn small secondary avatar-upload-label" data-testid="role-avatar-upload-btn">
-                  ${hasActiveRoleAvatar ? '更换头像' : '上传头像'}
+                  ${hasActiveRoleAvatar||stockAvatar ? '更换头像' : '上传头像'}
                   <input type="file" id="role-avatar-input" data-testid="role-avatar-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
                 </label>
                 <button type="button" class="btn small secondary" data-action="openframemodal" data-owner="role" data-testid="open-role-frame-modal-btn" ${r?'':'hidden'}>选择头像框</button>
                 ${
                   hasActiveRoleAvatar
-                    ? `<button type="button" class="btn small ghost" data-action="removeroleavatar" data-testid="remove-role-avatar-btn">删除头像</button>`
+                    ? `<button type="button" class="btn small ghost" data-action="removeroleavatar" data-testid="remove-role-avatar-btn">${stockAvatar?'恢复默认头像':'删除头像'}</button>`
                     : ''
                 }
               </div>

@@ -19,7 +19,7 @@ function distManifest(dir) {
     if (file.isDirectory()) continue;
     const full = path.join(file.parentPath, file.name);
     const name = path.relative(dir, full).split(path.sep).join('/');
-    assert.match(name, /^(?:index\.html|Elsewhere_Phase1_Standalone\.html|apple-touch-icon\.png|assets\/(?:aistudio\/)?[\w.-]+\.(?:js|css|png))$/, 'Unexpected published file');
+    assert.match(name, /^(?:index\.html|Elsewhere_Phase1_Standalone\.html|apple-touch-icon\.png|assets\/(?:aistudio\/)?[\w.-]+\.(?:js|css|png)|assets\/nine-portrait-[\w-]+\.jpg)$/, 'Unexpected published file');
     const bytes = fs.readFileSync(full);
     assert.ok(bytes.length > 0, 'Empty published file');
     const text = bytes.toString('utf8');
@@ -113,6 +113,7 @@ function releaseSuites(pages, offline) {
     ['native-text-preset',pages,1,2],
     ['relevant-recall',pages,1,5],
     ['world-tools',pages,1,5],
+    ['nine-avatar',pages,2,0],
   ];
 }
 
@@ -146,7 +147,7 @@ async function main() {
       if (req.method !== 'GET' || !name.startsWith('/Elsewhere/') || !Object.hasOwn(frozen, relative)) {
         res.writeHead(404).end(); return;
       }
-      const mime = relative.endsWith('.js') ? 'text/javascript; charset=utf-8' : relative.endsWith('.css') ? 'text/css; charset=utf-8' : relative.endsWith('.png') ? 'image/png' : 'text/html; charset=utf-8';
+      const mime = relative.endsWith('.js') ? 'text/javascript; charset=utf-8' : relative.endsWith('.css') ? 'text/css; charset=utf-8' : relative.endsWith('.png') ? 'image/png' : relative.endsWith('.jpg') ? 'image/jpeg' : 'text/html; charset=utf-8';
       // Serve only frozen public build bytes, with revalidation on ordinary requests.
       // no-store on the test document can itself prevent a genuine BFCache restore.
       res.writeHead(200, {'content-type':mime,'cache-control':'no-cache'});

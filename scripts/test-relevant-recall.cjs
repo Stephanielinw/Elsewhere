@@ -4,6 +4,8 @@ const {chromium}=require('playwright');
 const dist=path.resolve(__dirname,'../dist');
 const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg'};
 const endpoint='https://canon-fixture.invalid/v1',store='elsewhere-v01';
+// Keep this phone-only recall fixture away from midnight and the independent diary queue.
+const fixtureTime=Date.parse('2026-11-30T20:00:00Z');
 const server=http.createServer((req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
  if(pathname==='/seed')return res.end('<!doctype html><title>Local fixture state</title>');
@@ -18,7 +20,7 @@ const server=http.createServer((req,res)=>{
  const {defaults,createRole}=await import('../src/core/defaults.ts');
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
  try{
-  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Los_Angeles',serviceWorkers:'block'});
   const wires=[],errors=[],outside=[];
   await context.route('**/*',async route=>{
    const req=route.request();
@@ -32,8 +34,9 @@ const server=http.createServer((req,res)=>{
    return route.fulfill({json:{choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]} )},finish_reason:'stop'}]},headers});
   });
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(9000);
+  await page.clock.install({time:fixtureTime});
   await page.goto(origin+'/seed');
-  const seed=defaults(),r=createRole('角色','','职业','谨慎','旧城'),day=86400000,now=Date.now();
+  const seed=defaults(),r=createRole('角色','','职业','谨慎','旧城'),day=86400000,now=fixtureTime;
   r.id='recall-fixture';r.firstMessageState={status:'ready',updatedAt:now};r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};r.events=[];r.chats=[];r.diaries=[];
   const make=(id,where,ago,text)=>{
    const at=now-ago*day;
@@ -66,7 +69,7 @@ const server=http.createServer((req,res)=>{
    assert.match(wire.at(-1).content,new RegExp(text.replace(/[?？。]/g,'.')));
    return wire.map(m=>m.content).join('\n');
   };
-  await page.goto(origin);await page.clock.install();await enter();
+  await page.goto(origin);await enter();
   const ordinary=await send('早上好，吃什么？');
   assert.doesNotMatch(ordinary,/TOWER_ORIGINAL|PIER_ORIGINAL|NOISE_ORIGINAL/);
   const ambiguous=await send('你还记得那次修灯吗？');

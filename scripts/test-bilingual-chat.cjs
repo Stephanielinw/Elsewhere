@@ -39,6 +39,7 @@ const wait=async(f,label)=>{const end=Date.now()+8000;while(Date.now()<end){if(a
   await p.reload();await enter();
   await p.locator('#message-input').fill('晚上好！');await p.locator('#message-form .send-btn').click();
   await p.locator('[data-action=chatpanel][data-panel=more]').click();
+  await p.locator('[data-chat-tool-page="1"]').click();
   await p.getByRole('button',{name:'定位',exact:true}).click();
   const compose=p.getByRole('dialog',{name:'发送模拟定位'});
   await compose.getByLabel('地点名称').fill('学校图书馆');

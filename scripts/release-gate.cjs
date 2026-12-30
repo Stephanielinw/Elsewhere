@@ -116,6 +116,7 @@ function releaseSuites(pages, offline) {
     ['world-tools',pages,1,5],
     ['nine-avatar',pages,2,0],
     ['episode-archive',pages,4,5],
+    ['chat-tool-pages',pages,2,0],
   ];
 }
 

@@ -73,3 +73,8 @@ test('episode archive verifies source recall, explicit imports and failure retry
   assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='episode-archive'),
     [['episode-archive','fixture-pages',4,5]]);
 });
+
+test('chat tool drawer verifies six-item pages and native touch without model calls', () => {
+  assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-tool-pages'),
+    [['chat-tool-pages','fixture-pages',2,0]]);
+});

@@ -1,3 +1,4 @@
+const invokeLegacyMeeting=require('./legacy-meeting-action.cjs');
 const assert=require('node:assert/strict');
 const {main}=require('./test-native-novel-output.cjs');
 const minute=60000,midnight=Date.parse('2026-11-06T08:00:00Z'),place='旧城的咖啡馆';
@@ -172,7 +173,7 @@ async function cases(run){
   assert.match(wire(t.posts[1]),/喝咖啡/);assert.match(wire(t.posts[1]),/旧城的咖啡馆/);
   assert.match(wire(t.posts[1]),/对方不知道[^\n]+我还没有告诉他我在犹豫/);
   assert.ok((await saved(t)).roles[0].chats.every(m=>!m.text.includes('我还没有告诉他我在犹豫')));
-  await t.p.locator('[data-action=chatpanel][data-panel=more]').click();await t.p.locator('[data-action=meet]').click();
+  await invokeLegacyMeeting(t.p);
   await t.p.locator('[data-scene-location]').filter({hasText:'旧城的咖啡馆'}).waitFor();
   await t.send();await t.waitPost(3);assert.match(wire(t.posts[2]),/见面开始时角色在旧城的咖啡馆，当时活动：喝咖啡/);
  });

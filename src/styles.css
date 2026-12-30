@@ -2492,6 +2492,15 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 @media(prefers-reduced-motion:reduce){.chat-typing-dots i{animation:none}}
 .chat-view .compose textarea{min-width:0}
 .chat-tool-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* Only the chat attachment drawer: two rows of three, with native horizontal snap. */
+.chat-tool-pages{display:flex;max-width:900px;margin:auto;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none}
+.chat-tool-pages::-webkit-scrollbar{display:none}
+.chat-tool-pages>.chat-tool-grid{flex:0 0 100%;min-width:0;max-width:none;margin:0;grid-template-rows:repeat(2,1fr);scroll-snap-align:start;scroll-snap-stop:always}
+.chat-tool-dots{display:flex;justify-content:center;align-items:center;margin:4px auto 0;gap:2px}
+.chat-tool-dots button{display:grid;place-items:center;width:26px;height:24px;border:0;background:transparent;padding:0}
+.chat-tool-dots span{width:5px;height:5px;border-radius:50%;background:var(--muted);opacity:.35}
+.chat-tool-dots button[aria-current="page"] span{background:var(--accent);opacity:1}
+
 .terminal-prompt-actions .ui-icon,.terminal-drag .ui-icon{width:17px;height:17px}
 .preset-emblem .ui-icon,.preset-section-icon .ui-icon{width:65%;height:65%;vertical-align:middle}
 .fp-cal-paw .ui-icon{width:10px;height:10px}

@@ -1,3 +1,4 @@
+const invokeLegacyMeeting=require('./legacy-meeting-action.cjs');
 const assert = require('node:assert/strict');
 const approveBackupImports=require('./backup-confirmation.cjs');
 const {pathToFileURL} = require('node:url');
@@ -224,8 +225,7 @@ async function main() {
       const archived=(await t.saved()).roles[0].meetings;
       assert.equal(archived.length,1);assert.equal(archived[0].draft,undefined);
       assert.equal((await t.keys()).some(k=>k.includes('"scene"')),false);
-      await t.p.locator('[data-action=chatpanel][data-panel=more]').click();
-      await t.p.locator('.chat-drawer [data-action=meet]').click();
+      await invokeLegacyMeeting(t.p);
       assert.equal(await t.novel.inputValue(),'');
       assert.notEqual((await t.saved()).roles[0].scene.id,archived[0].id);
       assert.equal(t.posts.length,0);
@@ -237,8 +237,7 @@ async function main() {
       assert.equal((await t.saved()).roles[0].plays.length,1);
       const keys=await t.keys();
       assert.equal(keys.length,1);assert.match(keys[0],/draft-role-1/);
-      await t.p.locator('[data-action=chatpanel][data-panel=more]').click();
-      await t.p.locator('.chat-drawer [data-view=drama]').click();
+      await t.p.locator('.chat-back').click();await t.p.locator('.dock [data-view=drama]').click();
       await t.p.locator('#play-start button').click();
       assert.equal(await t.novel.inputValue(),'');
       assert.notEqual((await t.saved()).roles[0].play.id,'shared-stage-id');

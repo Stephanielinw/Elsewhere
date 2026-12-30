@@ -139,8 +139,7 @@ async function main(){
         await p.locator('#message-input').fill('合成见面原话');
         await p.locator('#message-form .send-btn').click();
         await p.locator('[data-action=offline-round]').click();
-        await p.locator('[data-action=chatpanel][data-panel=more]').click();
-        await p.locator('.chat-drawer [data-action=meet]').click();
+        await p.clock.fastForward(61000);
       };
       const bodyReady=async()=>wait(()=>p.evaluate(()=>typeof window.timeoutFixture.release==='function'),'body read has started');
       const release=async(reject=false)=>p.evaluate(reject=>window.timeoutFixture.release(reject),reject);

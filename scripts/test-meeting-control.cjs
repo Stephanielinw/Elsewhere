@@ -1,3 +1,4 @@
+const invokeLegacyMeeting=require('./legacy-meeting-action.cjs');
 const assert=require('node:assert/strict');
 const approveBackupImports=require('./backup-confirmation.cjs');
 const {pathToFileURL}=require('node:url');
@@ -91,7 +92,7 @@ async function main(){
    const draft=p.locator('#message-input');
    const send=async text=>{await draft.fill(text);await p.locator('#message-form .send-btn').click();};
    const tool=()=>p.locator('[data-action=chatpanel][data-panel=more]').click();
-   const instant=async()=>{await tool();await p.locator('.chat-drawer [data-action=meet]').click();};
+   const instant=()=>invokeLegacyMeeting(p);
    const advance=ms=>p.clock.fastForward(ms);
    const scene=()=>p.locator('#novel-form').waitFor();
    const status=async expected=>wait(async()=>(await current()).scene?.opening?.status===expected,'saved opening '+expected);
@@ -113,9 +114,8 @@ async function main(){
    assert.equal(t.posts.length,0);
    await t.draft.fill('尚未发送的合成草稿');
    await t.tool();assert.equal(await t.p.locator('[data-panel=sticker]').count(),1);
-   const meet=t.p.locator('.chat-drawer [data-action=meet]');
-   assert.match(await meet.innerText(),/使用本轮消息/);
-   await meet.evaluate(b=>{b.click();b.click();});
+   assert.equal(await t.p.locator('.chat-drawer [data-action=meet]').count(),0);
+   await invokeLegacyMeeting(t.p,2);
    await t.scene();await t.mock(1);assert.equal(t.posts[0].scene,true);
    const during=await t.current(),id=during.scene.id;
    assert.deepEqual(during.scene.opening,{roundId:round,entry:'immediate',status:'unknown'});
@@ -200,7 +200,7 @@ async function main(){
    await t.advance(61000);
    await wait(async()=>await t.p.evaluate(()=>typeof window.releaseMeetingDigest==='function'),'timer owns the round before the competing click');
    assert.equal((await t.current()).chatTiming.inFlight.entry,'scheduled');
-   await t.p.locator('.chat-drawer [data-action=meet]').click();
+   await invokeLegacyMeeting(t.p);
    assert.equal(t.posts.length,0);
    await t.p.evaluate(()=>window.releaseMeetingDigest());
    await t.scene();await t.mock(1);await t.archived();
@@ -214,10 +214,10 @@ async function main(){
    await other.locator('[data-action=enter][data-id=meeting-fixture-0]').click();
    await other.locator('.dock [data-view=chat]').click();
    await other.locator('[data-action=chatpanel][data-panel=more]').click();
-   await other.locator('.chat-drawer [data-action=meet]').click();
+   await invokeLegacyMeeting(other);
    assert.equal((await t.current()).scene,null);assert.equal(t.posts.length,0);
    await t.p.bringToFront();await t.advance(61000);await t.scene();await t.mock(1);await t.archived();
-   await other.locator('.chat-drawer [data-action=meet]').click();
+   await invokeLegacyMeeting(other);
    assert.equal(await other.locator('#novel-form').count(),0);assert.equal(t.posts.length,1);
   });
   if(new URL(url).protocol!=='file:')await run('real BFCache keeps the original deadline and dispatches only after returning',async t=>{
@@ -301,7 +301,7 @@ async function main(){
   });
   await run('theatre and intermission remain separate from the armed phone round',async t=>{
    await t.chat();await t.send('不得注入戏内的手机原话');await t.toggle.click();await t.tool();
-   await t.p.locator('.chat-drawer [data-view=drama]').click();
+   await t.p.locator('.chat-back').click();await t.p.locator('.dock [data-view=drama]').click();
    await t.p.locator('#play-start button').click();await t.scene();
    await t.p.locator('#novel-input').fill('戏中合成台词');await t.p.locator('#novel-form button[type=submit], #novel-form button:not([type])').first().click();
    await t.mock(1);t.respond();

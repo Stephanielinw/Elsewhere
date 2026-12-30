@@ -188,6 +188,7 @@ async function main(){
    assert.equal(await p.getByRole('button',{name:'打开定位',exact:true}).count(),0);
    await open('聊天');
    await p.locator('[data-action=chatpanel][data-panel=more]').click();
+   await p.locator('[data-chat-tool-page="1"]').click();
    await p.locator('[data-action=openlocationcomposer]').click();
    await p.getByRole('heading',{name:'发送模拟定位'}).waitFor();
    await p.getByLabel('地点名称').fill('合成图书馆');

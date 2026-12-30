@@ -3713,21 +3713,26 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       'close'
     )}</button></div>`;
     if (chatPanel === 'more') {
-      return `<section class="chat-drawer" aria-label="聊天工具菜单">${bar}<div class="chat-tool-grid">${[
-        ['voice', '语音'],
-        ['voicecall', '语音通话'],
-        ['videocall', '视频通话'],
-        ['photo', '照片'],
-        ['sticker', '表情包'],
-        ['packet', '红包'],
-      ]
-        .map(
-          ([id, label]) =>
-            `<button data-action="${id==='voicecall'||id==='videocall'?'startphonecall':'chatpanel'}" data-panel="${id}">${attachmentIcon(
-              id
-            )}<span>${label}</span></button>`
-        )
-        .join('')}<button data-action="meet">${glyph('profile')}<span>${role()?.chatTiming?.pending.length?'立即见面并使用本轮消息':'见面'}</span></button><button data-action="view" data-view="focus">${glyph('focus')}<span>一起自习</span></button><button data-action="view" data-view="drama">${glyph('drama')}<span>戏剧</span></button><button data-action="chatvoice">${glyph('chat')}<span>聊天表达</span></button><button type="button" data-action="openlocationcomposer">${attachmentIcon('location')}<span>定位</span></button></div></section>`;
+      const tools = [
+        ['voice', '语音', 'chatpanel'],
+        ['voicecall', '语音通话', 'startphonecall'],
+        ['videocall', '视频通话', 'startphonecall'],
+        ['photo', '照片', 'chatpanel'],
+        ['sticker', '表情包', 'chatpanel'],
+        ['packet', '红包', 'chatpanel'],
+        ['location', '定位', 'openlocationcomposer'],
+      ];
+      const pageSize = 6;
+      const pageCount = Math.ceil(tools.length / pageSize);
+      const pages = Array.from({length: pageCount}, (_, index) =>
+        `<div class="chat-tool-grid" role="group" aria-label="第 ${index+1} 页">${tools.slice(index*pageSize,(index+1)*pageSize).map(([id,label,action]) =>
+          `<button type="button" data-action="${action}" data-panel="${id}">${attachmentIcon(id)}<span>${label}</span></button>`
+        ).join('')}</div>`
+      ).join('');
+      const dots = pageCount>1 ? `<nav class="chat-tool-dots" aria-label="聊天工具分页">${Array.from({length:pageCount},(_,index)=>
+        `<button type="button" data-chat-tool-page="${index}" aria-label="第 ${index+1} 页" aria-current="${index===0?'page':'false'}"><span></span></button>`
+      ).join('')}</nav>` : '';
+      return `<section class="chat-drawer" aria-label="聊天工具菜单">${bar}<div class="chat-tool-pages" tabindex="0" aria-label="左右滑动切换聊天工具">${pages}</div>${dots}</section>`;
     }
     if (chatPanel === 'sticker') {
       const packs=stickerPacks(data),active=packs.find(p=>p.id===selectedStickerPack)||packs[0],creating=selectedStickerPack==='create';
@@ -5766,6 +5771,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
     const backstageArea=$('#intermission-scroll');
     const oldBackstage=backstageArea&&{stageId:backstageArea.dataset.stageId,top:backstageArea.scrollTop,following:backstageArea.scrollHeight-backstageArea.clientHeight-backstageArea.scrollTop<=36};
+    const oldToolPages = document.querySelector<HTMLElement>('.chat-tool-pages');
+    const oldToolPage = chatPanel==='more' && oldToolPages?.clientWidth
+      ? Math.round(oldToolPages.scrollLeft/oldToolPages.clientWidth) : 0;
     const uiSnap = captureUIState(document);
 
     ensureFocusData();
@@ -5876,6 +5884,29 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const launcher=view==='home'?app.querySelector<HTMLElement>('.home-view'):null;
     if(launcher)homePager.mount(launcher);
     restoreUIState(uiSnap, !scroll, document, sameView);
+    const toolPages = app.querySelector<HTMLElement>('.chat-tool-pages');
+    if(toolPages){
+      const dots=Array.from(app.querySelectorAll<HTMLButtonElement>('[data-chat-tool-page]'));
+      const panels=Array.from(toolPages.querySelectorAll<HTMLElement>('.chat-tool-grid'));
+      const reflect=()=>{
+        if(!toolPages.clientWidth)return;
+        const current=Math.max(0,Math.min(panels.length-1,Math.round(toolPages.scrollLeft/toolPages.clientWidth)));
+        dots.forEach((dot,i)=>dot.setAttribute('aria-current',i===current?'page':'false'));
+        panels.forEach((panel,i)=>{panel.inert=i!==current;panel.setAttribute('aria-hidden',String(i!==current));});
+      };
+      const select=(index:number)=>{
+        toolPages.scrollLeft=Math.max(0,Math.min(panels.length-1,index))*toolPages.clientWidth;
+        reflect();
+      };
+      select(oldToolPage);
+      toolPages.addEventListener('scroll',reflect,{passive:true});
+      dots.forEach((dot,i)=>dot.addEventListener('click',()=>select(i)));
+      toolPages.addEventListener('keydown',event=>{
+        if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
+        event.preventDefault();
+        select(Math.round(toolPages.scrollLeft/toolPages.clientWidth)+(event.key==='ArrowRight'?1:-1));
+      });
+    }
     if(view==='userprofile')app.querySelectorAll<HTMLSelectElement>('[data-player-identity-kind]').forEach(syncPlayerFormFields);
     doodleMotion.mount(normalizeIconTheme(data.iconTheme)==='doodle-motion'?launcher:null,!sameView);
     refreshNovelControls();

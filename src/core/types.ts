@@ -403,6 +403,7 @@ export interface RoleData {
   profile: string;
   relationship: string;
   authoredMemories?: string[];
+  memoryCards?: import('./memoryCards').ManualMemoryCard[];
   priorBiography?: string;
   priorRelationship?: string;
   priorImports?: import('./priorMemories').PriorImport[];

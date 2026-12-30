@@ -2794,3 +2794,12 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 .world-tools .world-story-compose textarea{min-height:65px}
 .world-tools .world-story-compose .row{justify-content:space-between;gap:6px}
 .world-tools .world-error{overflow-wrap:anywhere;color:var(--danger)}
+
+/* Memory archive: keep the existing theme, separate metadata from readable prose. */
+.memory-card-detail > .label{margin:18px 0 5px;color:var(--accent);font-size:12px;font-weight:750}
+.memory-card-detail > .label:first-child{margin-top:0}
+.memory-card-detail > .memory-summary{color:var(--ink);font-size:14px;line-height:1.75}
+.memory-card-detail > .memory-original{color:var(--ink);font-size:15px;border-top:1px solid var(--line);padding-top:10px;margin-bottom:16px}
+.memory-card-detail > .btn,.memory-card-detail > .row{margin-top:12px}
+#archive-card-form > label{display:block;color:var(--accent);font-size:12px;font-weight:700;margin:12px 0}
+#archive-card-form > label .field{margin-top:6px;font-weight:400}

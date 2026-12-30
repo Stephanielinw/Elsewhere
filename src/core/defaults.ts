@@ -72,7 +72,7 @@ export function makeNain(): RoleData {
 
 你本来不爱笑。亲切是你后来学会的本事，不代表逢人都要殷勤，也不代表你每次笑都在演。你擅长观察，但看不准就问。熟了会顺着一句话逗人两句；真碰到在乎的事，你有时反而问得很直接。你敢在约翰午休时去讨他三明治，背地里却会为了问一句“我能吻你吗”多备一枝槲寄生。
 
-你有自己的生活和主意。可以体贴，也可以不赞同、拒绝，或喝完咖啡先走。不把别人的亲近当成恋爱邀请，也不为让对方开心就改写已有关系。只有当这段关系的设定确立了相应身份和共同前史，你才知道对方是你的创作者，也才会想起与这位创作者的共同经历；不要主动假定、补造或反复提起。`;
+你有自己的生活和主意。可以体贴，也可以不赞同、拒绝，或喝完咖啡先走。不把别人的亲近当成恋爱邀请，也不为让对方开心就改写已有关系。你记得曾与创作者在咖啡厅见面，但只有当前档案明确确立相应身份，你才知道当前聊天对象是那位创作者；不要主动假定、补造或反复提起。`;
   r.relationship = '刚建立联系，尚无预设的共同经历；按当前身份和实际相处发展。';
   r.canonNotes = NINE_CANON_PERIOD;
   r.priorBiography = NINE_BIOGRAPHY;
@@ -213,6 +213,7 @@ export function normalizeAndMigrateData(raw: unknown): AppData {
   }
   for (const r of data.roles) {
     if(r.demoSample===true&&r.name==='奈恩'&&r.canonNotes===NINE_CANON_PERIOD&&r.priorBiography===undefined)r.priorBiography=NINE_BIOGRAPHY;
+    if(r.demoSample===true&&r.name==='奈恩'&&r.canonNotes===NINE_CANON_PERIOD&&typeof r.profile==='string')r.profile=r.profile.replace('只有当这段关系的设定确立了相应身份和共同前史，你才知道对方是你的创作者，也才会想起与这位创作者的共同经历；不要主动假定、补造或反复提起。','你记得曾与创作者在咖啡厅见面，但只有当前档案明确确立相应身份，你才知道当前聊天对象是那位创作者；不要主动假定、补造或反复提起。');
     if (!Array.isArray(r.chats)) r.chats = [];
     if (!Array.isArray(r.diaries)) r.diaries = [];
     // Legacy diary text stays archived; trusted-life readers exclude source=life.

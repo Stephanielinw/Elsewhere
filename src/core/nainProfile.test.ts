@@ -24,6 +24,8 @@ test('fresh Nine keeps his own canon without giving a new user the creator’s r
   for(const messages of [phone,meeting]){
     const prompt=messages.map(m=>m.content).join('\n');
     assert.match(prompt,/约翰是你的恋人/);
-    assert.doesNotMatch(prompt,/妈咪|红骰子|咖啡厅|约翰的死亡/);
+    assert.match(prompt,/创作者是另一位人物，并不等于当前用户/);
+    assert.match(prompt,/红色亚克力六面骰/);
+    assert.doesNotMatch(prompt,/当前身份是奈恩的创作者|约翰的死亡|我的蜜糖，我为你报仇了/);
   }
 });

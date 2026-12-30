@@ -1,6 +1,7 @@
 import {archiveMessages,archiveChunks,archiveRecord,autoArchiveGroup,closedArchiveGroups,nextArchivePart,parseArchivePart,type ArchiveGroup,type EpisodeArchive} from './core/episodeArchive';
 import {PRIOR_LIMIT,readPriorDocument} from './core/priorMemories';
-import {NINE_CREATOR_HISTORY,NINE_CANON_PERIOD} from './core/nineHistory';
+import {NINE_CREATOR_HISTORY} from './core/nineHistory';
+import {memoryCards,hasNineHistory,validateMemoryCards,type MemoryCard,type ManualMemoryCard} from './core/memoryCards';
 import {recallRelevance} from './core/relevantRecall';
 import {clearOldArchiveData,resetSingleWorld} from './core/archiveReset';
 import {authoredMemoryEntries,applyNewRelationship,needsFirstOpening,AUTHORED_MEMORY_LIMIT,AUTHORED_MEMORY_LINE_LIMIT,FIRST_MEETING_OPENING_LIMIT} from './core/relationshipStart';
@@ -5186,17 +5187,18 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       ${avatarTag(r,'avatar large')}<div><p class="label">当前角色</p><h2>${esc(r.name)}</h2><p class="role-status-indicator" data-role-status data-mode="${frozen?'frozen':remote?'remote':'normal'}">当前：${mode}</p></div></section>
       ${remoteSettings(r)}${freezeSettings(r)}</div>`);
   }
-  let archiveTab=0,archiveDetail='',archiveSearch='',archiveLimit=20;
-  let archiveOwner:RoleData|undefined,archiveBio='',archiveShared='',archiveImportant='',archiveImportPairs:HistoryPair[]=[],archiveImportChoice=-1,archiveImportStatus='',archiveImportVersion=0;
+  let archiveDetail='',archiveSearch='',archiveLimit=20;
+  let archiveOwner:RoleData|undefined,archiveEdit:MemoryCard|undefined,archiveDraft:ManualMemoryCard|undefined,archiveImportPairs:HistoryPair[]=[],archiveImportChoice=-1,archiveImportStatus='',archiveImportVersion=0;
   let archiveWorking:RoleData|undefined,archiveNextCheck=0;
   function archiveDraftOwner(r:RoleData){
-    if(archiveOwner!==r){archiveOwner=r;archiveBio=r.priorBiography||'';archiveShared=r.priorRelationship||'';archiveImportant=(r.authoredMemories||[]).join('\n');archiveImportPairs=[];archiveImportChoice=-1;archiveImportStatus='';archiveImportVersion++;}
+    if(archiveOwner!==r){archiveOwner=r;archiveDetail='';archiveSearch='';archiveLimit=20;archiveEdit=undefined;archiveDraft=undefined;archiveImportPairs=[];archiveImportChoice=-1;archiveImportStatus='';archiveImportVersion++;}
   }
   function captureArchiveDraft(){
-    const r=role();if(!r||archiveOwner!==r)return;
-    const prior=document.getElementById('archive-prior-form') as HTMLFormElement|null,important=document.getElementById('archive-important-form') as HTMLFormElement|null;
-    if(prior){const fd=new FormData(prior);archiveBio=String(fd.get('biography')||'');archiveShared=String(fd.get('shared')||'');}
-    if(important)archiveImportant=String(new FormData(important).get('important')||'');
+    if(archiveOwner!==role()||!archiveDraft)return;
+    const form=document.getElementById('archive-card-form') as HTMLFormElement|null;
+    if(!form||form.dataset.cardId!==archiveDraft.id)return;
+    const fd=new FormData(form);
+    archiveDraft={id:archiveDraft.id,title:String(fd.get('title')||''),keywords:String(fd.get('keywords')||'').split(/[、,，\n]/).map(k=>k.trim()).filter(Boolean),summary:String(fd.get('summary')||''),original:String(fd.get('original')||'')};
   }
   function archiveStatus(r:RoleData,g:ArchiveGroup){
     const parts=archiveRecord(r,g)?.parts||[],count=archiveChunks(g).length,done=parts.filter(p=>p?.state==='ready').length;
@@ -5204,50 +5206,49 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
   function screenRoleArchive():string {
     const r=role()!;archiveDraftOwner(r);
-    const working=archiveWorking===r,labels=['前置记忆','情节归档','重要记忆'];
-    const groups=archiveTab===1?closedArchiveGroups(r,now()):[],g=groups.find(x=>x.id===archiveDetail);
-    const sourceHtml=(messages:{speaker:string;text:string;at?:number|string}[])=>messages.map(m=>`<div class="entry"><time>${esc(m.speaker==='me'?'你':m.speaker==='char'?r.name:m.speaker)}${m.at!==undefined?' · '+esc(typeof m.at==='number'?dt(m.at):m.at):''}</time><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.text)}</p></div>`).join('');
-    const importedHtml=(entries:RoleData['importedHistory'])=>(entries||[]).map(entry=>`<details class="card"><summary>${esc(entry.category)} · ${esc(entry.summary)}</summary><p class="sub">${esc(entry.keywords.join(' · '))}</p>${sourceHtml(entry.sources)}</details>`).join('');
+    const working=archiveWorking===r,cards=memoryCards(r,now()),selected=cards.find(c=>c.id===archiveDetail);
     let body='';
-    if(archiveTab===0){
-      body=`<form id="archive-prior-form"><section class="card"><h3>角色生平</h3><p class="sub">角色已经经历过或确知的过去。不是与你的共同往事。</p><textarea class="field long-field" name="biography" maxlength="${PRIOR_LIMIT}" rows="5" placeholder="填写人物历史、重要经历与原文">${esc(archiveBio)}</textarea></section>
-      <section class="card"><h3>与你的过往</h3><p class="sub">仅属于当前档案与该角色的既定关系和前史。</p><textarea class="field long-field" name="shared" maxlength="${PRIOR_LIMIT}" rows="5" placeholder="填写你们如何认识、过去经历">${esc(archiveShared)}</textarea>
-      ${r.demoSample&&r.name==='奈恩'&&r.canonNotes===NINE_CANON_PERIOD?`<details class="card"><summary>奈恩 · 创作者番外</summary><p class="sub">如果当前档案是奈恩的创作者本人，可将番外加入共同前史；这不是恋爱关系。</p><p style="white-space:pre-wrap">${esc(NINE_CREATOR_HISTORY)}</p><button type="button" class="btn small secondary" data-action="archive-nine-creator">加入创作者前史</button></details>`:''}
-      </section><button type="submit" class="btn full">保存前置记忆</button>
-      <section class="card"><h3>导入历史 JSON</h3><p class="sub">结构化前史可直接导入；聊天记录选择对应身份与角色后，调用 AI 整理。原文保留。</p><label class="btn small secondary avatar-upload-label">选择文件<input id="archive-import-file" type="file" accept=".json,application/json" hidden></label>
-      ${archiveImportStatus?`<p class="sub" role="status">${esc(archiveImportStatus)}</p>`:''}
-      ${archiveImportPairs.length?`<select id="archive-import-choice" class="field" aria-label="选择历史对话"><option value="-1">请选择要导入的那组对话</option>${archiveImportPairs.map((p,i)=>`<option value="${i}" ${archiveImportChoice===i?'selected':''}>${esc(p.label)}（${p.lines.length} 条）</option>`).join('')}</select>
-      <button type="button" class="btn full secondary" data-action="archive-import-run" ${working?'disabled':''}>${working?'正在整理…':'整理并加入正式记忆'}</button>`:''}</section></form>
-      ${r.importedHistory?.length?`<h3>创建时导入的历史</h3>${importedHtml(r.importedHistory)}${r.creationHistoryOriginals?.length?`<details class="card"><summary>创建时导入的全部原文</summary>${sourceHtml(r.creationHistoryOriginals)}</details>`:''}`:''}
-      ${(r.priorImports||[]).map(batch=>`<section class="card"><h3>${esc(batch.label)}</h3><p class="sub">${batch.lines.length} 条原文 · ${batch.index.length} 个索引</p>${importedHtml(batch.index)}<details><summary>全部原文</summary>${sourceHtml(batch.lines)}</details><button class="btn small ghost" data-action="archive-import-delete" data-id="${esc(batch.id)}">删除此导入</button></section>`).join('')}`;
-    }else if(archiveTab===1&&g){
-      const record=archiveRecord(r,g),parts=record?.parts.flatMap(p=>p?.state==='ready'&&p.result?[p.result]:[])||[];
-      body=`<button class="btn small ghost" data-action="archive-back">返回情节列表</button><section class="card"><h3>${esc(parts[0]?.title||g.where||(g.kind==='phone'?'线上聊天':'实际见面'))}</h3><p class="sub">${esc(dt(g.messages[0].at))} 至 ${esc(dt(g.messages.at(-1)!.at))} · ${archiveStatus(r,g)}</p>${parts.map(p=>`<p>${esc(p.summary)}</p><p class="sub">${esc(p.keywords.join(' · '))}</p>`).join('')}${record?.parts.flatMap(p=>p?.error?[p.error]:[]).map(error=>`<p role="alert" class="sub">${esc(error)}</p>`).join('')||''}
-      ${nextArchivePart(r,g,true)>=0?`<button class="btn full secondary" data-action="archive-generate" data-id="${esc(g.id)}" ${working?'disabled':''}>${working?'正在整理…':record?'继续 / 重试整理':'整理这组情节'}</button>`:''}</section><h3>原始记录（小结以此为依据）</h3><div class="card">${sourceHtml(g.messages)}</div>`;
-    }else if(archiveTab===1){
-      const rows=groups.filter(row=>{const record=archiveRecord(r,row),words=[row.where,...row.messages.map(m=>m.text),...record?.parts.flatMap(p=>p?.result?[p.result.title,p.result.summary,...p.result.keywords]:[])||[]].join(' ');return !archiveSearch||words.includes(archiveSearch)||recallRelevance(words,archiveSearch)>0;}).reverse();
-      body=`<form id="archive-search-form" class="row"><input class="field" style="min-width:0;flex:1" name="query" type="search" placeholder="搜索关键词、情节或原文" value="${esc(archiveSearch)}" maxlength="160"><button class="btn small" style="flex-shrink:0;white-space:nowrap" type="submit">搜索</button></form><p class="sub">线上间隔超过三小时、实际转场或见面结束后归档。旧记录不会自动批量调用 API。${working?' 正在整理一组记忆…':''}</p>
-      ${rows.length?rows.slice(0,archiveLimit).map(row=>{const parts=archiveRecord(r,row)?.parts.flatMap(p=>p?.state==='ready'&&p.result?[p.result]:[])||[];return `<section class="card"><h3>${esc(parts[0]?.title||row.where||(row.kind==='phone'?'线上聊天':'实际见面'))}</h3><p class="sub">${esc(dt(row.messages[0].at))} · ${row.messages.length} 条 · ${archiveStatus(r,row)}</p>${parts.length?`<p>${esc(parts[0].summary)}</p><p class="sub">${esc([...new Set(parts.flatMap(p=>p.keywords))].join(' · '))}</p>`:`<p>${esc(row.messages[0].text.slice(0,120))}</p>`}<button class="btn small secondary" data-action="archive-open" data-id="${esc(row.id)}">查看档案</button></section>`;}).join(''):'<div class="card"><p class="sub">暂时没有已结束的情节。正在进行的互动仍会正常保留。</p></div>'}
-      ${rows.length>archiveLimit?'<button class="btn full secondary" data-action="archive-more">加载更多</button>':''}`;
+    if(archiveDraft){
+      const d=archiveDraft;
+      body=`<button class="btn small ghost" data-action="archive-back">返回记忆列表</button><form id="archive-card-form" data-card-id="${esc(d.id)}" class="card"><h3>${archiveEdit?'编辑记忆':'新建记忆'}</h3><label>记忆名称<input class="field" name="title" required maxlength="120" value="${esc(d.title)}"></label><label>记忆涉及关键词<input class="field" name="keywords" placeholder="用逗号分隔" value="${esc(d.keywords.join('、'))}"></label><label>记忆内容小结<textarea class="field" name="summary" rows="5" maxlength="500" placeholder="约 100–300 词；简短记忆无需凑字数">${esc(d.summary)}</textarea></label><label>记忆原文<textarea class="field long-field" name="original" required rows="10" maxlength="36000">${esc(d.original)}</textarea></label><button class="btn full" type="submit">保存记忆</button></form>`;
+    }else if(selected){
+      const g=selected.group,record=g?archiveRecord(r,g):undefined;
+      const linked=selected.creator&&(r.priorRelationship||'').includes(NINE_CREATOR_HISTORY);
+      body=`<button class="btn small ghost" data-action="archive-back">返回记忆列表</button><section class="card memory-card-detail"><p class="label">记忆名称</p><h3>${esc(selected.title)}</h3><p class="label">记忆涉及关键词</p><p style="overflow-wrap:anywhere">${esc(selected.keywords.join(' · ')||'暂无关键词')}</p><p class="label">记忆内容小结</p><p class="memory-summary" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(selected.summary||'尚未整理')}</p>${selected.note?`<p class="sub">${esc(selected.note)}</p>`:''}
+      ${g?`<p class="sub">${esc(dt(g.messages[0].at))} 至 ${esc(dt(g.messages.at(-1)!.at))} · ${archiveStatus(r,g)}</p>${record?.parts.flatMap(p=>p?.error?[p.error]:[]).map(error=>`<p role="alert" class="sub">${esc(error)}</p>`).join('')||''}${nextArchivePart(r,g,true)>=0?`<button class="btn full secondary" data-action="archive-generate" data-id="${esc(g.id)}" ${working?'disabled':''}>${working?'正在整理…':record?'继续 / 重试整理':'整理这组情节'}</button>`:''}`:''}
+      <p class="label">记忆原文：</p><div class="memory-original" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7">${esc(selected.original)}</div>
+      ${selected.creator?`<button class="btn full secondary" data-action="archive-nine-creator">${linked?'取消当前档案的创作者身份绑定':'确认当前档案是创作者本人'}</button>`:''}
+      ${selected.kind==='manual'||selected.kind==='legacy'?`<div class="row"><button class="btn small secondary" data-action="archive-edit" data-id="${esc(selected.id)}">编辑</button><button class="btn small ghost" data-action="archive-delete" data-id="${esc(selected.id)}">删除</button></div>`:''}
+      ${selected.importId?`<button class="btn small ghost" data-action="archive-import-delete" data-id="${esc(selected.importId)}">删除此导入</button>`:''}</section>`;
     }else{
-      body=`<form id="archive-important-form"><section class="card"><h3>重要记忆</h3><p class="sub">手动写入的正式记忆，例如关系、承诺和明确偏好；每行一条。可以修改或删除，保存后生效。</p><textarea class="field long-field" name="important" id="role-authored-memory" rows="10" maxlength="${AUTHORED_MEMORY_LIMIT*(AUTHORED_MEMORY_LINE_LIMIT+1)}">${esc(archiveImportant)}</textarea><button class="btn full" type="submit">保存重要记忆</button></section></form><h3>从互动确认的事实</h3><p class="sub">只展示有原文依据的当前事实。若内容有误，请在原聊天或见面记录里更正或撤回，旧事实会随来源失效。</p>${compactRoleMemory(r,now()).facts.slice(0,40).map(f=>`<details class="card"><summary>${esc(memoryFactText(f,true))}</summary><p class="sub">${esc(dt(f.at))} · 原文</p><p style="white-space:pre-wrap">${esc(f.source.text)}</p></details>`).join('')||'<p class="sub">暂时没有明确事实。</p>'}`;
+      const rows=cards.filter(c=>!archiveSearch||[c.title,c.summary,...c.keywords,c.original].join(' ').includes(archiveSearch)||recallRelevance([c.title,c.summary,...c.keywords,c.original].join(' '),archiveSearch)>0);
+      body=`<div class="row"><button class="btn small" data-action="archive-new">＋ 新建记忆</button><label class="btn small secondary avatar-upload-label">导入 JSON<input id="archive-import-file" type="file" accept=".json,application/json" hidden></label></div>
+      ${archiveImportStatus?`<p class="sub" role="status">${esc(archiveImportStatus)}</p>`:''}
+      ${archiveImportPairs.length?`<section class="card"><select id="archive-import-choice" class="field" aria-label="选择历史对话"><option value="-1">请选择要导入的那组对话</option>${archiveImportPairs.map((p,i)=>`<option value="${i}" ${archiveImportChoice===i?'selected':''}>${esc(p.label)}（${p.lines.length} 条）</option>`).join('')}</select><button type="button" class="btn full secondary" data-action="archive-import-run" ${working?'disabled':''}>${working?'正在整理…':'整理并加入正式记忆'}</button></section>`:''}
+      <form id="archive-search-form" class="row"><input class="field" style="min-width:0;flex:1" name="query" type="search" placeholder="搜索记忆关键词或原文" value="${esc(archiveSearch)}" maxlength="160"><button class="btn small" style="flex-shrink:0;white-space:nowrap" type="submit">搜索</button></form><p class="sub">线上间隔超过三小时、实际转场或见面结束后归档。${working?' 正在整理记忆…':''}</p>
+      ${rows.length?rows.slice(0,archiveLimit).map(c=>`<section class="card"><h3>${esc(c.title)}</h3>${c.keywords.length?`<p class="sub" style="overflow-wrap:anywhere">${esc(c.keywords.join(' · '))}</p>`:''}${c.group?`<p class="sub">${esc(dt(c.group.messages[0].at))} · ${archiveStatus(r,c.group)}</p>`:''}<button class="btn small secondary" data-action="archive-open" data-id="${esc(c.id)}">查看记忆</button></section>`).join(''):'<div class="card"><p class="sub">没有匹配的记忆。</p></div>'}
+      ${rows.length>archiveLimit?'<button class="btn full secondary" data-action="archive-more">加载更多</button>':''}`;
     }
-    return shell(`${header('记忆档案','roleinfo')}<div class="viewport"><p class="sub">${esc(r.name)} · 仅属于当前身份</p><div class="role-create-tabs" role="group" aria-label="记忆档案分类">${labels.map((label,i)=>`<button class="btn small ${archiveTab===i?'':'secondary'}" data-action="archive-tab" data-id="${i}" aria-pressed="${archiveTab===i}">${label}</button>`).join('')}</div>${body}</div>`,false);
+    return shell(`${header('记忆档案','roleinfo')}<div class="viewport"><p class="sub">${esc(r.name)} · 当前档案</p>${body}</div>`,false);
+  }
+  function removeMemoryCard(r:RoleData,c:MemoryCard){
+    if(c.kind==='manual')r.memoryCards=(r.memoryCards||[]).filter(x=>'manual:'+x.id!==c.id);
+    else if(c.legacy==='biography')r.priorBiography='';
+    else if(c.legacy==='shared')r.priorRelationship=hasNineHistory(r)&&(r.priorRelationship||'').includes(NINE_CREATOR_HISTORY)?NINE_CREATOR_HISTORY:'';
+    else if(c.legacy==='important')r.authoredMemories=(r.authoredMemories||[]).filter((_,i)=>i!==c.legacyIndex);
   }
   function handleArchiveForm(f:HTMLFormElement,fd:FormData){
     const r=role();if(!r)return;captureArchiveDraft();
     if(f.id==='archive-search-form'){archiveSearch=String(fd.get('query')||'').trim().slice(0,160);archiveLimit=20;render(false);return;}
-    if(!checkWriteAccess())return;
+    if(!archiveDraft||!checkWriteAccess())return;
+    const d={...archiveDraft,title:archiveDraft.title.trim(),keywords:[...new Set(archiveDraft.keywords)],summary:archiveDraft.summary.trim()||archiveDraft.original.trim().slice(0,300)};
     const before={...r};
-    if(f.id==='archive-prior-form'){
-      if(archiveBio.length>PRIOR_LIMIT||archiveShared.length>PRIOR_LIMIT)return notify('每类前置记忆最多 12000 字，原内容未修改。');
-      r.priorBiography=archiveBio.trim();r.priorRelationship=archiveShared.trim();
-    }else{
-      const lines=[...new Set(archiveImportant.split(/\r?\n/).map(line=>line.trim()).filter(Boolean))];
-      if(lines.length>AUTHORED_MEMORY_LIMIT||lines.some(line=>line.length>AUTHORED_MEMORY_LINE_LIMIT))return notify('最多 24 条、每条 500 字，原内容未修改。');
-      r.authoredMemories=authoredMemoryEntries(archiveImportant);
-    }
-    if(!save()){restoreFields(r,before);return;}notify('正式记忆已保存');render(false);
+    if(archiveEdit)removeMemoryCard(r,archiveEdit);
+    const next=[...(r.memoryCards||[]),d];
+    try{validateMemoryCards(next);}catch(e){restoreFields(r,before);return notify((e as Error).message);}
+    r.memoryCards=next;
+    if(!save()){restoreFields(r,before);return;}
+    archiveDetail='manual:'+d.id;archiveDraft=undefined;archiveEdit=undefined;notify('正式记忆已保存');render(false);
   }
   async function readArchiveFile(el:HTMLInputElement){
     const r=role(),file=el.files?.[0];if(!r||!file)return;captureArchiveDraft();
@@ -5256,23 +5257,40 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(file.size>HISTORY_FILE_LIMIT)throw Error('文件过大，请选择文字 JSON。');
       const raw=await file.text();if(data!==world||role()!==r||view!=='rolearchive'||archiveImportVersion!==version)return;
       const doc=readPriorDocument(raw);
-      if(doc){if((archiveBio||archiveShared)&&!window.confirm('用文件中的前史替换当前编辑框？点保存后才生效。'))return;archiveBio=doc.biography;archiveShared=doc.shared;archiveImportStatus='已载入编辑框，请检查并保存。';archiveImportPairs=[];archiveImportChoice=-1;}
-      else{archiveImportPairs=readHistoryImport(raw);archiveImportChoice=archiveImportPairs.length===1?0:-1;archiveImportStatus='请选择明确对应的对话。';}
+      if(doc){
+        if(!checkWriteAccess()||!window.confirm('将文件中的原文作为新记忆加入当前角色？不会覆盖已有记忆。'))return;
+        const cards=[doc.biography,doc.shared].filter(Boolean).map(original=>({id:uid(),title:'导入记忆',keywords:[],summary:original.slice(0,300),original}));
+        const prior=r.memoryCards,next=[...(prior||[]),...cards];validateMemoryCards(next);r.memoryCards=next;
+        if(!save()){r.memoryCards=prior;return;}
+        archiveImportStatus='已加入正式记忆。';archiveImportPairs=[];archiveImportChoice=-1;
+      }else{archiveImportPairs=readHistoryImport(raw);archiveImportChoice=archiveImportPairs.length===1?0:-1;archiveImportStatus='请选择明确对应的对话。';}
     }catch(e){archiveImportPairs=[];archiveImportChoice=-1;archiveImportStatus=(e as Error).message;}
     if(view==='rolearchive'&&role()===r&&archiveImportVersion===version)render(false);
   }
   function handleArchiveAction(r:RoleData,act:string,b:HTMLElement){
     captureArchiveDraft();
-    if(act==='archive-tab'){archiveTab=Number(b.dataset.id);archiveDetail='';render(false);return;}
     if(act==='archive-open'){archiveDetail=b.dataset.id||'';render();return;}
-    if(act==='archive-back'){archiveDetail='';render();return;}
+    if(act==='archive-back'){if(archiveDraft&&!window.confirm('放弃尚未保存的记忆编辑？'))return;archiveDetail='';archiveDraft=undefined;archiveEdit=undefined;render();return;}
     if(act==='archive-more'){archiveLimit+=20;render(false);return;}
-    if(act==='archive-nine-creator'){
-      if(!r.demoSample||r.name!=='奈恩'||r.canonNotes!==NINE_CANON_PERIOD||!window.confirm('确认当前用户身份就是奈恩的创作者？番外只加入这个档案，需再点保存。'))return;
-      if(!archiveShared.includes(NINE_CREATOR_HISTORY)){const next=[archiveShared,NINE_CREATOR_HISTORY].filter(Boolean).join('\n');if(next.length>PRIOR_LIMIT)return notify('前史超过长度上限，请先精简。');archiveShared=next;}
-      render(false);return;
+    if(act==='archive-new'||act==='archive-edit'){
+      archiveEdit=act==='archive-edit'?memoryCards(r,now()).find(c=>c.id===b.dataset.id&&(c.kind==='manual'||c.kind==='legacy')):undefined;
+      if(act==='archive-edit'&&!archiveEdit)return;
+      archiveDraft=archiveEdit?{id:archiveEdit.kind==='manual'?archiveEdit.id.slice(7):uid(),title:archiveEdit.title,keywords:archiveEdit.keywords,summary:archiveEdit.summary,original:archiveEdit.original}:{id:uid(),title:'',keywords:[],summary:'',original:''};render(false);return;
     }
-    if(act==='archive-import-delete'){if(!checkWriteAccess()||!window.confirm('删除这次导入的前史及索引？原聊天文件不受影响。'))return;const before=r.priorImports;r.priorImports=(before||[]).filter(x=>x.id!==b.dataset.id);if(!save())r.priorImports=before;else render(false);return;}
+    if(act==='archive-delete'){
+      const c=memoryCards(r,now()).find(c=>c.id===b.dataset.id&&(c.kind==='manual'||c.kind==='legacy'));
+      if(!c||!checkWriteAccess()||!window.confirm('删除这条记忆？'))return;
+      const before={...r};removeMemoryCard(r,c);if(!save())restoreFields(r,before);else{archiveDetail='';render(false);}return;
+    }
+    if(act==='archive-nine-creator'){
+      if(!hasNineHistory(r)||!checkWriteAccess())return;
+      const old=r.priorRelationship,linked=(old||'').includes(NINE_CREATOR_HISTORY);
+      if(!window.confirm(linked?'取消当前档案的创作者身份绑定？奈恩仍记得见过创作者。':'确认当前档案就是奈恩的创作者本人？仅影响当前档案。'))return;
+      const next=linked?(old||'').replace(NINE_CREATOR_HISTORY,'').trim():[old,NINE_CREATOR_HISTORY].filter(Boolean).join('\n');
+      if(next.length>PRIOR_LIMIT)return notify('超过存档长度上限，原内容未修改。');
+      r.priorRelationship=next;if(!save())r.priorRelationship=old;else render(false);return;
+    }
+    if(act==='archive-import-delete'){if(!checkWriteAccess()||!window.confirm('删除这次导入的前史及索引？原聊天文件不受影响。'))return;const before=r.priorImports;r.priorImports=(before||[]).filter(x=>x.id!==b.dataset.id);if(!save())r.priorImports=before;else{archiveDetail='';render(false);}return;}
     if(act==='archive-import-run'){void importArchiveHistory(r);return;}
     if(act==='archive-generate'){
       const group=closedArchiveGroups(r,now()).find(x=>x.id===b.dataset.id);if(!group)return;
@@ -5304,7 +5322,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!save()){r.priorImports=before;throw Error('整理结果未确认保存；重试可能再次计费。');}
       if(archiveOwner===r&&archiveImportVersion===version){archiveImportPairs=[];archiveImportChoice=-1;archiveImportStatus='已加入正式记忆。';}
     }catch(e){if(archiveOwner===r&&archiveImportVersion===version)archiveImportStatus='整理失败：'+(e as Error).message;}
-    finally{archiveWorking=undefined;if(view==='rolearchive'&&role()===r&&archiveTab===0){captureArchiveDraft();render(false);}}
+    finally{archiveWorking=undefined;if(view==='rolearchive'&&role()===r){captureArchiveDraft();render(false);}}
   }
   async function runEpisodeArchive(r:RoleData,initial:ArchiveGroup,manual=false){
     if(!archiveModelAvailable()||r.activation||roleFrozen(r)||novelTasks.has(r.id)||livePhone?.owner===r){if(manual)notify('请连接 API，确认角色未冻结且其他任务已完成。');return;}
@@ -5332,7 +5350,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           break;
         }
       }while(manual&&valid());
-    }finally{archiveWorking=undefined;if(view==='rolearchive'&&role()===r&&archiveTab===1)render(false);}
+    }finally{archiveWorking=undefined;if(view==='rolearchive'&&role()===r)render(false);}
   }
   function pumpEpisodeArchives(){
     const time=now();if(time<archiveNextCheck)return;archiveNextCheck=time+60000;
@@ -5737,6 +5755,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   function render(scroll = true): void {
+    if(view==='rolearchive')captureArchiveDraft();
     captureDrafts();
     if(view==='home' && homeTasks.isOpen()){homeTasks.refresh();return;}
     if (editingMessageId && $('#inline-edit-form textarea')) {
@@ -5884,7 +5903,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function go(v: string,kind?:NovelKind,persist=true,settlingScene=false): void {
     const freezeOwner=role();if(freezeOwner&&roleFrozen(freezeOwner)&&['novel','intermission','drama'].includes(v)){notify('角色休眠中，请先解除冻结');return;}
     if(view==='rolearchive'&&v!=='rolearchive')captureArchiveDraft();
-    if(v==='rolearchive'&&view!==v){archiveTab=0;archiveDetail='';archiveSearch='';archiveLimit=20;}
+    if(v==='rolearchive'&&view!==v){archiveDetail='';archiveSearch='';archiveLimit=20;archiveEdit=undefined;archiveDraft=undefined;}
     const previousStage=(view==='novel'||view==='intermission')?(novelViewKind==='play'?role()?.play:role()?.scene):undefined;
     if(kind)novelViewKind=kind;
     if(v==='intermission')novelViewKind='play';
@@ -8354,7 +8373,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     e.preventDefault();
     const f = e.target as HTMLFormElement;
     const fd = new FormData(f);
-    if(view==='rolearchive'&&['archive-prior-form','archive-important-form','archive-search-form'].includes(f.id)){handleArchiveForm(f,fd);return;}
+    if(view==='rolearchive'&&['archive-card-form','archive-search-form'].includes(f.id)){handleArchiveForm(f,fd);return;}
     if(view==='worldtools'){
       if(f.id==='world-rule-form'||f.id==='world-memory-form'){
         if(commitWorldTools({op:'save',kind:f.id==='world-rule-form'?'rules':'templates',id:f.dataset.id||undefined,title:String(fd.get('title')||''),text:String(fd.get('text')||'')})){

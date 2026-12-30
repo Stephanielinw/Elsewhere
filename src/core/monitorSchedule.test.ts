@@ -84,3 +84,61 @@ test('a new low-impact daily place may be planned without becoming a current pos
  advanceTimeline(r,start+750*60000,true);
  assert.equal(timelineState(r,start+751*60000)?.where,'老钟表铺工作间');
 });
+
+test('after-midnight retry accepts a complete multi-place schedule and advances through rooms, travel and work',()=>{
+ const {data,r}=setup(), day=1798617600000, requested=1798621289869, received=1798621315209;
+ for(let i=0;i<3;i++){
+  const failed=claimMonitorTask(data,r,requested-3000+i*1000,[],i>0)!;
+  failed.status='failed';
+ }
+ const task=claimMonitorTask(data,r,requested,[],true)!,p=prepareMonitorSchedule(data,r,task,[]);
+ assert.equal(task.monitorAttempt,4);
+ assert.deepEqual(p.ticket.monitor!.windows,[[62,1440]]);
+ // Synthetic reproduction of the reported 11-slot response; no private chat or role data.
+ const rows:[number,number,string,string,string?][]=[
+  [62,420,'sleep','住所卧室'],[420,480,'eat','住所厨房'],[480,510,'travel','','工作室'],
+  [510,720,'work','工作室'],[720,780,'eat','休息室'],[780,1020,'work','档案室'],
+  [1020,1050,'travel','','住所'],[1050,1140,'eat','住所厨房'],[1140,1260,'read','住所书房'],
+  [1260,1380,'rest','住所客厅'],[1380,1440,'rest','住所卧室']
+ ];
+ const life=rows.map(([from,to,action,where,destination],i)=>({id:`slot_${i+1}`,from,to,action,where,...(destination?{destination}:{}),activity:`活动${i+1}`,scene:'普通日常活动的现场描述。'}));
+ commitMonitorSchedule(data,r,task,p,JSON.stringify({requestId:task.id,roleId:r.id,life}),received);
+ assert.equal(task.status,'completed');assert.equal(r.events.length,11);
+ assert.equal(timelineState(r,received),undefined);
+ assert.ok(r.events.every(e=>e.lifeRecord?.timeline?.state==='pending'&&!e.lifeEvidence));
+ for(const [i,[from,,action,where]] of rows.entries()){
+  const now=day+from*60000+1000;
+  advanceTimeline(r,now,true);
+  assert.equal(timelineState(r,now)?.label,`活动${i+1}`);
+  assert.equal(timelineState(r,now)?.where,action==='travel'?'途中':where);
+ }
+ assert.equal(r.events.filter(e=>e.lifeRecord?.timeline?.state==='ended').length,10);
+ assert.equal(monitorTaskFor(data,r,day+1381*60000,[])?.status,'completed');
+});
+
+test('monitor catch-up allows ordinary planned location changes without treating future slots as evidence',()=>{
+ const {data,r}=setup(),at=start+12*hour;
+ const task=claimMonitorTask(data,r,at,[],false)!,p=prepareMonitorSchedule(data,r,task,[]);
+ const life=[{id:'a',from:0,to:720,action:'rest',where:'住所',activity:'休息',scene:'在住所休息。'},
+  {id:'b',from:720,to:750,action:'eat',where:'厨房',activity:'午餐',scene:'吃午餐。'},
+  {id:'c',from:750,to:780,action:'work',where:'工作室',activity:'写报告',scene:'撰写报告。'},
+  {id:'d',from:780,to:1440,action:'rest',where:'',activity:'休息',scene:'安静地独处。'}];
+ commitMonitorSchedule(data,r,task,p,JSON.stringify({requestId:task.id,roleId:r.id,life}),at);
+ assert.equal(r.events[2].lifeEvidence,undefined);assert.equal(r.events[3].lifeEvidence,undefined);
+ advanceTimeline(r,start+790*60000,true);
+ assert.equal(r.events[2].lifeRecord?.timeline?.state,'ended');
+ assert.equal(r.events[2].lifeEvidence,'confirmed');
+ assert.equal(timelineState(r,start+790*60000)?.label,'休息');
+ assert.equal(timelineState(r,start+790*60000)?.where,'');
+});
+
+test('monitor still rejects unsafe locations and incomplete travel, with no partial writes',()=>{
+ for(const bad of [{action:'rest',where:'玩家所在位置'},{action:'rest',where:'<img>'},{action:'travel',where:'',destination:''}]){
+  const {data,r}=setup(),at=start+12*hour;
+  const task=claimMonitorTask(data,r,at,[],false)!,p=prepareMonitorSchedule(data,r,task,[]);
+  const life=[{id:'a',from:0,to:720,action:'rest',where:'住所',activity:'休息',scene:'在住所休息。'},
+   {id:'b',from:720,to:1440,activity:'休息',scene:'安静独处。',...bad}];
+  assert.throws(()=>commitMonitorSchedule(data,r,task,p,JSON.stringify({requestId:task.id,roleId:r.id,life}),at),/生活时间线未通过校验/);
+  assert.equal(r.events.length,0);assert.equal(task.status,'attempted');
+ }
+});

@@ -192,15 +192,20 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
   const prior=ticket.monitor?[...accepted.values()].at(-1):undefined;
   const previous=prior?.lifeRecord?.timeline?.destination||prior?.where||latestPlace(r,from);
   const plannedPlace=(place:string)=>ticket.monitor?!/用户所在|玩家所在|对方所在|实时GPS|经纬度|定位坐标/i.test(place):knownPlace(r,place);
-  const validDestination=action==='travel'&&where&&destination&&where!==destination&&duration>=15*minute&&plannedPlace(where)&&plannedPlace(destination);
-  const hasUnsupportedLocation=item?.where!==undefined&&!where||where&&!plannedPlace(where);
+  // A monitor slot is a prospective daily plan, not a proof of a route.
+  // An unspecified origin is valid for monitor travel; other modes still
+  // require known endpoints and evidence of movement between places.
+  const monitor=!!ticket.monitor;
+  const blankMonitorPlace=monitor&&item?.where==='';
+  const validDestination=action==='travel'&&(where||monitor)&&destination&&where!==destination&&duration>=15*minute&&(!where||plannedPlace(where))&&plannedPlace(destination);
+  const hasUnsupportedLocation=item?.where!==undefined&&!where&&!blankMonitorPlace||where&&!plannedPlace(where);
   const contradicts=active&&declaredAction&&action!==declaredAction||elapsed&&/我(?:早上|上午|中午|下午|晚上|刚才|之前)[^。！？\n]{0,24}(?:在|去|喝|吃|工作|休息|买|见)/.test(publicText)||active&&where&&claimsPlaces.some(place=>place!==where&&publicText.includes(place))||
    active&&where&&/我(?:现在|正在|就在|在)[^。！？\n]{1,28}(?:馆|店|家|公司|医院|车站|机场|公园)/.test(publicText)&&!publicText.includes(where);
   if(typeof key!=='string'||!/^[a-zA-Z0-9_-]{1,24}$/.test(key)||accepted.has(key)||!isAction(action)||
    !Number.isInteger(item.from)||!Number.isInteger(item.to)||from<historyStart||from>=ticket.end||
    to>(ticket.monitor||elapsed?ticket.end:Math.max(ticket.end,ticket.at+12*3600000))||duration<minute||duration>26*3600000||
    (!elapsed&&!active&&!future)||!inGap||overlaps(from,to,occupied)||future&&!ticket.monitor&&planned>=2||
-   hasUnsupportedLocation||appointmentOverlaps(r,at,from,to)||where&&previous&&where!==previous||action==='travel'&&!validDestination||action!=='travel'&&item.destination!==undefined||
+   hasUnsupportedLocation||appointmentOverlaps(r,at,from,to)||!monitor&&where&&previous&&where!==previous||action==='travel'&&!validDestination||action!=='travel'&&item.destination!==undefined||
    ancient&&(action==='drink'||[where,destination].some(place=>place?.endsWith('咖啡馆')))||contradicts){
    result.rejected++;continue;
   }
@@ -265,14 +270,14 @@ export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Spa
     t.state=interruptedAt<=e.at?'expired':'interrupted';rec.until=interruptedAt;changed=true;
    }else if(at>=rec.until){t.state='ended';changed=true;}
   }else if(at>=t.to||!valid){
-   const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:'),previous=latestPlace(r,t.from);
-   if(monitor&&valid&&!occupied&&at>=t.to&&t.from>=at-6*3600000&&(!e.where||!previous||e.where===previous)){
+   const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:');
+   if(monitor&&valid&&!occupied&&at>=t.to&&t.from>=at-6*3600000){
     t.state='ended';e.lifeEvidence='confirmed';changed=true;
    }else {t.state='expired';changed=true;}
   }
   else if(at>=t.from&&!occupied&&!timelineState(r,at)){
-   const previous=latestPlace(r,at);
-   if(e.where&&previous&&e.where!==previous)continue;
+   const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:'),previous=latestPlace(r,at);
+   if(!monitor&&e.where&&previous&&e.where!==previous)continue;
    e.at=at;t.from=at;t.state='running';e.lifeEvidence='confirmed';changed=true;
   }
  }

@@ -30,13 +30,34 @@ async function cases(run){
   await t.p.locator('[data-home-page="1"]').click();await t.p.getByRole('button',{name:'打开监控',exact:true}).click();
   assert.equal(t.posts.length,1);
  });
- await run('explicit retry after malformed monitor result; no automatic repeat',{phoneFirst:true,response(body,n){return n===1?'invalid':schedule(body);},alter(r,w){w.settings.proactiveMode='off';}},async t=>{
+ await run('explicit retry after midnight; multi-place day and error log; no automatic repeat',{
+  phoneFirst:true,at:Date.parse('2026-12-30T09:01:10Z'),
+  response(body,n){
+   if(n===1)return 'invalid';
+   const task=daily(body);
+   assert.equal(task.windows.length,1);
+   const [[from,to]]=task.windows;assert.ok(from>0&&from<420);assert.equal(to,1440);
+   const rows=[[from,420,'sleep','住所卧室','睡觉'],[420,480,'eat','住所厨房','早餐'],
+    [480,510,'travel','','前往工作室','工作室'],[510,720,'work','工作室','工作'],
+    [720,780,'eat','休息室','午餐'],[780,1440,'rest','住所客厅','休息']];
+   return JSON.stringify({requestId:task.requestId,roleId:task.roleId,life:rows.map(([from,to,action,where,activity,destination],i)=>({id:'place'+i,from,to,action,where,activity,scene:'自然日常活动。',...(destination?{destination}:{})}))});
+  },alter(r,w){w.settings.proactiveMode='off';w.worldTimeZone='America/Los_Angeles';}
+ },async t=>{
   await monitor(t);await t.waitPost();
   const retry=t.p.getByRole('button',{name:'重新生成',exact:true});await retry.waitFor();
   await t.advance(120000);assert.equal(t.posts.length,1);
   await retry.click();await t.waitPost(2);await complete(t);
   const r=await owner(t);assert.equal(r.lifeTasks[0].status,'failed');assert.equal(r.lifeTasks[1].status,'completed');
   assert.ok(r.events.every(e=>!e.lifeRecord||e.lifeRecord.taskId===r.lifeTasks[1].id));
+  assert.equal(r.events.length,6);
+  assert.ok(r.events.filter(e=>e.lifeRecord?.timeline?.state==='pending').every(e=>!e.lifeEvidence));
+  const task=daily(t.posts[1]);
+  for(const [minute,label] of [[420,'早餐 · 住所厨房'],[480,'前往工作室 · 途中'],[510,'工作 · 工作室']]){
+   const now=await t.p.evaluate(()=>Date.now());
+   await t.advance(task.dayStart+minute*60000+1500-now);
+   await t.p.getByTestId('role-life-status').filter({hasText:label}).waitFor();
+   assert.equal(t.posts.length,2);
+  }
   await t.p.locator('[data-action=view][data-view=home]:visible').first().click();
   await t.p.locator('.dock [data-view=terminal]').click();
   await t.p.locator('.terminal-log-settings > summary').click();

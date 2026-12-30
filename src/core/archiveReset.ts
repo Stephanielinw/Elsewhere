@@ -1,4 +1,5 @@
 import {defaults} from './defaults';
+import {deleteDiagnosticDatabase} from './modelDiagnosticStore';
 import {DIARY_REQUEST_DB} from './diaryRequests';
 import {collectReferencedMediaIds,mediaDB} from './media';
 import {NAIN_ATTEMPT_PREFIX,NAIN_BACKUP_PREFIX} from './nainStart';
@@ -53,7 +54,7 @@ export async function clearOldArchiveData(next:AppData):Promise<void> {
  const steps=[async()=>removeKeys(localStorage,key=>key.startsWith(NAIN_BACKUP_PREFIX)||
    key.startsWith(NAIN_ATTEMPT_PREFIX)||key==='elsewhere-model-diagnostics-v1'),
   async()=>removeKeys(sessionStorage,key=>key.startsWith('elsewhere-draft-v1:')||key.startsWith('elsewhere-chat-view-v1:')),
-  ()=>pruneMedia(retained),clearDiaryReceipts];
+  ()=>pruneMedia(retained),clearDiaryReceipts,deleteDiagnosticDatabase];
  // The device-level life budget is not an archive. Resetting it could repeat billed requests.
  const results=await Promise.allSettled(steps.map(step=>step()));
  if(results.some(result=>result.status==='rejected'))throw Error('档案已重建，但部分旧附件或缓存未能清理。关闭其他 Elsewhere 页面后可再试。');

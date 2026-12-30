@@ -19,7 +19,7 @@ const server=http.createServer((req,res)=>{
  const {defaults,createRole}=await import('../src/core/defaults.ts');
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
  try{
-  const ctx=await browser.newContext({viewport:{width:390,height:844},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+  const ctx=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Los_Angeles',ignoreHTTPSErrors:true,serviceWorkers:'block'});
   const wires=[],errors=[],outside=[];
   let releaseFirst,responseStatus=503;
   const held=new Promise(resolve=>{releaseFirst=resolve;});
@@ -33,7 +33,7 @@ const server=http.createServer((req,res)=>{
    wires.push(req.postDataJSON().messages.map(m=>m.content).join('\n'));
    if(wires.length===1)await held;
    const text=wires.length===1?'不得归档的迟到回复':'这是手动重试的回复';
-   await route.fulfill({status:responseStatus,headers,json:{usage:{prompt_tokens:31,completion_tokens:7,total_tokens:38},choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]})},finish_reason:'stop'}]}}).catch(()=>{});
+   await route.fulfill({status:responseStatus,headers,json:responseStatus===503?{error:{message:'SYNTHETIC_GATEWAY_ERROR'}}:{usage:{prompt_tokens:31,completion_tokens:7,total_tokens:38},choices:[{message:{role:'assistant',content:JSON.stringify({bubbles:[{original:text,zh:text}]})},finish_reason:'stop'}]}}).catch(()=>{});
   });
   // Provider and test browser deliberately ignore local abort for the first
   // phone request. Local deadline/state still must not archive its late data.
@@ -43,14 +43,15 @@ const server=http.createServer((req,res)=>{
     ?original(url,{...init,signal:undefined}):original(url,init);
   },endpoint);
   const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(seedUrl);await page.clock.install();
-  const seed=defaults(),now=Date.now();
+  const fixtureAt=Date.parse('2026-11-30T07:57:30Z');
+  await page.clock.install({time:fixtureAt});await page.goto(seedUrl);
+  const seed=defaults(),now=fixtureAt;seed.worldTimeZone='America/Los_Angeles';
   const role=(id)=>{const r=createRole(id,'','职业','谨慎','旧城');r.id=id;r.firstMessageState={status:'ready',updatedAt:now};r.chatTiming={version:1,focused:true,generation:0,pending:[],quietUntil:0};r.diaryMode='off';r.events=[];r.chats=[];r.diaries=[];return r;};
   seed.roles=[role('owner-a'),role('owner-b')];seed.selected=null;
   seed.settings={...seed.settings,mode:'api',endpoint,model:'fixture',autonomousLife:false,proactiveMode:'off'};
   await page.evaluate(({seed,endpoint,store})=>{
    localStorage.setItem(store,JSON.stringify(seed));
-   localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'fixture'}));
+   localStorage.setItem('elsewhere-device-api-key-v1',JSON.stringify({endpoint,key:'SYNTHETIC_PHONE_REOPEN_API_SECRET'}));
   },{seed,endpoint,store});
   const wait=async(fn,label)=>{for(let i=0;i<100;i++){if(await fn())return;await new Promise(r=>setTimeout(r,50));}throw Error(label);};
   const snapshot=()=>page.evaluate(store=>JSON.parse(localStorage.getItem(store)).roles,store);
@@ -93,7 +94,8 @@ const server=http.createServer((req,res)=>{
   if(await enter.count())await enter.click();
   if(await page.locator('#message-input').count())await page.locator('[data-action=view][data-view=home]:visible').first().click();
   await page.locator('.dock [data-view=terminal]').click();
-  await page.locator('details.terminal-other-settings > summary').click();
+  await page.locator('details.terminal-log-settings > summary').click();
+  await page.getByText('独立本地数据库', {exact:false}).waitFor();
   const usageRows=page.locator('#system-log-root .log-row').filter({hasText:'手机聊天 ·'});
   assert.equal(await usageRows.count(),3);
   const usageText=await usageRows.allTextContents();
@@ -105,10 +107,28 @@ const server=http.createServer((req,res)=>{
   const contents=fs.readFileSync(await (await exported).path(),'utf8');
   const diagnostics=JSON.parse(contents).filter(row=>row.type==='api-usage');
   assert.deepEqual(diagnostics.map(row=>row.outcome),['timeout','http-error','received']);
+  assert.equal(await page.locator('[data-log-date]').inputValue(),'all');
+  const localDay=row=>new Date(row.at).toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'});
+  assert.notEqual(localDay(diagnostics[0]),localDay(diagnostics[2]),'default all-date view keeps calls across midnight');
   assert.deepEqual(diagnostics[2].usage.total,{source:'reported',tokens:38});
-  assert.doesNotMatch(JSON.stringify(diagnostics),/REOPEN_TEST|不得归档|手动重试的回复|phone-reopen-fixture|fixture|Authorization/);
+  assert.match(JSON.stringify(diagnostics[2].request_payload),/REOPEN_TEST/);
+  assert.match(JSON.stringify(diagnostics[2].raw_response),/手动重试的回复/);
+  assert.equal(diagnostics[2].model,'fixture');
+  assert.equal(diagnostics[2].character_id,'owner-a');
+  assert.equal(diagnostics[2].headers_masked.Authorization,'Bearer ***REDACTED***');
+  assert.doesNotMatch(JSON.stringify(diagnostics),/SYNTHETIC_PHONE_REOPEN_API_SECRET|不得归档的迟到回复/);
+  assert.match(JSON.stringify(diagnostics[1].raw_response),/SYNTHETIC_GATEWAY_ERROR/);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copiedLog=value;}},configurable:true}));
+  await usageRows.first().locator('[data-action=copy-request-log]').click();
+  await page.waitForFunction(()=>!!window.copiedLog);
+  assert.deepEqual(JSON.parse(await page.evaluate(()=>window.copiedLog)),diagnostics[2]);
+  assert.doesNotMatch(await page.evaluate(()=>localStorage.getItem('elsewhere-v01')),/request_payload|headers_masked|raw_response/);
+  await usageRows.first().locator('[data-action=show-request-log]').click();
+  assert.match(await page.locator('.model-log-detail').innerText(),/实际发送的 Request Payload/);
+  assert.match(await page.locator('.model-log-detail').innerText(),/模型原始返回 Raw Response JSON/);
   await page.locator('[data-action=clearlogs]').click();
-  assert.equal(await usageRows.count(),0);
+  await usageRows.first().waitFor({state:'detached'});assert.equal(await usageRows.count(),0);
+  await wait(async()=>page.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('elsewhere-model-diagnostics-detail-v1',1);q.onsuccess=()=>{const db=q.result,tx=db.transaction('rows'),r=tx.objectStore('rows').count();tx.oncomplete=()=>{db.close();resolve(r.result===0)};};q.onerror=()=>resolve(false);})), 'clear persisted details');
   console.log('PASS 390px phone: late response discarded, reopen one attempt, continued failure stopped, original message reused on explicit retry.');
   console.log(JSON.stringify({passed:1,posts:wires.length}));
  }finally{await browser.close();}

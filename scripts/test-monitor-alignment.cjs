@@ -37,6 +37,25 @@ async function cases(run){
   await retry.click();await t.waitPost(2);await complete(t);
   const r=await owner(t);assert.equal(r.lifeTasks[0].status,'failed');assert.equal(r.lifeTasks[1].status,'completed');
   assert.ok(r.events.every(e=>!e.lifeRecord||e.lifeRecord.taskId===r.lifeTasks[1].id));
+  await t.p.locator('[data-action=view][data-view=home]:visible').first().click();
+  await t.p.locator('.dock [data-view=terminal]').click();
+  await t.p.locator('.terminal-log-settings > summary').click();
+  await t.p.getByText('独立本地数据库',{exact:false}).waitFor();
+  const logs=t.p.locator('.model-log-card').filter({hasText:'监控 · 独立生活'});
+  assert.equal(await logs.count(),2);
+  await logs.last().locator('[data-action=show-request-log]').click();
+  const detail=t.p.locator('.model-log-detail');
+  assert.match(await detail.innerText(),/生活响应不是完整JSON/);
+  assert.match(await detail.innerText(),/invalid/);
+  await t.p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>window.monitorLogCopy=value},configurable:true}));
+  await logs.last().locator('[data-action=copy-request-log]').click();
+  await t.p.waitForFunction(()=>!!window.monitorLogCopy);
+  const failure=JSON.parse(await t.p.evaluate(()=>window.monitorLogCopy));
+  assert.equal(failure.status,'error');assert.equal(failure.http_status,200);assert.equal(failure.task_id,r.lifeTasks[0].id);
+  assert.equal(failure.character_id,r.id);assert.equal(failure.model,'synthetic');
+  assert.match(JSON.stringify(failure.request_payload),/Elsewhere Daily Monitor/);assert.match(JSON.stringify(failure.raw_response),/invalid/);
+  assert.doesNotMatch(JSON.stringify(failure),/SYNTHETIC_ONLY/);
+  assert.equal(t.posts.length,2);
  });
  await run('face-to-face narrative uses same response and archives before generating remaining day',{
   response(body,n){

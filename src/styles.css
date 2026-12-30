@@ -2812,3 +2812,24 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 .memory-card-detail > .btn,.memory-card-detail > .row{margin-top:12px}
 #archive-card-form > label{display:block;color:var(--accent);font-size:12px;font-weight:700;margin:12px 0}
 #archive-card-form > label .field{margin-top:6px;font-weight:400}
+
+/* Terminal generation logs only; follow the existing theme and mobile card system. */
+.terminal-log-settings #system-log-root{min-width:0;border:0;box-shadow:none;padding:12px 0 0;background:transparent}
+.model-log-actions{flex-wrap:wrap;gap:7px}
+.model-log-filters,.model-log-summary,.model-log-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.model-log-filters label{font-size:12px;color:var(--muted);min-width:0}
+.model-log-filters select{display:block;width:100%;margin-top:4px}
+.model-log-summary>div,.model-log-meta>span{display:flex;flex-direction:column;gap:5px;padding:10px;border:1px solid var(--surface2);border-radius:12px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.model-log-summary b,.model-log-meta b{font-size:14px;color:var(--ink)}
+.model-log-list{display:grid;gap:10px;margin:12px 0}
+.model-log-card{border:1px solid var(--surface2);border-radius:12px;padding:12px;font-size:13px}
+.model-log-card>small{display:block;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}
+.model-log-card>p{font-size:12px;line-height:1.5;margin:6px 0}
+.model-log-failed{border-left:3px solid #b56565}
+.model-log-error{color:var(--ink);border:1px solid #b56565;border-radius:8px;padding:8px;overflow-wrap:anywhere}
+.model-log-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:10px 0;font-size:11px}
+.model-log-values span{display:flex;flex-direction:column;gap:4px;min-width:0;color:var(--muted)}
+.model-log-values b{overflow-wrap:anywhere;color:var(--ink)}
+.model-log-detail details{margin:8px 0;border-top:1px solid var(--surface2);padding-top:8px}
+.model-log-detail summary{font-size:12px;font-weight:600;cursor:pointer}
+.model-log-detail .model-log-pre{white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;max-height:310px;padding:9px;border:1px solid var(--surface2);border-radius:8px;background:var(--bg);font-size:11px;color:var(--ink)}

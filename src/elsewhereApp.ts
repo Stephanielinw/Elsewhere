@@ -33,8 +33,10 @@ import {createChatHistory} from './chatHistoryView';
 import {frameDraft,frameStyle,saveFrameOnly,DEFAULT_FRAME_SCALE,type FrameDraft,type AvatarFrameFields} from './core/avatarAppearance';
 import {archiveMeeting} from './core/meetingHistory';
 import {meetingCardHtml,meetingRecordHtml} from './meetingHistoryView';
-import {logsForDay,logDays,logTimestamp} from './core/systemLogs';
 import {createModelDiagnostics,type ModelDiagnosticTask} from './core/modelDiagnostics';
+import {diagnosticPersistence} from './core/modelDiagnosticStore';
+import {renderModelLogs} from './modelLogView';
+import {dogtopia} from './core/dogtopia';
 import {meetingPlan,createEncounter,isFarewell,encounterHistory,updateEncounterLocation,commitSceneDecision} from './core/encounter';
 import {createSceneObservation,sceneStateKey} from './core/sceneState';
 import {sceneMonitorInstruction,sceneMonitorSnapshot} from './core/sceneMonitor';
@@ -52,7 +54,7 @@ import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
 import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
-import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
+import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse as parseModelChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
 import {preparePersonalReply,splitPersonalReply,applyPersonalReply,personalTicketValid,collectRoleLife} from './core/roleLife';
@@ -202,8 +204,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   document.head.append(document.createComment(doodleNotice));
   const doodleMotion=createDoodleMotion(doodleAnimation);
   const nativePresetManager = createNativePresetManager({currentRole:()=>{const r=role();return r?{id:r.id,name:r.name}:null;},roles:()=>data.roles.map(r=>({id:r.id,name:r.name})),leave:()=>go('home')});
-  const modelDiagnostics=createModelDiagnostics({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)});
+  const modelDiagnostics=createModelDiagnostics({getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)},diagnosticPersistence());
   const readObservedChatBody=(response:Response)=>readChatResponseBody(response,modelDiagnostics.json);
+  function parseChatResponse(body:unknown,allowOptionalTruncation=false):string{
+    try{const value=parseModelChatResponse(body,allowOptionalTruncation);try{modelDiagnostics.parsed(body,value);}catch{}return value;}
+    catch(error){try{modelDiagnostics.parsed(body,undefined,error instanceof Error?error.message:'解析失败');}catch{}throw error;}
+  }
   const terminalApi = createTerminalApi({settings:()=>data.settings,key:()=>token,notify:message=>notify(message),save:(settings,key)=>{
     if(!saveSession.current())throw new Error(saveError());
     const previous=data.settings,previousKey=localStorage.getItem(DEVICE_API_KEY);
@@ -285,6 +291,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   let mountedDrafts:DraftBinding[] = [];
   let novelViewKind:NovelKind='scene';
   let systemLogDate:string|null=null;
+  let systemLogMode='all',systemLogLayout:'usage'|'detail'='usage',systemLogDetail='';
   type VoiceOperation = {
     id:number;world:AppData;owner:RoleData;
     phase:'waiting'|'recording'|'finishing'|'saving'|'done';
@@ -1477,13 +1484,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     notice.hidden=current;
     if(!current)notice.querySelector('span')!.textContent=saveError();
   }
-  function postModel(task:ModelDiagnosticTask,url:string,options:Omit<RequestInit,'body'>&{body:Record<string,unknown>},onDispatch?:()=>void):Promise<Response>{
+  function postModel(task:ModelDiagnosticTask,url:string,options:Omit<RequestInit,'body'>&{body:Record<string,unknown>},onDispatch?:()=>void,owner?:{role?:RoleData;taskId?:string;presetTrace?:unknown}):Promise<Response>{
     if(!saveSession.current())return Promise.reject(new Error('请求尚未发送。'+saveError()));
     const rules=worldRuleInstruction(data,task),messages=options.body.messages;
     const request=rules&&Array.isArray(messages)?{...options.body,messages:withTimeline(messages,rules)}:options.body;
     const body=JSON.stringify(request);
     onDispatch?.();
-    return modelDiagnostics.fetch(task,request,options.signal,()=>fetch(url,{...options,body}));
+    return modelDiagnostics.fetch(task,request,options.signal,()=>fetch(url,{...options,body}),{endpoint:url,headers:options.headers,roleId:owner?.role?.id,roleName:owner?.role?.name,profileId:data.portfolio?.activeId||'legacy',profileName:data.user.name,taskId:owner?.taskId,presetTrace:owner?.presetTrace});
   }
   async function readModelBeforeDeadline<T>(read:(signal:AbortSignal)=>Promise<T>,parent?:AbortSignal,keepOnBFCache=false,timeoutMs=90_000):Promise<T>{
     if(modelPageHidden)throw new DOMException('页面已离开，未发送请求','AbortError');
@@ -1777,7 +1784,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     for(const item of [...r.chats,...(r.scene?.messages||[])])if(item.sceneReply)void applySavedSceneReply(r,item);
   }
   type RequestPromptOptions=NativePromptOptions&{preset:NativePreset;presetId:string};
-  const promptTraces=new Map<string,ReturnType<typeof promptStructure>&{profileRevision:number;requestedPresetId:string;actualPresetId:string;profileOwnerRoleId:string;profileSource:string;actualPresetHash:string;profileBaseHash:string;sentAt?:number;voice?:ReturnType<typeof chatVoiceSummary>}>();
+  const promptTraces=new Map<string,ReturnType<typeof promptStructure>&{profileRevision:number;requestedPresetId:string;actualPresetId:string;profileOwnerRoleId:string;profileSource:string;actualPresetHash:string;profileBaseHash:string;preset_entries?:{id:string;name:string;role:string;enabled:boolean;chars:number}[];sentAt?:number;voice?:ReturnType<typeof chatVoiceSummary>}>();
   const chatVoiceDialog=createChatVoiceDialog({role,load:id=>loadRequestPreset('chat',id),save,trace:id=>{const t=promptTraces.get(id);return t?.mode==='chat'&&t.sentAt?t:undefined;}});
   function includeScenePromptTrace(r:RoleData):void {
     const trace=promptTraces.get(r.id);
@@ -1807,8 +1814,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       try{
         const compileStarted=performance.now();
         const compilation=build({profile:snapshot.profile,preset:snapshot.preset,presetId:snapshot.actualPresetId,elsewherePreset:snapshot.elsewherePreset});
+        const injectedPreset=kind==='chat'&&compilation.messages.some(m=>m.sourceId.startsWith('preset:'))?(data.phoneTextPreset??dogtopia('chat')):snapshot.elsewherePreset;
         if(scoped?.stage)syslog('novel-lifecycle','预设编译完成',{roleId:null,mode:kind,compileMs:Math.round(performance.now()-compileStarted),promptMessages:compilation.messages.length,estimatedInputTokens:estimateTextTokens(compilation.messages.map(m=>m.content).join('\n')),requestedCharacters:snapshot.profile.length.max,presetId:snapshot.actualPresetId});
-        promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r))}:{})});
+        promptTraces.set(r.id,{...promptStructure(compilation),profileRevision:snapshot.revision,requestedPresetId:snapshot.requestedPresetId,actualPresetId:snapshot.actualPresetId,profileOwnerRoleId:snapshot.roleId,profileSource:snapshot.configSource,actualPresetHash:snapshot.presetHash,profileBaseHash:snapshot.profileBaseHash,preset_entries:injectedPreset?.entries.map(({id,name,role,enabled,content})=>({id,name,role,enabled,chars:content.length})),...(kind==='chat'?{voice:chatVoiceSummary(describeChatVoice(snapshot.profile,r))}:{})});
         const messages=requestMessages(compilation);
         if(roleFrozen(r)||!valid())throw new Error('请求来源已变化，未发送');
         return messages;
@@ -1833,7 +1841,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         method:'POST',signal,
         headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
         body:{model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...(extra?increaseLimit(settings,'chat',extra):completionLimit(settings,task==='proactive'?'chat':task))},
-      },onDispatch);
+      },onDispatch,{role:r,taskId:r.chatTiming?.inFlight?.id,presetTrace:promptTraces.get(r.id)});
       const trace=promptTraces.get(r.id);if(trace?.mode==='chat')trace.sentAt=now();
       chatTyping.add(r.id);
       if(view==='chat'&&role()?.id===r.id)patchDynamicRegionsOnTick();
@@ -1986,7 +1994,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=[...messages,{role:'user',content:eventInstruction}];
       const raw=await readModelBeforeDeadline(async signal=>{
         if(!valid())throw Error('角色状态已变化');
-        const response=await postModel('remote',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')}});
+        const response=await postModel('remote',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:wire,stream:false,temperature:settings.temperature,...completionLimit(settings,'chat')}},undefined,{role:r,taskId:ticket.id,presetTrace:promptTraces.get(r.id)});
         return parseChatResponse(await readObservedChatBody(response));
       },controller.signal);
       if(!valid())return;
@@ -2170,7 +2178,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         task.transport='unknown';task.dispatchedAt=now();if(!save())throw Error('生活领取未确认');
         let httpStatus=0;
         const received=await readModelBeforeDeadline(async signal=>{
-          const res=await postModel('life',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:8192,stream:false}});
+          const res=await postModel('life',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:8192,stream:false}},undefined,{role:r,taskId:task.id});
           httpStatus=res.status;if(!res.ok)throw Error('HTTP '+httpStatus);
           const body=await readObservedChatBody(res) as {usage?:{prompt_tokens?:number;completion_tokens?:number}};
           return {raw:parseChatResponse(body),usage:body.usage};
@@ -2190,6 +2198,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const reason=error instanceof Error?error.message:'';
         const known=['生活来源或任务已变化','生活记录保存失败','生活响应不是完整JSON','生活日程不完整','生活日程超出范围','生活时间线未通过校验','生活任务未能保存','生活领取未确认','生活来源已变化'];
         task.error=controller.signal.aborted?'已取消或超时':/^HTTP \d{3}$/.test(reason)||known.includes(reason)?reason:'响应或来源未通过校验';
+        if(task.transport!=='not-sent')modelDiagnostics.failTask(task.id,task.error);
         if(maySave)save();
         if(data===world&&role()===r)notify('监控生成失败：'+task.error+'。可在监控中重新生成。');
         syslog('life','独立生活日程未保存，不自动重试',{roleId:r.id,code:task.status});
@@ -2268,7 +2277,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           method:'POST',signal,
           headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},
           body:{model:settings.model,messages:[{role:'user',content:promptText}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')},
-        });
+        },undefined,{role:roleItem,taskId:attempt.id});
         if(!res.ok)throw Error('Focus 实况请求未完成');
         return modelDiagnostics.json(res);
       });
@@ -2416,7 +2425,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
               temperature:+settings.temperature || 0.7,
               ...completionLimit(settings,'focus-summary'),
             },
-          });
+          },undefined,{role:roleItem,taskId:attemptId});
           if(!res.ok){failure=`AI 小结请求未完成（HTTP ${res.status}）。`;throw Error(failure);}
           return modelDiagnostics.json(res);
         });
@@ -2490,7 +2499,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     try{
       if(!valid())return;
       const prompt='你是'+r.name+'，职业/身份：'+r.job+'，性格：'+r.traits+'，与用户关系：'+r.relationship+'。用户正在自习，是否愿意按自己的作息申请一起做各自的工作？当前活动类别：'+currentPaceActivity(r,t).kind+'。你尚未加入，不知道其他参与者或现场情况。不必申请，可以拒绝。只输出 JSON：{"join":true或false,"reason":"对用户说的简短申请"}';
-      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel('study-join',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:{model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')}});if(!res.ok)throw Error('自习室申请未完成');return modelDiagnostics.json(res);});
+      const json=await readModelBeforeDeadline(async signal=>{const res=await postModel('study-join',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},body:{model:settings.model,messages:[{role:'user',content:prompt}],temperature:+settings.temperature||0.7,...completionLimit(settings,'focus-log')}},undefined,{role:r});if(!res.ok)throw Error('自习室申请未完成');return modelDiagnostics.json(res);});
       const raw=String(json.choices?.[0]?.message?.content||'').match(/\{[\s\S]*\}/);if(!raw||!valid())return;
       const parsed=JSON.parse(raw[0]);if(parsed.join!==true||typeof parsed.reason!=='string'||!parsed.reason.trim())return;
       room.pending={roleId:r.id,reason:parsed.reason.trim().slice(0,180),at:Date.now()};
@@ -3374,7 +3383,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const response=await postModel('parallel-world',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
           method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
           body:{model:settings.model,messages,temperature:settings.temperature,stream:false,...completionLimit(settings,'parallel-world')},
-        });
+        },undefined,{role:selected,taskId:branch.id,presetTrace:{presetId:preset.actualPresetId,entries:preset.elsewherePreset?.entries.map(({id,name,role,enabled,content})=>({id,name,role,enabled,chars:content.length}))}});
         return parseChatResponse(await readObservedChatBody(response));
       });
       if(!valid())throw Error('档案、API 或故事已变化，未采用这次回复。');
@@ -3540,7 +3549,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=[...(system<0?[{role:'system',content:contract},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+contract}:m)),{role:'system',content:'下列为本通电话已保存的真实发言（若和此前历史重叠，只是同一条消息）。'},...history,{role:'user',content:input}];
       const settings={...op.world.settings};
       const raw=await readModelBeforeDeadline(async signal=>{
-        const response=await postModel('call',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:{model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...completionLimit(settings,'chat')}});
+        const response=await postModel('call',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:{model:settings.model,messages:wire,stream:false,temperature:+settings.temperature,...completionLimit(settings,'chat')}},undefined,{role:r,taskId:c.id,presetTrace:promptTraces.get(r.id)});
         return parseChatResponse(await readObservedChatBody(response));
       },op.controller.signal);
       if(!valid())return;
@@ -5304,11 +5313,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
   function archiveModelAvailable(){return !archiveWorking&&!activeModelReads.size&&!data.roles.some(r=>roleActivations.has(r))&&!busy&&!lifeBusy&&!diaryQueueBusy&&!proactiveBusy&&!activeChatRequests.size&&!document.hidden&&!modelPageHidden&&saveSession.current()&&lifeApiReady();}
-  async function archiveRequest(messages:{role:string;content:string}[],valid:()=>boolean,task:'role-history'|'episode-archive'='role-history'){
+  async function archiveRequest(r:RoleData,messages:{role:string;content:string}[],valid:()=>boolean,task:'role-history'|'episode-archive'='role-history',taskId?:string){
     const settings={...data.settings},credential=token;
     return readModelBeforeDeadline(async signal=>{
       if(!valid())throw Error('角色、存档或 API 设置已变化，未发送。');
-      const response=await postModel(task,settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages,stream:false,temperature:0.1,...completionLimit(settings,task)}});
+      const response=await postModel(task,settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages,stream:false,temperature:0.1,...completionLimit(settings,task)}},undefined,{role:r,taskId});
       return parseChatResponse(await readObservedChatBody(response));
     });
   }
@@ -5321,7 +5330,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const valid=()=>data===world&&world.roles.includes(r)&&apiConnectionVersion===connection&&token===credential&&saveSession.current();
     archiveWorking=r;archiveImportStatus='正在整理，失败时不会写入新记忆。';render(false);
     try{
-      const raw=await archiveRequest(historyIndexMessages(r,lines),valid);if(!valid())throw Error('存档或 API 已变化，未采用结果。');
+      const raw=await archiveRequest(r,historyIndexMessages(r,lines),valid);if(!valid())throw Error('存档或 API 已变化，未采用结果。');
       const index=indexHistory(raw,lines),before=r.priorImports;
       r.priorImports=[...(before||[]),{id:uid(),label:pair.label,lines,index}];
       if(!save()){r.priorImports=before;throw Error('整理结果未确认保存；重试可能再次计费。');}
@@ -5343,7 +5352,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         parts[i]={state:'attempted'};const attempt={id:initial.id,fingerprint:initial.fingerprint,parts};
         if(!update(attempt))break;
         try{
-          const raw=await archiveRequest(archiveMessages(r,initial,chunks[i]),valid,'episode-archive');
+          const raw=await archiveRequest(r,archiveMessages(r,initial,chunks[i]),valid,'episode-archive',initial.id);
           if(!valid())throw Error('原文、角色或 API 已改变，未采用小结。');
           const result=parseArchivePart(raw,chunks[i]),next=[...parts];next[i]={state:'ready',result};
           if(!update({...attempt,parts:next}))throw Error('小结未确认保存，重试可能再次计费。');
@@ -5438,22 +5447,22 @@ export function initElsewhereApp(saveSession:SaveSession): void {
 
   const diagnosticLogRows=()=>[...(data.logs||[]),...modelDiagnostics.rows()];
   function systemLogsHtml():string {
-    const date=systemLogDate||toLocalDateKey(now()),logs=diagnosticLogRows();
-    return `<h3>系统 Log</h3><p>按本地日期查看连接与模式诊断；不记录 API Key、Prompt 或聊天全文。Token 本地估算仅按可见文字，不是账单；未实报的图片和无法计量的用量标为未知。最近 100 次模型请求保存在当前浏览器，不进入备份。</p><div class="row"><button class="btn small secondary" data-action="exportlogs">导出日志 JSON</button><button class="btn small ghost" data-action="clearlogs">清空日志</button></div><details><summary>最近请求结构 · 当前角色</summary><pre>${esc(JSON.stringify(promptTraces.get(role()!.id)||{status:'当前会话尚无请求'},null,2))}</pre></details><div class="row between"><b>${esc(date)}${systemLogDate?'':' · 今日'}</b><button type="button" class="btn small ghost" data-action="logtoday">今日日志</button></div><details data-log-history><summary>历史日志</summary><label>选择日期<select class="field" data-log-date aria-label="日志日期">${logDays(logs,now()).map(day=>`<option value="${day}" ${date===day?'selected':''}>${day}</option>`).join('')}</select></label></details><div class="log-list">${logsForDay(logs,date).map(l=>`<details class="log-row" data-log-id="${esc(l.id)}"><summary>${esc(logTimestamp(l.at))} · ${esc(l.type)} · ${esc(l.type==='api-usage'?l.detail:l.detail.slice(0,75))}</summary><pre>${esc(JSON.stringify(l,null,2))}</pre></details>`).join('')||'<p class="sub">这一天暂无日志。</p>'}</div>`;
+    const rows=modelDiagnostics.rows();
+    if(systemLogLayout==='detail'&&!rows.some(row=>row.id===systemLogDetail))systemLogDetail=rows.at(-1)?.id||'';
+    return renderModelLogs({rows,events:data.logs||[],at:now(),date:systemLogDate,mode:systemLogMode,layout:systemLogLayout,selected:systemLogDetail,enabled:modelDiagnostics.enabled(),storage:modelDiagnostics.state()});
   }
-  function refreshSystemLogs():void {
+  function refreshSystemLogs(force=false):void {
     const root=$('#system-log-root');if(!root)return;
-    const apiRows=modelDiagnostics.rows();
-    const key=JSON.stringify([apiRows.length,apiRows.at(-1)?.id,systemLogDate,toLocalDateKey(now()),data.logs?.length,data.logs?.at(-1)?.id,role()?.id,promptTraces.get(role()!.id)]);
-    if(root.dataset.logKey===key)return;
+    const key=JSON.stringify([modelDiagnostics.revision(),systemLogDate,systemLogMode,systemLogLayout,systemLogDetail,toLocalDateKey(now()),data.logs?.length,data.logs?.at(-1)?.id]);
+    if(!force&&root.dataset.logKey===key)return;
+    // Keep expandable details open while a background request updates the list.
     const opened=new Set([...root.querySelectorAll<HTMLDetailsElement>('details[open]')].map(el=>el.dataset.logId||el.querySelector('summary')?.textContent));
     root.innerHTML=systemLogsHtml();root.dataset.logKey=key;
     root.querySelectorAll<HTMLDetailsElement>('details').forEach(el=>{if(opened.has(el.dataset.logId||el.querySelector('summary')?.textContent))el.open=true;});
   }
-
   function screenTerminal(): string {
     const cards = phoneSettingsCards();
-    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.logs}${cards.backup}</details></div>`);
+    return shell(`${header('终端','home')}<div class="viewport terminal-page"><details class="card terminal-settings" open><summary><span>01｜API 与模型</span>${uiIcon('down')}</summary><div id="terminal-api-root"></div></details><details class="card terminal-settings" data-style-panel><summary><span>02｜外观与主题</span>${uiIcon('down')}</summary><div data-style-body="appearance"></div></details><details class="card terminal-settings" data-style-panel><summary><span>03｜聊天气泡自定义</span>${uiIcon('down')}</summary><div data-style-body="bubbles"></div></details><details class="card terminal-other-settings terminal-settings"><summary><span>04｜其他手机设置</span>${uiIcon('down')}</summary><div class="card"><h3>角色主动联系</h3><p>独立于热聊开关，夜间 23:00–08:00 及忙碌时不主动联系。</p><div class="row">${(['off','daily','active'] as const).map(mode=>`<button type="button" class="btn small ${proactiveMode(data.settings.proactiveMode)===mode?'':'secondary'}" data-action="proactive-mode" data-mode="${mode}">${mode==='off'?'关闭':mode==='daily'?'日常联系':'较频繁联系'}</button>`).join('')}</div></div>${cards.frames}${cards.backup}</details><details class="card terminal-settings terminal-log-settings"><summary><span>05｜生成日志</span>${uiIcon('down')}</summary>${cards.logs}</details></div>`);
   }
   function screenPresets(): string {
     return shell(`${header('预设','home')}<div class="viewport">
@@ -6000,11 +6009,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(v==='monitor'&&diaryOwner&&monitorDateKey===roleDate(now()))pumpRoleLife();
   }
 
-  async function requestSceneCompletion(messages:{role:string;content:string}[],kind:'scene'|'play'|'intermission',sampling:Record<string,number>={},signal?:AbortSignal,owner?:{roleId:string;onDispatch:()=>void}):Promise<Response> {
+  async function requestSceneCompletion(messages:{role:string;content:string}[],kind:'scene'|'play'|'intermission',sampling:Record<string,number>={},signal?:AbortSignal,owner?:{roleId:string;onDispatch:()=>void;taskId?:string}):Promise<Response> {
     const settings={...data.settings},requestToken=token,url=settings.endpoint.trim().replace(/\/+$/,'');
     if(!/^https?:\/\//.test(url)||!settings.model.trim()||!requestToken.trim())throw new Error('请先在终端连接 API、选择模型并保存 Key；原消息保留');
     syslog('api',`请求 ${kind}`,{messages:messages.length,...(owner?{roleId:owner.roleId}:{})});
-    return postModel(kind,url+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:{model:settings.model,messages,stream:false,temperature:+settings.temperature,...sampling,...completionLimit(settings,kind)}},owner?.onDispatch);
+    return postModel(kind,url+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:{model:settings.model,messages,stream:false,temperature:+settings.temperature,...sampling,...completionLimit(settings,kind)}},owner?.onDispatch,{role:data.roles.find(r=>r.id===owner?.roleId),taskId:owner?.taskId,presetTrace:owner?promptTraces.get(owner.roleId):undefined});
   }
 
   async function generateNovelReply(r:RoleData,kind:NovelKind,input:string,regenerateId?:string,opening?:{scene:SceneData;batch?:ChatBatch}):Promise<void> {
@@ -6070,7 +6079,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const wire=kind==='scene'?withTimeline(prepared?.messages||messages,sceneMonitorInstruction(r.id,task.stage.id,task.id)):prepared?.messages||messages;
       const body=await readModelBeforeDeadline(async signal=>{
         if(!valid()||connection!==apiConnectionVersion||credential!==token)throw Error('连接或场景已变化，未派发');
-        const response=await requestSceneCompletion(wire,kind,{},signal,{roleId:r.id,onDispatch:()=>{dispatched=true;progress.state='unknown';update('requesting');}});
+        const response=await requestSceneCompletion(wire,kind,{},signal,{roleId:r.id,taskId:task.id,onDispatch:()=>{dispatched=true;progress.state='unknown';update('requesting');}});
         if(signal.aborted)throw signal.reason;
         progress.httpStatus=response.status;update('reading');
         if(!response.ok){progress.code='provider';throw Error('服务商 HTTP 错误');}
@@ -6231,7 +6240,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const response=await postModel('role-history',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{
           method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},
           body:{model:settings.model,messages,stream:false,temperature:0.1,...completionLimit(settings,'role-history')},
-        });
+        },undefined,{role:r});
         return parseChatResponse(await readObservedChatBody(response));
       });
       if(!valid())throw Error('角色或 API 设置已改变，未采用上次结果。');
@@ -6445,7 +6454,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
             method:'POST',signal,
             headers:{'Content-Type':'application/json',...(credential?{Authorization:'Bearer '+credential}:{})},
             body:{model:settings.model,messages:withTimeline(messages,timeline?.instruction),temperature:+settings.temperature||0.8,...(timeline?.limit||completionLimit(settings,'diary'))},
-          })),undefined,true);
+          },undefined,{role:r,taskId:personal.id})),undefined,true);
           safeRenderWhenNotTyping();
           const body=await pending;
           completionReason=(body as {choices?:{finish_reason?:unknown}[]} | null)?.choices?.[0]?.finish_reason;
@@ -7356,6 +7365,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(!saveSession.writeAndSeal(raw)){notify(saveError());refreshSaveAccess();return;}
       portfolioSwitching=true;
       try{
+        await modelDiagnostics.clear();
         await clearOldArchiveData(next);
         window.alert('已清空全部存档。API、预设和主题已保留。');
       }catch(error){window.alert(error instanceof Error?error.message:'档案已重建，但部分旧数据未能清理。');}
@@ -8027,7 +8037,17 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(act==='viewmeeting'){
       if(view==='chat'&&b.isConnected&&b.dataset.roleId===r?.id&&r?.meetings?.some(p=>p.id===b.dataset.id&&p.endedAt!==undefined)){detailId=b.dataset.id!;go('meetingdetail');}return;
     }
-    if(act==='logtoday'){systemLogDate=null;refreshSystemLogs();return;}
+    if(act==='logtoday'){systemLogDate=toLocalDateKey(now());refreshSystemLogs(true);return;}
+    if(act==='refresh-model-logs'){void modelDiagnostics.reload().then(()=>refreshSystemLogs(true));return;}
+    if(act==='toggle-model-logs'){modelDiagnostics.toggle();refreshSystemLogs(true);return;}
+    if(act==='log-layout'){systemLogLayout=b.dataset.layout==='detail'?'detail':'usage';refreshSystemLogs(true);return;}
+    if(act==='show-request-log'){systemLogLayout='detail';systemLogDetail=b.dataset.id||'';refreshSystemLogs(true);return;}
+    if(act==='copy-request-log'){
+      const row=modelDiagnostics.rows().find(item=>item.id===b.dataset.id);if(!row)return;
+      const value=JSON.stringify(row,null,2);
+      void (async()=>{try{await navigator.clipboard.writeText(value);notify('诊断日志 JSON 已复制');}
+        catch{const a=document.createElement('a');const url=URL.createObjectURL(new Blob([value],{type:'application/json'}));a.href=url;a.download='Elsewhere_Log_'+row.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);notify('剪贴板不可用，已下载诊断 JSON');}})();return;
+    }
     if (act === 'resume') {
       if (ongoing(r)) go(r?.play?.paused?'intermission':'novel',r?.play?'play':'scene');
       return;
@@ -8065,8 +8085,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const previous=data.logs;
       data.logs = [];
       if(!save()){data.logs=previous;return;}
-      if(!modelDiagnostics.clear())notify('Token 日志未能从本机移除。');
-      render();
+      void modelDiagnostics.clear().then(ok=>{if(!ok)notify('部分日志未能从本机移除。');refreshSystemLogs(true);});
+      refreshSystemLogs(true);
       return;
     }
     if (act === 'clearframe') {
@@ -8804,7 +8824,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(el instanceof HTMLSelectElement)syncPlayerFormFields(el);
       return;
     }
-    if(el.matches('[data-log-date]')){systemLogDate=el.value===toLocalDateKey(now())?null:el.value;refreshSystemLogs();return;}
+    if(el.matches('[data-log-date]')){systemLogDate=el.value==='all'?null:el.value;systemLogDetail='';refreshSystemLogs(true);return;}
+    if(el.matches('[data-log-mode]')){systemLogMode=el.value;systemLogDetail='';refreshSystemLogs(true);return;}
     if (el.id === 'focus-minutes-slider') {
       ensureFocusData();
       const taskInputEl = document.getElementById('focus-task-input') as HTMLInputElement | null;

@@ -51,7 +51,15 @@ const wait=async(f,why)=>{const until=Date.now()+8000;while(Date.now()<until){if
   let t=await setup();await wait(async()=>await t.archives()===1,'initial life commit');await t.reload(10);assert.equal(t.wire.length,1);await t.reload(20);await t.p.evaluate(()=>{for(let i=0;i<10;i++){window.dispatchEvent(new Event('pageshow'));document.dispatchEvent(new Event('visibilitychange'));}});await t.p.clock.runFor(1800);await done('10 then30 completed refreshes and repeated lifecycle events',t,1,1,1);
   t=await setup({delay:true});await wait(()=>t.wire.length===1,'in-flight request');assert.equal((await t.claims()).length,1);await t.reload(10);t.release();await t.reload(20);await done('in-flight refresh never reissues uncertain response',t,1,1,0);
   for(const failure of ['network','app-save','legacy-save','idb-open','idb-commit','no-locks','archive-save']){
-   t=await setup({failure});if(['network','archive-save'].includes(failure))await wait(async()=>(await t.data()).roles[0].lifeTasks?.[0]?.status==='failed','network failure persisted');await t.reload(10);await done(failure+' safe failure',t,['idb-open','idb-commit','no-locks'].includes(failure)?0:1,['network','archive-save'].includes(failure)?1:0,0);
+   t=await setup({failure});if(['network','archive-save'].includes(failure))await wait(async()=>(await t.data()).roles[0].lifeTasks?.[0]?.status==='failed','network failure persisted');
+   // These cases exercise a completed durable claim followed by a failed
+   // mirror/app write, not navigation that interrupts the claim transaction.
+   if(failure==='legacy-save'||failure==='app-save'){
+    const failedKey=failure==='legacy-save'?'elsewhere-life-budget-v1':'elsewhere-v01';
+    await wait(async()=>t.trace.some(e=>e.kind==='save-failed'&&e.key===failedKey)&&(await t.claims()).length===1,failure+' durable claim and simulated write failure');
+    assert.equal(t.wire.length,0,failure+' must not send before reload');
+   }
+   await t.reload(10);await done(failure+' safe failure',t,['idb-open','idb-commit','no-locks'].includes(failure)?0:1,['network','archive-save'].includes(failure)?1:0,0);
   }
   t=await setup({legacy:true});await t.reload(10);await done('legacy failed receipt is not automatically reissued at boot',t,0,0,0);
   t=await setup();await wait(async()=>await t.archives()===1,'archive before stale view');await t.p.evaluate(()=>{const d=JSON.parse(localStorage.getItem('elsewhere-v01'));delete d.roles[0].lifeTasks;localStorage.setItem('elsewhere-v01',JSON.stringify(d));localStorage.removeItem('elsewhere-life-budget-v1');});await t.reload(30);await done('stale localStorage cannot refund immutable receipt or duplicate archive',t,1,1,1);

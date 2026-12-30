@@ -66,7 +66,7 @@ import {readLifeJournal,writeLifeJournal,type LifeTask} from './core/autonomousL
 import {claimMonitorTask,monitorTaskFor,monitorWindow,prepareMonitorSchedule,commitMonitorSchedule} from './core/monitorSchedule';
 import {roleMemoryText,roleCurrentState} from './core/roleMemoryView';
 import {validWorldZone,worldDate,worldHour} from './core/worldClock';
-import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePayload,applyTimeline,advanceTimeline,timelineState,attachThoughts,replyThought,resolveDiaryLife} from './core/worldTimeline';
+import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePayload,applyTimeline,advanceTimeline,timelineState,attachThoughts,replyThoughtGroup,resolveDiaryLife} from './core/worldTimeline';
 import {advanceLifePlans,lifeStageOccupied,updateStageAttendance} from './core/lifeExecution';
 import {lifeSourcesValid} from './core/roleLife';
 import {syncRoleMemory,compactRoleMemory,memoryFactText} from './core/memory';
@@ -3879,7 +3879,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         }<div class="message ${
           m.speaker === 'me' ? 'mine' : 'theirs'
         }" data-chat-key="message:${esc(m.id)}" data-msg-id="${esc(m.id)}">${
-          m.speaker === 'char' ? `<button type="button" class="thought-avatar" data-action="reply-thought" data-role-id="${esc(r.id)}" data-id="${esc(m.id)}" aria-label="查看${esc(r.name)}的心声">${avatarTag(r,'avatar sm')}</button>` : ''
+          m.speaker === 'char' ? `<button type="button" class="thought-avatar" data-action="reply-thought" data-role-id="${esc(r.id)}" data-id="${esc(m.id)}" aria-label="查看${esc(r.name)}这一轮的心声">${avatarTag(r,'avatar sm')}</button>` : ''
         }<div class="message-inner">${sharedPlace?quoteBubbleHtml(m,r)+phoneLocationCard(m,sharedPlace):`<div role="button" tabindex="0" data-action="openbubbleactions" data-scope="chat" data-id="${esc(m.id)}" aria-label="点击这条消息查看操作" class="bubble ${
           m.kind && m.kind !== 'chat' ? 'bubble-' + esc(m.kind) : ''
         }">${bubbleContent(m, r)}</div>`}
@@ -8022,10 +8022,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(view!=='chat'||!r||b.dataset.roleId!==r.id||!b.isConnected)return;
       const message=phoneMessagesAt(r,now()).find(m=>m.id===b.dataset.id&&m.speaker==='char');
       if(!message)return;
-      const thought=replyThought(r,message),dialog=document.createElement('dialog');
+      const thoughts=replyThoughtGroup(r,message,now()),dialog=document.createElement('dialog');
       dialog.className='preset-dialog reply-thought-dialog';dialog.setAttribute('aria-labelledby','reply-thought-title');
       dialog.innerHTML=`<form method="dialog" class="preset-dialog-body"><div class="row between"><h2 id="reply-thought-title">${esc(r.name)}的心声</h2><button class="btn small ghost" aria-label="关闭心声">关闭</button></div>
-        ${thought?.scope==='turn'?'<p class="tiny muted">这一轮回复的心声</p>':''}<p>${esc(thought?.text||'这条回复没有保存心声。')}</p></form>`;
+        <div class="reply-thought-list">${thoughts.length?thoughts.map(thought=>`<section class="reply-thought-item"><p class="tiny muted reply-thought-label">${thought.scope==='turn'?'整轮心声':`第 ${thought.messageIndex} 条消息`}</p><p class="reply-thought-text">${esc(thought.text)}</p></section>`).join(''):'<p>这一轮回复没有保存心声。</p>'}</div></form>`;
       dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
       dialog.addEventListener('close',()=>{dialog.remove();if(b.isConnected)b.focus({preventScroll:true});},{once:true});
       document.body.append(dialog);dialog.showModal();

@@ -148,3 +148,24 @@ test('a reopened phone turn offers yesterday’s gaps without converting missed 
  assert.equal(prepareTimeline(data,role,reopen,'next-phone','chat')!.ticket.gaps[0][0],480);
  assert.deepEqual(prepareTimeline(data,role,reopen,'next-diary','diary')!.ticket.gaps,[[480,853]]);
 });
+
+test('any bubble opens its own complete thought group in order, deduplicating only shared fallback',async()=>{
+ const {replyThoughtGroup}=await import('./worldTimeline');
+ const {role}=setup(),make=(id:string,turn:string,i:number)=>({id,speaker:'char' as const,text:id,replyTurnId:turn,at:midnight+i});
+ const a=make('a','t1',0),b=make('b','t1',1),c=make('c','t1',2),d=make('d','t1',3),other=make('other','t2',4);
+ role.chats=[a,b,c,d,other];
+ attachThoughts(role,[a,b,c,d],{requestId:'req1',roleId:role.id,thought:'共享心声',thoughts:[{index:0,anchor:'a',text:'第一条心声'},{index:2,anchor:'c',text:'第三条心声'}]},'req1');
+ attachThoughts(role,[other],{requestId:'req2',roleId:role.id,thought:'另一轮心声'},'req2');
+ const before=JSON.stringify(role),expected=[{scope:'message',text:'第一条心声',messageIndex:1},{scope:'turn',text:'共享心声'},{scope:'message',text:'第三条心声',messageIndex:3}];
+ for(const m of [a,b,c,d])assert.deepEqual(replyThoughtGroup(role,m,midnight+10),expected);
+ assert.deepEqual(replyThoughtGroup(role,other,midnight+10),[{scope:'turn',text:'另一轮心声'}]);assert.equal(JSON.stringify(role),before);
+ a.text='改过的原文';assert.deepEqual(replyThoughtGroup(role,d,midnight+10),[]);
+});
+test('a bubble without its own thought can read other valid thoughts in the same turn but never a foreign or future bubble',async()=>{
+ const {replyThoughtGroup}=await import('./worldTimeline');
+ const {role}=setup(),a={id:'a',speaker:'char' as const,text:'第一条',at:midnight,replyTurnId:'t'},b={id:'b',speaker:'char' as const,text:'第二条',at:midnight+1,replyTurnId:'t'};
+ role.chats=[a,b];attachThoughts(role,[a,b],{requestId:'req',roleId:role.id,thoughts:[{index:0,anchor:'第一条',text:'只有第一条心声'}]},'req');
+ assert.deepEqual(replyThoughtGroup(role,b,midnight+2),[{scope:'message',text:'只有第一条心声',messageIndex:1}]);
+ assert.deepEqual(replyThoughtGroup(role,a,midnight),[]);
+ const {role:foreign}=setup();assert.deepEqual(replyThoughtGroup(foreign,a,midnight+2),[]);
+});

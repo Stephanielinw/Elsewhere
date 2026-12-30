@@ -354,6 +354,25 @@ export function replyThought(r:RoleData,m:ChatMessage):{text:string;scope:Though
  return {text:record.text,scope:record.scope};
 }
 
+/** A read-only view over the existing private thoughts in one real reply turn. */
+export function replyThoughtGroup(r:RoleData,anchor:ChatMessage,at=Infinity):{scope:ThoughtRecord['scope'];text:string;messageIndex?:number}[] {
+ const effective=phoneMessagesAt(r,at),target=effective.find(m=>m.id===anchor.id&&m.speaker==='char');
+ if(!target?.replyTurnId)return [];
+ const group=effective.filter(m=>m.speaker==='char'&&m.replyTurnId===target.replyTurnId);
+ if(group.length>32)return [];
+ const available=new Set(group.map(m=>m.id)),shared=new Set<string>();
+ const result:{scope:ThoughtRecord['scope'];text:string;messageIndex?:number}[]=[];
+ for(const [i,message] of group.entries()){
+  const thought=replyThought(r,message);
+  if(!thought||!message.privateThought!.group.every(ref=>available.has(ref.id)))continue;
+  if(thought.scope==='turn'){
+   if(shared.has(thought.text))continue;
+   shared.add(thought.text);result.push(thought);
+  }else result.push({...thought,messageIndex:i+1});
+ }
+ return result;
+}
+
 export function latestReplyThoughtSource(r:RoleData,at:number) {
  for(const m of phoneMessagesAt(r,at).slice(-16).reverse()){
   const thought=replyThought(r,m);

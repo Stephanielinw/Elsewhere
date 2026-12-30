@@ -84,3 +84,5 @@ test('monitor paper is tested on the frozen Pages build with no extra calls',()=
 test('chat revisions recover unfinished messages once without a stale reply',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-revision-reply'),[['chat-revision-reply','fixture-pages',4,6]]);});
 
 test('late phone reply preserves scheduled time on the frozen Pages build',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-reply-clock'),[['chat-reply-clock','fixture-pages',1,1]]);});
+
+test('thought dialog shows its entire turn on mobile and desktop without API calls',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-thought-group'),[['chat-thought-group','fixture-pages',2,0]]);});

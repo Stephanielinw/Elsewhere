@@ -53,7 +53,7 @@ import {uiIcon,plainUiLabel,normalizeIconTheme,setUiIconTheme,installDoodleIcons
 import {doodleIcons,doodleAnimation,doodleNotice} from './doodleAssets';
 import {BRAND_ICON_ASSET_PATH,LANDING_MARK_ICON_DATA_URL} from './brandIcon';
 import {createDoodleMotion} from './doodleMotion';
-import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,sourceStillValid,messageStillValid} from './core/chatScheduler';
+import {chatTiming,setChatFocused,enqueueChat,prepareChatDue,refreshChatPace,claimChatBatch,canChooseChatScene,chatSceneEntry,setChatScene,chatBatchValid,chatRevisionKey,completeChatBatch,failChatBatch,recoverChatTiming,retryChatTiming,reviseChatTiming,scheduledChatReplyAt,sourceStillValid,messageStillValid} from './core/chatScheduler';
 import {compileChatBatchPrompt,buildPhoneRegeneration,parseChatResponse as parseModelChatResponse,readChatResponseBody,phoneReopenRecovery} from './core/chatBatchPrompt';
 import {startRequestDeadline} from './core/requestDeadline';
 import {describeChatVoice,chatVoiceSummary} from './core/chatVoice';
@@ -1644,7 +1644,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function chatDelay(r:RoleData,quietAt:number):number {
     const availability=chatAvailability(r,quietAt);
     if(availability.dueAt)return Math.max(1000,availability.dueAt-quietAt);
-    return Math.max(0,paceDelay(r,quietAt,now()).dueAt-quietAt);
+    return Math.max(0,paceDelay(r,quietAt,Math.min(now(),quietAt)).dueAt-quietAt);
   }
 
   const novelTasks=createNovelTasks();
@@ -1827,9 +1827,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     }
   }
 
-  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'|'proactive'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true):Promise<string> {
+  async function requestPhoneReply(r:RoleData,messages:{role:string;content:string}[],signal:AbortSignal,task:'chat'|'first-message'|'proactive'='chat',onDispatch?:()=>void,extra=0,photoSources:ChatMessage[]=[],sourceValid:()=>boolean=()=>true,contextAt=now()):Promise<string> {
       const settings={...data.settings};
-      const remote=remoteContext(r);
+      const remote=remoteContext(r,contextAt);
       const stickerRule=stickerPrompt(data)+bilingualChatContract+(remote?'\n'+remote:''),system=messages.findIndex(m=>m.role==='system');
       messages=system<0?[{role:'system',content:stickerRule},...messages]:messages.map((m,i)=>i===system?{...m,content:m.content+stickerRule}:m);
       const world=data,connection=apiConnectionVersion,credential=token;
@@ -1850,25 +1850,25 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   async function runChatBatch(r:RoleData,batch:ChatBatch):Promise<void> {
-    let dispatched=false,responseReceived=false;const pageEpoch=modelPageEpoch;
+    let dispatched=false,responseReceived=false;const pageEpoch=modelPageEpoch,replyAt=scheduledChatReplyAt(batch,now());
     const controller=new AbortController();activeChatRequests.set(r.id,controller);
     try{
       const compiled:{value?:ConversationCompilation}={};
-      const messages=await compileRequest(r,'chat',options=>{const result=compileChatBatchPrompt(data,r,batch,now(),options);compiled.value=result;return result;},()=>data.roles.includes(r)&&chatBatchValid(r,batch),batch.reopenRetried?{signal:controller.signal}:undefined);
-      const imprints=prepareImprints(data,r,batch.sources.filter(m=>!m.kind||m.kind==='chat').map(m=>m.text).join(' '),now(),batch.id);
+      const messages=await compileRequest(r,'chat',options=>{const result=compileChatBatchPrompt(data,r,batch,replyAt,options);compiled.value=result;return result;},()=>data.roles.includes(r)&&chatBatchValid(r,batch),batch.reopenRetried?{signal:controller.signal}:undefined);
+      const imprints=prepareImprints(data,r,batch.sources.filter(m=>!m.kind||m.kind==='chat').map(m=>m.text).join(' '),replyAt,batch.id);
       let prepared:Awaited<ReturnType<typeof prepareSceneReply>>|undefined;
-      if(!imprints.instruction&&!r.scene&&!r.play&&compiled.value){const at=now(),context=buildNativeContext(data,r,'chat','',{nowTs:at,currentInputs:batch.sources});prepared=await prepareSceneReply(r,data.user,createSceneObservation(r,context),compiled.value,{requestId:batch.id,now:at,inputIds:batch.sources.map(m=>m.id)});}
+      if(!imprints.instruction&&!r.scene&&!r.play&&compiled.value){const at=replyAt,context=buildNativeContext(data,r,'chat','',{nowTs:at,currentInputs:batch.sources});prepared=await prepareSceneReply(r,data.user,createSceneObservation(r,context),compiled.value,{requestId:batch.id,now:at,inputIds:batch.sources.map(m=>m.id)});}
       if(!data.roles.includes(r)||!chatBatchValid(r,batch))return;
       if(prepared)includeScenePromptTrace(r);
       const usedIds=new Set(compiled.value?.messages.flatMap(m=>m.sourceIds||[])||[]);
       const freezeText=freezePrompt(r),freezeContext=freezeText?{revision:freezeRevision(r),scheduleId:r.freeze?.schedule?.id,reconnect:!!r.freeze?.reconnect&&!r.freeze.reconnect.explanation}:undefined;
       const initial=prepared?.messages||messages;
       const contextual=freezeText?[{role:'system',content:freezeText},...initial]:initial;
-      const personal=preparePersonalReply(r,contextual,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
+      const personal=preparePersonalReply(r,contextual,replyAt,batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
       // Impressions use their own private channel, never co-author factual life/scene sidecars.
-      const timeline=imprints.instruction?undefined:prepareTimeline(data,r,now(),batch.id,'chat',undefined,Infinity,false);
+      const timeline=imprints.instruction?undefined:prepareTimeline(data,r,replyAt,batch.id,'chat',undefined,Infinity,false);
       const wire=withTimeline(imprints.instruction?contextual:withTimeline(personal.messages,timeline?.instruction),imprints.instruction);
-      const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,wire,signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal);
+      const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,wire,signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch),replyAt),controller.signal);
       responseReceived=true;
       const privateReply=splitTimelineReply(raw),receivedImprints=imprintReply(imprints,privateReply.payload);
       const extracted=splitSceneReply(privateReply.text),text=extracted.text;
@@ -1881,7 +1881,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const timingBefore=structuredClone(r.chatTiming),outboxBefore=r.pendingReplies;
       if(!completeChatBatch(r,batch))return;
       const turnId=makeUid('turn'),base=now();
-      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&receivedImprints?{imprintReply:receivedImprints}:{}),...(i===bubbles.length-1&&freezeContext?{freezeContext}:{}),...(i===bubbles.length-1&&privateReply.payload&&!imprints.instruction?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&!imprints.instruction&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&!imprints.instruction&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
+      r.pendingReplies=[...(r.pendingReplies||[]),...bubbles.map((bubble,i)=>({id:uid(),replyTo:batch.sources.at(-1)!.id,replyTurnId:turnId,bubbles:[bubble.original],translationsZh:[bubble.zh],dueAt:base+i*240,replyAt:Math.min(base,replyAt+i*240),sources:batch.sources,chatBatchId:batch.id,...(i===bubbles.length-1&&receivedImprints?{imprintReply:receivedImprints}:{}),...(i===bubbles.length-1&&freezeContext?{freezeContext}:{}),...(i===bubbles.length-1&&privateReply.payload&&!imprints.instruction?{personalReply:{ticket:personal.ticket,payload:privateReply.payload}}:{}),...(timeline&&privateReply.payload&&!imprints.instruction&&i===bubbles.length-1?{timelineReply:{ticket:timeline.ticket,payload:privateReply.payload,publicText:bubbles.map(row=>bilingualFields(data,row).text).join('\n')}}:{}),...(prepared&&extracted.payload&&!imprints.instruction&&i===bubbles.length-1?{sceneReply:{...prepared.ticket,payload:extracted.payload}}:{})}))];
       if(!save()){r.chatTiming=timingBefore;r.pendingReplies=outboxBefore;offerUnstoredReply(bilingualRecovery(bubbles));throw new Error('回复已返回，保存未确认；重新发送可能再次计费');}
       deliverPending(r);
     }catch(error){
@@ -2020,7 +2020,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(r.activation||roleFrozen(r)||!r.chatTiming||livePhone?.owner===r)continue;
       const before=structuredClone(r.chatTiming),at=now();
       prepareChatDue(r,at,quietAt=>chatDelay(r,quietAt));
-      refreshChatPace(r,at,(anchor,when)=>paceDelay(r,anchor,when));
+      if(!(before.replyDueAt!==undefined&&at>=Math.max(before.quietUntil,before.replyDueAt)))refreshChatPace(r,at,(anchor,when)=>paceDelay(r,anchor,when));
       const sceneWaiting=chatSceneEntry(r.chatTiming);
       const awaitingReopen=r.chatTiming.reopenRetry?.state==='armed'&&(document.hidden||modelPageHidden||reopenedCount>=2);
       const batch=awaitingReopen||activeChatRequests.has(r.id)||isRoleInActiveFocus(r)||sceneWaiting&&(busy||document.hidden||role()!==r||view!=='chat'||r.pendingReplies?.length)
@@ -2754,7 +2754,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   function deliverPending(r?:RoleData):boolean {
     if(!r?.pendingReplies?.length||r.activation||roleFrozen(r)||!data.roles.includes(r)||livePhone?.owner===r)return false;
     const freezeBefore=structuredClone(r.freeze),worldToolsBefore=data.worldTools;
-    const before=r.pendingReplies,chats=r.chats.length,events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
+    const before=r.pendingReplies,chats=r.chats.slice(),events=r.events.length,firstMessage=r.firstMessageState,planBefore=r.meetingPlan,privateBefore=r.personalThreads,memoryBefore=r.memory,proactiveBefore=r.proactive?structuredClone(r.proactive):undefined;
     const previousThoughts=new Map<ChatMessage,ChatMessage['privateThought']>();
     const remaining=[];let changed=false;
     for(const job of before){
@@ -2764,13 +2764,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(job.dueAt>now()){remaining.push(job);continue;}
       const turnId=job.replyTurnId||job.id;
       for(const [index,bubble] of job.bubbles.entries()){
-        const at=now()+index,item:ChatMessage={id:uid(),speaker:'char',...bilingualFields(data,{original:bubble,zh:job.translationsZh?.[index]||''}),at,replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
+        const at=Number.isFinite(job.replyAt)&&job.replyAt!>=0&&job.replyAt!<=now()?job.replyAt!+index:now()+index,item:ChatMessage={id:uid(),speaker:'char',...bilingualFields(data,{original:bubble,zh:job.translationsZh?.[index]||''}),at,replyTo:job.replyTo,replyTurnId:turnId,status:'active',...(job.proactiveId?{proactive:true}:{}),...(job.sources?{replySourceIds:job.sources.map(m=>m.id)}:{})};
         if(job.sceneReply&&index===job.bubbles.length-1)item.sceneReply=job.sceneReply;
-        r.chats.push(item);eMemory(r,item.text,'char','chat',at,item.id);
+        const pos=job.replyAt!==undefined?r.chats.findIndex(m=>m.at>at):-1;if(pos<0)r.chats.push(item);else r.chats.splice(pos,0,item);eMemory(r,item.text,'char','chat',at,item.id);
         if(r.firstMessageState?.status!=='ready')r.firstMessageState={status:'ready',updatedAt:at};
       }
       if(job.imprintReply){
-        const next=settleImprints(data,r,job.imprintReply,turnId,Math.max(now(),...r.chats.filter(m=>m.replyTurnId===turnId).map(m=>m.at)));
+        const next=settleImprints(data,r,job.imprintReply,turnId,Math.max(...r.chats.filter(m=>m.replyTurnId===turnId).map(m=>m.at)));
         if(next)data.worldTools=next;
       }
       if(job.freezeContext)recordFreezeContext(r,job.freezeContext,r.chats.filter(m=>m.replyTurnId===turnId&&m.speaker==='char').map(m=>m.text).join('\n'),now());
@@ -2783,13 +2783,13 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         // Settle only an already-returned legacy attachment; new phone requests have life=false.
         if(ticket.life&&ticket.zone===data.worldTimeZone&&data.settings.autonomousLife!==false&&!monitorTaskFor(data,r,now(),[]))applyTimeline(r,ticket,aux,now(),timelineFocusSpans(r,now()),publicText);
       }
-      if(job.personalReply)applyPersonalReply(r,job.personalReply.ticket,job.personalReply.payload,now(),r.chats.filter(m=>m.replyTurnId===turnId));
+      if(job.personalReply)applyPersonalReply(r,job.personalReply.ticket,job.personalReply.payload,Number.isFinite(job.replyAt)?job.replyAt!:now(),r.chats.filter(m=>m.replyTurnId===turnId));
       if(contact&&before.filter(other=>other.proactiveId===contact.id).at(-1)===job)finishProactive(r,contact,'sent');
       changed=true;
     }
     r.pendingReplies=remaining;
     if(changed){r.meetingPlan=meetingPlan(r,now());syncRoleMemory(r,now());}
-    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats.length=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;r.freeze=freezeBefore;data.worldTools=worldToolsBefore;return false;}
+    if(changed&&!save()){for(const [message,thought]of previousThoughts)message.privateThought=thought;r.pendingReplies=before;r.chats=chats;r.events.length=events;r.firstMessageState=firstMessage;r.meetingPlan=planBefore;r.personalThreads=privateBefore;r.memory=memoryBefore;r.proactive=proactiveBefore;r.freeze=freezeBefore;data.worldTools=worldToolsBefore;return false;}
     if(changed)resumeLocalSceneReplies(r);
     return changed;
   }

@@ -58,6 +58,8 @@ export function prepareChatDue(r:RoleData,now:number,delay:(quietAt:number)=>num
 export function refreshChatPace(r:RoleData,at:number,plan:(anchor:number,at:number)=>{key:string;dueAt:number}):boolean {
  const s=chatTiming(r);
  if(!s.pending.length||s.focused||chatSceneEntry(s)||s.blocked||s.inFlight||s.reopenRetry?.state==='armed')return false;
+ // A saved deadline that has already passed is the fictional reply time.
+ if(s.replyDueAt!==undefined&&s.paceActivityKey!==undefined&&at>=Math.max(s.quietUntil,s.replyDueAt))return false;
  const next=plan(s.quietUntil,at);
  if(s.paceActivityKey===next.key)return false;
  // Initial legacy schedules are recalculated once. Later changes use the actual transition time.
@@ -85,6 +87,11 @@ export function claimChatBatch(r:RoleData,now:number,ready:boolean,immediate=fal
   const batch:ChatBatch={id:makeUid('chat-batch'),...(!entry&&state.reopenRetry?.state==='armed'?{reopenRetried:true as const}:{}),roundId:state.round?.id||makeUid('chat-round'),...(entry?{entry}:{}),roleId:r.id,generation:++state.generation,sources:structuredClone(sources),quietUntil:state.quietUntil,replyDueAt:state.replyDueAt??state.quietUntil,revisionKey:chatRevisionKey(r),sceneId:null,playId:null};
   state.inFlight=batch;delete state.reopenRetry;state.pending=[];state.quietUntil=0;delete state.replyDueAt;delete state.paceActivityKey;delete state.round;
   return batch;
+}
+/** Fictional phone time, separate from the real model request and delivery clock. */
+export function scheduledChatReplyAt(batch:ChatBatch,realAt:number):number {
+  const valid=[batch.quietUntil,batch.replyDueAt,...batch.sources.flatMap(m=>[m.at,m.editedAt])].filter((x):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=0);
+  return Math.min(realAt,Math.max(0,...valid));
 }
 export function chatBatchValid(r:RoleData,batch:ChatBatch):boolean {
   const state=chatTiming(r);

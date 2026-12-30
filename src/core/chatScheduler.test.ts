@@ -268,3 +268,10 @@ test('revision of answered old history does not invent a new reply; deleting eve
  send(r,'B',210000);forgetChatMessagePermanently(r,'B',211000);reviseChatTiming(r,211000,'B');
  prepareChatDue(r,300000,()=>0);assert.equal(claimChatBatch(r,300000,true),null);
 });
+
+test('an overdue scheduled SMS does not get a new deadline when the role activity changes on reopening',()=>{
+ const r=fixture(),at=Date.parse('2026-12-30T23:00:00Z'),due=at+24*60000,reopen=at+60*60000;
+ send(r,'A',at);chatTiming(r).replyDueAt=due;chatTiming(r).paceActivityKey='idle:old';
+ assert.equal(refreshChatPace(r,reopen,()=>({key:'work:new',dueAt:reopen+60*60000})),false);
+ const batch=claimChatBatch(r,reopen,true);assert.ok(batch);assert.equal(batch.replyDueAt,due);
+});

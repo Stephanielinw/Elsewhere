@@ -279,6 +279,8 @@ export interface PendingReplyJob {
   translationsZh?: string[]; // aligned by bubble index; legacy jobs have no translation
   sources?: ChatMessage[];
   chatBatchId?: string;
+  /** Scheduled fictional SMS time; dueAt remains the real delivery deadline. */
+  replyAt?: number;
   dueAt: number;
 }
 

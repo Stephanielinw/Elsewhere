@@ -102,6 +102,7 @@ function releaseSuites(pages, offline) {
     ['request-timeout',pages,16,22],
     ['phone-reopen',pages,1,3],
     ['chat-revision-reply',pages,4,6],
+    ['chat-reply-clock',pages,1,1],
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
     ['monitor-alignment',pages,3,5],

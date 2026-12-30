@@ -9,6 +9,7 @@ import {lifePlanShape,lifeStageOccupied,stageIntervals,lifeOverruledByMeeting} f
 import {lifeReceiptIdentity} from './lifeReceipt';
 import {phoneMessagesAt,scenePlaceAt} from './messageProvenance';
 import {monitorPaper} from './monitorPaper';
+import {freezeOverlaps} from './roleFreeze';
 
 const minute=60_000;
 const actions={sleep:['睡觉','睡觉休息'],rest:['休息','休息了一会'],work:['工作','做自己的日常工作'],eat:['吃饭','吃了一餐'],drink:['喝咖啡','喝咖啡'],walk:['散步','散步'],read:['阅读','阅读'],shop:['购买日用品','买了日用品'],social:['闲聊','和在场的熟人或工作人员闲聊'],travel:['途中','在当地移动']} as const;
@@ -17,6 +18,8 @@ type Span=[number,number];
 export interface TimelineEntry {
  requestId:string;key:string;generatedAt:number;state:'pending'|'running'|'ended'|'interrupted'|'expired';
  from:number;to:number;destination?:string;
+ /** Original planned start; actual execution may begin late after an offline interval. */
+ plannedFrom?:number;
  /** Optional low-impact narrative for the monitor, not a new shared-memory fact. */
  activity?:string;scene?:string;
 }
@@ -218,7 +221,7 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
   if(paper)paperCount++;
   const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:observedFrom,where,source:'timeline:'+ticket.id,status:'active',
    knownBy:[r.id],...(['ended','running'].includes(state)?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],...(paper?{artifact:paper}:{}),
-    timeline:{requestId:ticket.id,key,generatedAt:at,state,from:observedFrom,to,destination,...(activity?{activity}:{}),...(scene?{scene}:{})}}};
+    timeline:{requestId:ticket.id,key,generatedAt:at,state,from:observedFrom,to,destination,...(monitor?{plannedFrom:from}:{}),...(activity?{activity}:{}),...(scene?{scene}:{})}}};
   occupied.push([from,to]);r.events.push(e);accepted.set(key,e);
   if(future)planned++;
  }
@@ -255,6 +258,25 @@ export function timelineState(r:RoleData,at:number) {
  return {kind:'life' as const,label:timelineMonitorNarrative(current).title,where:current.lifeRecord!.action==='travel'?'途中':current.where||'',at:current.at,until:current.lifeRecord!.until,sourceId:current.id};
 }
 
+/** Read-only schedule context for a delayed fictional SMS. A plan is not
+ * proof that the activity happened, even when the app later executes it. */
+export function monitorScheduleContextAt(r:RoleData,at:number):string {
+ if(freezeOverlaps(r,at,at+1))return '';
+ const candidates=r.events.filter(e=>{
+  const rec=e.lifeRecord,t=rec?.timeline;
+  if(rec?.version!==3||!t||!rec.taskId.startsWith('monitor:')||t.generatedAt>at||t.state==='expired')return false;
+  const from=t.plannedFrom??t.from;
+  if(!Number.isFinite(from)||from>at||at>=rec.until||from>t.from||t.to-from>26*3600000||from<0)return false;
+  // Validate ownership, receipt and the planned interval on a detached projection;
+  // never convert a pending plan into a confirmed event in the actual save.
+  const projected={...e,at:from,lifeEvidence:'confirmed' as const,lifeRecord:{...rec,timeline:{...t,from,state:'running' as const}}};
+  return timelineEvidence(r,projected,at)&&lifeSourcesValid(r,rec.sources,at);
+ });
+ if(candidates.length!==1)return '';
+ const e=candidates[0],narrative=timelineMonitorNarrative(e),travel=e.lifeRecord!.action==='travel';
+ return '【本轮回复时刻的既有个人日程】活动：'+narrative.title+'；地点：'+(travel?'途中':e.where||'尚未确认')+'；日程内容：'+narrative.summary+'。以本轮时间为准，自然参考这段角色自己的日程，不把未来活动或玩家参与说成已经发生，不把日程当作定位证据。';
+}
+
 export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Span[]=[]):boolean {
  let changed=false;
  const legacy=legacyRunningSpans(r,at);
@@ -281,6 +303,7 @@ export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Spa
   else if(at>=t.from&&!occupied&&!timelineState(r,at)){
    const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:'),previous=latestPlace(r,at);
    if(!monitor&&e.where&&previous&&e.where!==previous)continue;
+   if(monitor&&t.plannedFrom===undefined)t.plannedFrom=t.from;
    e.at=at;t.from=at;t.state='running';e.lifeEvidence='confirmed';changed=true;
   }
  }

@@ -3,16 +3,17 @@ import {compileNativeConversation,compileOpeningPrompt,type NativePromptOptions}
 import {requestMessages} from './conversationPrompt';
 import {getActiveMessages,prepareRegenerateReply} from './revisions';
 import {sourceStillValid,type PhoneReopenRecovery} from './chatScheduler';
+import {monitorScheduleContextAt} from './worldTimeline';
 
 export function compileChatBatchPrompt(data:AppData,r:RoleData,batch:ChatBatch,at:number,options:NativePromptOptions={}) {
   if(r.id!==batch.roleId||!batch.sources.length||!batch.sources.every(source=>sourceStillValid(r,source)))throw new Error('聊天来源已变化');
   const copy=structuredClone(r),excluded=new Set([...batch.sources.map(m=>m.id),...(r.chatTiming?.pending||[])]);
   const lastIndex=r.chats.findIndex(m=>m.id===batch.sources.at(-1)!.id);
   copy.chats=r.chats.slice(0,lastIndex+1).filter(m=>!excluded.has(m.id));
-  copy.events=r.events.filter(e=>!e.messageId||!excluded.has(e.messageId));
+  copy.events=r.events.filter(e=>(!e.messageId||!excluded.has(e.messageId))&&e.at<=at&&(!e.lifeRecord?.timeline||e.lifeRecord.timeline.generatedAt<=at));
   const input=batch.sources.map(m=>m.text).join('\n');
   // Mode changes timing only; character voice and native control rules stay the same.
-  return compileNativeConversation(data,copy,'chat',input,{...options,usePhoneTextPreset:true,isFocused:false,nowTs:at,currentInputs:batch.sources});
+  return compileNativeConversation(data,copy,'chat',input,{...options,usePhoneTextPreset:true,isFocused:false,nowTs:at,currentInputs:batch.sources,phoneScheduleContext:monitorScheduleContextAt(r,at)});
 }
 export function buildChatBatchMessages(data:AppData,r:RoleData,batch:ChatBatch,at:number,options:NativePromptOptions={}):{role:string;content:string}[]{return requestMessages(compileChatBatchPrompt(data,r,batch,at,options));}
 class PhoneHttpError extends Error {

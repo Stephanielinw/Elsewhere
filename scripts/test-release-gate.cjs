@@ -80,3 +80,5 @@ test('chat tool drawer verifies six-item pages and native touch without model ca
 });
 
 test('monitor paper is tested on the frozen Pages build with no extra calls',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='monitor-paper'),[['monitor-paper','fixture-pages',3,3]]);});
+
+test('chat revisions recover unfinished messages once without a stale reply',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-revision-reply'),[['chat-revision-reply','fixture-pages',4,6]]);});

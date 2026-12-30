@@ -1,4 +1,4 @@
-import type {ChatBatch,ChatMessage,ChatTimingState,RoleData} from './types';
+import type {ChatBatch,ChatMessage,ChatTimingState,PendingReplyJob,RoleData} from './types';
 import {getActiveMessages,makeUid} from './revisions';
 import {roleFrozen} from './roleFreeze';
 import {remoteOnly} from './roleRemote';
@@ -125,17 +125,33 @@ export function recoverChatTiming(r:RoleData,reopenPhone=false,replayInterrupted
 export function retryChatTiming(r:RoleData):void {
   const state=chatTiming(r);delete state.blocked;delete state.error;delete state.reopenRetry;
 }
-export function reviseChatTiming(r:RoleData,at:number,editedOrWithdrawnId?:string):void {
+export function reviseChatTiming(r:RoleData,at:number,editedOrWithdrawnId?:string,previousJobs:readonly PendingReplyJob[]=[]):void {
   const state=chatTiming(r);
-  delete state.reopenRetry;
   if(editedOrWithdrawnId){
-    // The interrupted batch may already have been billed. Keep only separately queued sends.
-    delete state.inFlight;
-    state.pending=state.pending.filter(id=>id!==editedOrWithdrawnId);
+    // The old request must never commit after a revision. Restore the current
+    // versions of its surviving user inputs, not the stale request snapshots.
+    const interrupted=state.inFlight;
+    const invalidJobs=previousJobs.filter(job=>!job.proactiveId&&job.sources?.length&&
+      job.sources.some(source=>!sourceStillValid(r,source)));
+    const affected=Boolean(interrupted||invalidJobs.length||state.pending.includes(editedOrWithdrawnId));
+    if(interrupted)restoreSources(r,interrupted);
+    const invalidIds=new Set(invalidJobs.map(job=>job.id));
+    r.pendingReplies=(r.pendingReplies||[]).filter(job=>!invalidIds.has(job.id));
+    state.pending=validIds(r,[...state.pending,...invalidJobs.flatMap(job=>job.sources!.map(source=>source.id))]);
     state.generation++;
-    if(!state.pending.length){state.quietUntil=0;delete state.replyDueAt;delete state.blocked;delete state.error;delete state.round;}
+    if(!state.pending.length){
+      state.quietUntil=0;delete state.replyDueAt;delete state.blocked;delete state.error;
+      delete state.round;delete state.paceActivityKey;delete state.reopenRetry;
+    }else if(affected){
+      // One fresh quiet period coalesces successive edits, just like sends.
+      state.round||={id:makeUid('chat-round')};
+      state.quietUntil=Math.max(state.quietUntil,at+CHAT_QUIET_MS);
+      if(state.replyDueAt!==undefined)state.replyDueAt=Math.max(state.replyDueAt,state.quietUntil);
+      delete state.blocked;delete state.error;delete state.reopenRetry;
+    }
     return;
   }
+  delete state.reopenRetry;
   if(state.inFlight)restoreSources(r,state.inFlight);
   state.generation++;state.pending=validIds(r,state.pending);if(state.pending.length)state.quietUntil=Math.max(state.quietUntil,at+CHAT_QUIET_MS);
   delete state.blocked;delete state.error;

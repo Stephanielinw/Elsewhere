@@ -101,6 +101,7 @@ function releaseSuites(pages, offline) {
     ['storage-recovery',offline,26,12],
     ['request-timeout',pages,16,22],
     ['phone-reopen',pages,1,3],
+    ['chat-revision-reply',pages,4,6],
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
     ['monitor-alignment',pages,3,5],

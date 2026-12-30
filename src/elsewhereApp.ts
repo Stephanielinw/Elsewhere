@@ -2237,11 +2237,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     return true;
   }
 
-  function revisePhoneSchedule(r:RoleData,cancel=true,editedOrWithdrawnId?:string):void {
+  function revisePhoneSchedule(r:RoleData,cancel=true,editedOrWithdrawnId?:string,previousJobs:RoleData['pendingReplies']=[]):void {
     if(cancel){activeChatRequests.get(r.id)?.abort();chatTyping.delete(r.id);}
     r.meetingPlan=meetingPlan(r,now());
-    if(!r.chatTiming)return;
-    reviseChatTiming(r,now(),editedOrWithdrawnId);
+    if(!r.chatTiming&&!previousJobs?.length)return;
+    reviseChatTiming(r,now(),editedOrWithdrawnId,previousJobs);
   }
 
   async function requestAiLiveLogForActiveSession(
@@ -7949,7 +7949,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const previous=structuredClone(r);
       const res=forgetChatMessagePermanently(r,b.dataset.id,now());
       if(!res.ok){notify(res.reason||'永久删除失败');return;}
-      revisePhoneSchedule(r,false,b.dataset.id);
+      revisePhoneSchedule(r,false,b.dataset.id,previous.pendingReplies);
       if(!save()){restoreFields(r,previous);notify('删除未能保存，原记录已恢复');return;}
       activeChatRequests.get(r.id)?.abort();chatTyping.delete(r.id);
       if(quotingMessage?.id===b.dataset.id)quotingMessage=null;
@@ -7967,7 +7967,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         notify(res.reason || '撤回失败');
         return;
       }
-      if(scope==='chat')revisePhoneSchedule(r,false,b.dataset.id);
+      if(scope==='chat')revisePhoneSchedule(r,false,b.dataset.id,previous.pendingReplies);
       if(scope==='intermission')reviseBackstageQueue(r.play!,b.dataset.id);
       if(!saveLogged('revision',`撤回 ${scope} 消息`,{targetMessageId:b.dataset.id,revisionId:res.revision?.id})){
         restoreFields(r,previous);
@@ -8475,7 +8475,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         notify(res.reason || '修改失败');
         return;
       }
-      if(scope==='chat'){syncRoleMemory(r,now());revisePhoneSchedule(r,false,msgId);}
+      if(scope==='chat'){syncRoleMemory(r,now());revisePhoneSchedule(r,false,msgId,previous.pendingReplies);}
       if(scope==='intermission')reviseBackstageQueue(r.play!,msgId);
       if(!saveLogged('revision', `编辑 ${scope} 消息`, {
         targetMessageId: msgId,

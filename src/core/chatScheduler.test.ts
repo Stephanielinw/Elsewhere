@@ -223,3 +223,48 @@ test('ALIGN-22: new writer or history navigation does not replay an ambiguous al
  recoverChatTiming(failed,true,false);
  assert.ok(claimChatBatch(failed,100000,true),'fresh page can retry a confirmed transient error');
 });
+
+import {reviseChatTiming} from './chatScheduler';
+import {forgetChatMessagePermanently} from './revisions';
+
+for(const stage of ['waiting','generating','delivering'] as const){
+ for(const action of ['edit','delete','recall'] as const){
+  test('revision preserves unanswered batch: '+stage+' / '+action,()=>{
+   const r=fixture();setChatFocused(r,true);
+   for(let i=1;i<=4;i++)send(r,'m'+i,i*1000);
+   prepareChatDue(r,64000,()=>0);
+   const old=stage==='waiting'?null:claimChatBatch(r,64000,true)!;
+   if(stage==='delivering'){
+    assert.ok(completeChatBatch(r,old!));
+    r.pendingReplies=[{id:'old1',replyTo:'m4',replyTurnId:'turn',sources:old!.sources,bubbles:['stale 1'],dueAt:70000,chatBatchId:old!.id},{id:'old2',replyTo:'m4',replyTurnId:'turn',sources:old!.sources,bubbles:['stale 2'],dueAt:71000,chatBatchId:old!.id}];
+   }
+   const previous=structuredClone(r.pendingReplies);
+   if(action==='edit')assert.ok(editMessage(r,'chat','m2','corrected',65000).ok);
+   else if(action==='delete')assert.ok(forgetChatMessagePermanently(r,'m2',65000).ok);
+   else assert.ok(retractMessage(r,'chat','m2',65000).ok);
+   reviseChatTiming(r,65000,'m2',previous);
+   prepareChatDue(r,125000,()=>0);
+   const next=claimChatBatch(r,125000,true);
+   assert.deepEqual(next?.sources.map(m=>m.text),action==='edit'?['m1','corrected','m3','m4']:['m1','m3','m4']);
+   assert.equal(r.pendingReplies?.length||0,0);
+   if(old)assert.equal(completeChatBatch(r,old),false);
+   assert.ok(completeChatBatch(r,next!));
+   assert.equal(claimChatBatch(r,200000,true),null);
+  });
+ }
+}
+test('revision merges surviving interrupted messages with newly queued messages once',()=>{
+ const r=fixture();setChatFocused(r,true);send(r,'A',1000);send(r,'B',2000);
+ prepareChatDue(r,62000,()=>0);const old=claimChatBatch(r,62000,true)!;send(r,'C',63000);
+ editMessage(r,'chat','A','corrected',64000);reviseChatTiming(r,64000,'A');
+ prepareChatDue(r,124000,()=>0);const next=claimChatBatch(r,124000,true);
+ assert.deepEqual(next?.sources.map(m=>m.text),['corrected','B','C']);assert.equal(completeChatBatch(r,old),false);
+});
+test('revision of answered old history does not invent a new reply; deleting every pending message cancels the round',()=>{
+ const r=fixture();send(r,'A',1000);prepareChatDue(r,61000,()=>0);const old=claimChatBatch(r,61000,true)!;completeChatBatch(r,old);
+ r.chats.push({id:'reply',speaker:'char',text:'old answer',at:61001,replyTo:'A',replySourceIds:['A']});
+ editMessage(r,'chat','A','corrected',62000);reviseChatTiming(r,62000,'A');
+ prepareChatDue(r,200000,()=>0);assert.equal(claimChatBatch(r,200000,true),null);
+ send(r,'B',210000);forgetChatMessagePermanently(r,'B',211000);reviseChatTiming(r,211000,'B');
+ prepareChatDue(r,300000,()=>0);assert.equal(claimChatBatch(r,300000,true),null);
+});

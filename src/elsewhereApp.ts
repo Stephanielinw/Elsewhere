@@ -32,6 +32,7 @@ import {logsForDay,logDays,logTimestamp} from './core/systemLogs';
 import {createModelDiagnostics,type ModelDiagnosticTask} from './core/modelDiagnostics';
 import {meetingPlan,createEncounter,isFarewell,encounterHistory,updateEncounterLocation,commitSceneDecision} from './core/encounter';
 import {createSceneObservation,sceneStateKey} from './core/sceneState';
+import {sceneMonitorInstruction,sceneMonitorSnapshot} from './core/sceneMonitor';
 import {prepareSceneReply,splitSceneReply,sceneReplyMatches,resolveSceneReply} from './core/sceneReply';
 import {phoneMessagesAt,messageSourceIndex,stageMessagesAt,scenePlaceAt} from './core/messageProvenance';
 import {identityName,identityContext,buildNativeContext,compileNativeConversation,compileNovelConversation,compileOpeningPrompt,type NativePromptOptions} from './core/prompt';
@@ -54,7 +55,8 @@ import {syncLifeBudget,reserveLifeAttempt} from './core/lifeBudget';
 import {diaryRequestKey,diarySourceHash,readDiaryReceipt,replaceDiaryReceipt,type DiaryReceipt} from './core/diaryRequests';
 import {diaryEvidenceValid,diarySourceReader,type DiaryReceiptEvidence} from './core/diaryEvidence';
 import {diaryFingerprint} from './core/diaryFingerprint';
-import {claimLifeTask,prepareLifeTask,commitLifeTask,readLifeJournal,writeLifeJournal,lifeTaskState,lifeRetryState,lifeGlobalLimit,LIFE_MAX_OUTPUT,type LifeTask} from './core/autonomousLife';
+import {readLifeJournal,writeLifeJournal,type LifeTask} from './core/autonomousLife';
+import {claimMonitorTask,monitorTaskFor,monitorWindow,prepareMonitorSchedule,commitMonitorSchedule} from './core/monitorSchedule';
 import {roleMemoryText,roleCurrentState} from './core/roleMemoryView';
 import {validWorldZone,worldDate,worldHour} from './core/worldClock';
 import {prepareTimeline,withTimeline,increaseLimit,splitTimelineReply,timelinePayload,applyTimeline,advanceTimeline,timelineState,attachThoughts,replyThought,resolveDiaryLife} from './core/worldTimeline';
@@ -1851,7 +1853,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const contextual=freezeText?[{role:'system',content:freezeText},...initial]:initial;
       const personal=preparePersonalReply(r,contextual,now(),batch.id,'',r.chats.filter(m=>usedIds.has(m.id)),'chat',true);
       // Impressions use their own private channel, never co-author factual life/scene sidecars.
-      const timeline=imprints.instruction?undefined:prepareTimeline(data,r,now(),batch.id,'chat');
+      const timeline=imprints.instruction?undefined:prepareTimeline(data,r,now(),batch.id,'chat',undefined,Infinity,false);
       const wire=withTimeline(imprints.instruction?contextual:withTimeline(personal.messages,timeline?.instruction),imprints.instruction);
       const raw=await readModelBeforeDeadline(signal=>requestPhoneReply(r,wire,signal,'chat',()=>{dispatched=true;},timeline?.extra,batch.sources,()=>chatBatchValid(r,batch)),controller.signal);
       responseReceived=true;
@@ -2071,11 +2073,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
   }
 
   // The journal is only a durable cost ledger; formal life remains in role.events.
-  let lifeBusy=false,lifeLastCheck=0,lifeController:AbortController|null=null,lifeJournalError='';
+  let lifeBusy=false,lifeController:AbortController|null=null,lifeJournalError='';
   let lifeClaims:LifeTask[]=[],lifeRunningRoleId='';
   const lifeApiReady=()=>Boolean(token.trim())&&canUseRealModel(data.settings);
   const lifeBusyReason=(r:RoleData)=>isRoleInActiveFocus(r)||novelTasks.has(r.id)||livePhone?.owner===r?'当前角色有正在进行的活动。':'';
-  const lifeEnabled=()=>data.settings.autonomousLife!==false;
+  const monitorRequests=new Map<RoleData,{world:AppData;anchor:number}>();
   const lifeVersion=(r:RoleData)=>JSON.stringify([r.freeze,r.remote,r.chats,r.scene,r.meetings,r.play,r.plays,r.events,r.personalThreads,r.memory,r.lifePlans,r.name,r.profile,r.job,r.traits,r.place,r.relationship,r.canonNotes,r.notes,r.canonIdentity]);
   function storedLifeVersion(id:string):string {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null') as AppData|null;
@@ -2093,9 +2095,9 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     for(const r of data.roles){
       if(r.activation||roleFrozen(r)||!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
       const before={plans:structuredClone(r.lifePlans),events:structuredClone(r.events),tasks:structuredClone(r.lifeTasks)};
-      const available=lifeEnabled()&&!isRoleInActiveFocus(r)&&!novelTasks.has(r.id)&&!(livePhone?.owner===r&&livePhone.card.callRecord?.status==='connected');
+      const available=!isRoleInActiveFocus(r)&&!novelTasks.has(r.id)&&!(livePhone?.owner===r&&livePhone.card.callRecord?.status==='connected');
       const current=now(),timelineChanged=advanceTimeline(r,current,available,timelineFocusSpans(r,current));
-      const legacyChanged=advanceLifePlans(r,current,available&&!activeChatRequests.has(r.id)&&!timelineState(r,current),sources=>lifeSourcesValid(r,sources,current));
+      const legacyChanged=advanceLifePlans(r,current,available&&data.settings.autonomousLife!==false&&!r.lifeTasks?.some(t=>t.monitorAnchor!==undefined&&t.status==='completed')&&!activeChatRequests.has(r.id)&&!timelineState(r,current),sources=>lifeSourcesValid(r,sources,current));
       if(!timelineChanged&&!legacyChanged)continue;
       if(!save()){r.lifePlans=before.plans;r.events=before.events;r.lifeTasks=before.tasks;return;}
       if(role()===r){
@@ -2104,82 +2106,94 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
     }
   }
-  function pumpRoleLife(requestedRoleId?:string,retryOf?:string):void {
+  // Only opening today's monitor or the end of a real meeting requests a schedule.
+  // The timer executes already accepted activities locally; it never fans out AI requests.
+  function requestMonitor(r:RoleData):void {
+    const w=monitorWindow(data,r,now());
+    monitorRequests.set(r,{world:data,anchor:w.start});
+    pumpRoleLife();
+  }
+  function pumpRoleLife(requestedRoleId?:string,retry=false):void {
     const modelBusy=lifeBusy||busy||diaryQueueBusy||proactiveBusy||Boolean(activeChatRequests.size);
-    if(document.hidden||modelPageHidden||!saveSession.current()||modelBusy||!lifeApiReady()||!lifeEnabled()||!requestedRoleId&&(lifeJournalError||now()-lifeLastCheck<60000)){
-      if(requestedRoleId)notify(modelBusy?'有其他任务正在运行，请等它完成。':'当前无法推进：请检查 API、存档权限及生活设置。');
+    if(document.hidden||modelPageHidden||!saveSession.current()||modelBusy||!lifeApiReady()){
+      if(requestedRoleId)notify(modelBusy?'有其他任务正在运行，请等它完成。':'当前无法生成，请检查 API 和存档权限。');
       return;
     }
-    lifeLastCheck=now();
-    if(!navigator.locks){
-      lifeJournalError='此浏览器无法安全协调多标签页，自动推进已暂停。';
-      if(requestedRoleId){notify(lifeJournalError);if(view==='monitor'&&role())render(false);}return;
+    const current=role(),owner=requestedRoleId?data.roles.find(r=>r.id===requestedRoleId):[...monitorRequests.keys()][0]||((view==='monitor'&&monitorDateKey===roleDate(now()))?current:undefined);
+    if(!owner)return;
+    const queued=monitorRequests.get(owner);
+    if(queued&&(queued.world!==data||queued.anchor!==monitorWindow(data,owner,now()).start||!data.roles.includes(owner))){monitorRequests.delete(owner);return;}
+    if(owner.activation||roleFrozen(owner)||owner.scene||lifeStageOccupied(owner)||lifeBusyReason(owner)){
+      monitorRequests.delete(owner);return;
     }
+    if(!navigator.locks){lifeJournalError='此浏览器无法安全协调多标签页，未发送请求。';if(requestedRoleId)notify(lifeJournalError);return;}
+    // Fast path for already settled or failed requests. A failed request never auto-retries.
+    try{if(!retry&&monitorTaskFor(data,owner,now(),[...readLifeJournal(localStorage),...lifeClaims])){monitorRequests.delete(owner);return;}}catch{lifeJournalError='生活调用记录无法核验，未发送请求。';return;}
+    if(lifeJournalError&&!requestedRoleId)return;
     lifeBusy=true;
     const world=data,epoch=modelPageEpoch,connection=apiConnectionVersion,credentialAtClaim=token;
-    const requestCurrent=()=>data===world&&modelPageEpoch===epoch&&!modelPageHidden&&connection===apiConnectionVersion&&token===credentialAtClaim&&lifeEnabled()&&lifeApiReady();
+    const requestCurrent=()=>data===world&&modelPageEpoch===epoch&&!modelPageHidden&&connection===apiConnectionVersion&&token===credentialAtClaim&&lifeApiReady();
     void navigator.locks.request('elsewhere-life-budget-v1',{ifAvailable:true},async lock=>{
-      if(!lock){if(requestedRoleId)notify('另一个页面正在安排生活，请等它完成。');return;}
+      if(!lock){if(requestedRoleId)notify('另一个页面正在安排日程，请等它完成。');return;}
       if(!requestCurrent())return;
-      // An explicit request can recover from a transient coordinator failure;
-      // recheck both durable receipts and write access before dispatching.
       lifeJournalError='';
-      let journal:LifeTask[];try{journal=await syncLifeBudget([...readLifeJournal(localStorage),...data.roles.flatMap(r=>r.lifeTasks||[])]);lifeClaims=journal;}catch{lifeJournalError='生活调用额度记录无法核验，自动推进已暂停。';return;}
-      if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw){lifeJournalError='其他标签页更新了存档，请刷新后继续生活推进。';return;}
-      const limit=lifeGlobalLimit(data.settings.lifeDailyLimit);
-      const roles=requestedRoleId?data.roles.filter(r=>r.id===requestedRoleId):[...data.roles].sort((a,b)=>(a.id===data.selected?-1:b.id===data.selected?1:0));
-      for(const r of roles){
-        if(r.activation)continue;
-        const occupied=lifeBusyReason(r);if(occupied){if(requestedRoleId)notify(occupied);continue;}
-        const previous=r.lifeTasks?structuredClone(r.lifeTasks):undefined;
-        const taskAt=now();
-        const task=claimLifeTask(data.roles,r,taskAt,true,journal,Boolean(requestedRoleId),limit,retryOf);
-        if(!task){if(requestedRoleId)notify((retryOf&&lifeRetryState(data.roles,r,taskAt,true,true,journal,limit)?.blocked)||(retryOf?'没有可重试的失败记录。':lifeTaskState(data.roles,r,taskAt,true,lifeEnabled(),journal,false,limit)));continue;}
-        try{if(!await reserveLifeAttempt(task,journal,limit)){r.lifeTasks=previous;if(requestedRoleId)notify('这项任务已经领取，或生活请求额度已用完。');return;}}catch{r.lifeTasks=previous;lifeJournalError='生活额度无法可靠占用，未发送请求。';return;}
-        journal=[...journal,task];lifeClaims=journal;
-        try{writeLifeJournal(localStorage,journal);}catch{r.lifeTasks=previous;lifeJournalError='无法保存生活调用额度，未发送请求。';return;}
-        let maySave=true,version='';const hadThreads=Array.isArray(r.personalThreads);
-        const controller=new AbortController();lifeController=controller;lifeRunningRoleId=r.id;
-        if(view==='monitor'&&role()===r)render(false);
-        try{
-          task.transport='not-sent';
-          if(!requestCurrent()||!data.roles.includes(r)||roleFrozen(r)||lifeStageOccupied(r)||lifeBusyReason(r)||r.chatTiming?.pending.length||r.chatTiming?.inFlight||r.pendingReplies?.length||retryOf&&currentPaceActivity(r,now()).kind==='sleep'||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
-          const prepared=prepareLifeTask(r,data.user,task,data,timelineFocusSpans(r,task.to)),settings={...data.settings},credential=token;version=lifeVersion(r);
-          if(storedLifeVersion(r.id)!==version)throw Error('生活来源已变化');
-          syslog('life','独立生活推进已开始',{roleId:r.id,taskId:task.id});
-          if(modelPageHidden||roleFrozen(r)||controller.signal.aborted)throw Error('请求未派发');
-          task.transport='unknown';task.dispatchedAt=now();if(!save())throw Error('生活领取未确认');
-          const received=await readModelBeforeDeadline(async signal=>{
-            const res=await postModel('life',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:LIFE_MAX_OUTPUT,stream:false}});
-            const body=await readObservedChatBody(res) as {usage?:{prompt_tokens?:number;completion_tokens?:number}};
-            return {raw:parseChatResponse(body),usage:body.usage};
-          },controller.signal);
-          maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
-          if(controller.signal.aborted||!requestCurrent()||roleFrozen(r)||!maySave||!data.roles.includes(r)||lifeStageOccupied(r)||lifeBusyReason(r)||lifeVersion(r)!==version)throw Error('生活来源或任务已变化');
-          task.transport='returned';if(received.usage)task.usage={...(Number.isSafeInteger(received.usage.prompt_tokens)&&received.usage.prompt_tokens!>=0?{input:received.usage.prompt_tokens}:{}),...(Number.isSafeInteger(received.usage.completion_tokens)&&received.usage.completion_tokens!>=0?{output:received.usage.completion_tokens}:{})};
-          commitLifeTask(r,task,prepared,received.raw,now());
-          if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活记录保存失败');
-          syslog('life',task.status==='quiet'?'该窗口没有需要单独记录的生活事件':'独立生活已归档',{roleId:r.id,taskId:task.id});
-        }catch(error){
-          r.events=r.events.filter(e=>e.lifeRecord?.taskId!==task.id);
-          if(r.lifePlans)r.lifePlans=r.lifePlans.filter(p=>p.taskId!==task.id);
-          if(r.personalThreads){r.personalThreads=r.personalThreads.filter(t=>t.requestId!==task.id);if(!hadThreads&&!r.personalThreads.length)delete r.personalThreads;}
-          try{maySave=maySave&&localStorage.getItem(STORAGE_KEY)===saveSession.raw;}catch{maySave=false;}
-          task.status=controller.signal.aborted?'cancelled':'failed';
-          // Never log a model body or arbitrary transport error into diagnostics.
-          const reason=error instanceof Error?error.message:'';
-          const known=['生活上下文超过本地预算，未裁掉Canon或发送请求','生活时间线身份或结构无效','生活时间线未通过校验','生活响应不是完整JSON','生活意图身份或结构无效','生活意图时间或条件无效','生活意图引用无效','生活来源或任务已变化','生活记录保存失败','生活响应结构无效','生活任务未能保存','生活领取未确认','生活来源已变化'];
-          task.error=controller.signal.aborted?'已取消或超时':known.includes(reason)?reason:'响应或来源未通过校验';
-          if(maySave)save();
-          syslog('life','独立生活未归档，额度已占用，不自动重试',{roleId:r.id,code:task.status});
-        }finally{
-          if(lifeController===controller){lifeController=null;lifeRunningRoleId='';}
-          try{writeLifeJournal(localStorage,journal);}catch{lifeJournalError='生活调用记录保存失败，自动推进已暂停。';}
-          if(view==='monitor'&&role()?.id===r.id)render(false);
+      let journal:LifeTask[];try{journal=await syncLifeBudget([...readLifeJournal(localStorage),...data.roles.flatMap(r=>r.lifeTasks||[])]);lifeClaims=journal;}catch{lifeJournalError='生活调用记录无法核验，未发送请求。';return;}
+      if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw){lifeJournalError='其他标签页更新了存档，请刷新后继续。';return;}
+      const r=owner;
+      if(!data.roles.includes(r)||r.scene||lifeStageOccupied(r)||lifeBusyReason(r)||roleFrozen(r))return;
+      if(queued&&queued.anchor!==monitorWindow(data,r,now()).start){monitorRequests.delete(r);return;}
+      const previous=r.lifeTasks?structuredClone(r.lifeTasks):undefined;
+      const task=claimMonitorTask(data,r,now(),journal,retry);
+      monitorRequests.delete(r);
+      if(!task){if(requestedRoleId)notify('这段日程已经安排或目前无法重新生成。');return;}
+      try{if(!await reserveLifeAttempt(task,journal)){r.lifeTasks=previous;lifeJournalError='这项任务已经领取，请刷新后检查记录。';return;}}catch{r.lifeTasks=previous;lifeJournalError='生活请求无法安全领取，未发送请求。';return;}
+      journal=[...journal,task];lifeClaims=journal;
+      try{writeLifeJournal(localStorage,journal);}catch{r.lifeTasks=previous;lifeJournalError='无法保存生活调用记录，未发送请求。';return;}
+      let maySave=true,version='',committed=false;
+      const controller=new AbortController();lifeController=controller;lifeRunningRoleId=r.id;
+      if(view==='monitor'&&role()===r)render(false);
+      try{
+        task.transport='not-sent';
+        if(!requestCurrent()||!data.roles.includes(r)||roleFrozen(r)||r.scene||lifeStageOccupied(r)||lifeBusyReason(r)||localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save())throw Error('生活任务未能保存');
+        const prepared=prepareMonitorSchedule(data,r,task,timelineFocusSpans(r,task.to)),settings={...data.settings},credential=token,focusBasis=JSON.stringify(data.focus);version=lifeVersion(r);
+        if(storedLifeVersion(r.id)!==version)throw Error('生活来源已变化');
+        if(!prepared.ticket.monitor?.windows.length){
+          task.status='completed';if(!save())throw Error('生活记录保存失败');return;
         }
-        return;
+        syslog('life','独立生活日程生成',{roleId:r.id,taskId:task.id});
+        if(modelPageHidden||roleFrozen(r)||controller.signal.aborted)throw Error('请求未派发');
+        task.transport='unknown';task.dispatchedAt=now();if(!save())throw Error('生活领取未确认');
+        let httpStatus=0;
+        const received=await readModelBeforeDeadline(async signal=>{
+          const res=await postModel('life',settings.endpoint.trim().replace(/\/+$/,'')+'/chat/completions',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+credential},body:{model:settings.model,messages:prepared.messages,temperature:settings.temperature,max_tokens:8192,stream:false}});
+          httpStatus=res.status;if(!res.ok)throw Error('HTTP '+httpStatus);
+          const body=await readObservedChatBody(res) as {usage?:{prompt_tokens?:number;completion_tokens?:number}};
+          return {raw:parseChatResponse(body),usage:body.usage};
+        },controller.signal);
+        maySave=localStorage.getItem(STORAGE_KEY)===saveSession.raw&&storedLifeVersion(r.id)===version;
+        if(controller.signal.aborted||!requestCurrent()||roleFrozen(r)||r.scene||!maySave||!data.roles.includes(r)||lifeStageOccupied(r)||lifeBusyReason(r)||lifeVersion(r)!==version||JSON.stringify(data.focus)!==focusBasis)throw Error('生活来源或任务已变化');
+        task.transport='returned';if(received.usage)task.usage={...(Number.isSafeInteger(received.usage.prompt_tokens)&&received.usage.prompt_tokens!>=0?{input:received.usage.prompt_tokens}:{}),...(Number.isSafeInteger(received.usage.completion_tokens)&&received.usage.completion_tokens!>=0?{output:received.usage.completion_tokens}:{})};
+        const priorEvents=r.events;
+        commitMonitorSchedule(data,r,task,prepared,received.raw,now());
+        if(localStorage.getItem(STORAGE_KEY)!==saveSession.raw||!save()){r.events=priorEvents;throw Error('生活记录保存失败');}
+        committed=true;
+        syslog('life','独立生活日程已保存',{roleId:r.id,taskId:task.id});
+      }catch(error){
+        if(!committed)r.events=r.events.filter(e=>e.lifeRecord?.taskId!==task.id);
+        try{maySave=maySave&&data===world&&data.roles.includes(r)&&localStorage.getItem(STORAGE_KEY)===saveSession.raw;}catch{maySave=false;}
+        task.status=controller.signal.aborted?'cancelled':'failed';
+        const reason=error instanceof Error?error.message:'';
+        const known=['生活来源或任务已变化','生活记录保存失败','生活响应不是完整JSON','生活日程不完整','生活日程超出范围','生活时间线未通过校验','生活任务未能保存','生活领取未确认','生活来源已变化'];
+        task.error=controller.signal.aborted?'已取消或超时':/^HTTP \d{3}$/.test(reason)||known.includes(reason)?reason:'响应或来源未通过校验';
+        if(maySave)save();
+        if(data===world&&role()===r)notify('监控生成失败：'+task.error+'。可在监控中重新生成。');
+        syslog('life','独立生活日程未保存，不自动重试',{roleId:r.id,code:task.status});
+      }finally{
+        if(lifeController===controller){lifeController=null;lifeRunningRoleId='';}
+        try{writeLifeJournal(localStorage,journal);}catch{lifeJournalError='生活调用记录保存失败，未自动重试。';}
+        if(view==='monitor'&&role()?.id===r.id)render(false);
       }
-    }).catch(()=>{lifeJournalError='生活任务协调失败，自动推进已暂停。';}).finally(()=>{lifeBusy=false;if(view==='monitor'&&role())render(false);});
+    }).catch(()=>{lifeJournalError='生活任务协调失败，未发送请求。';}).finally(()=>{lifeBusy=false;if(view==='monitor'&&role())render(false);});
   }
 
   function acceptPhoneMessage(r:RoleData,item:ChatMessage,updateComposer=true):boolean{return acceptPhoneMessages(r,[item],updateComposer);}
@@ -2752,7 +2766,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
         const bubbles=r.chats.filter(m=>m.replyTurnId===turnId&&m.speaker==='char');
         for(const message of bubbles)previousThoughts.set(message,message.privateThought);
         attachThoughts(r,bubbles,aux,ticket.id);
-        if(lifeEnabled()&&ticket.zone===data.worldTimeZone)applyTimeline(r,ticket,aux,now(),timelineFocusSpans(r,now()),publicText);
+        // Settle only an already-returned legacy attachment; new phone requests have life=false.
+        if(ticket.life&&ticket.zone===data.worldTimeZone&&data.settings.autonomousLife!==false&&!monitorTaskFor(data,r,now(),[]))applyTimeline(r,ticket,aux,now(),timelineFocusSpans(r,now()),publicText);
       }
       if(job.personalReply)applyPersonalReply(r,job.personalReply.ticket,job.personalReply.payload,now(),r.chats.filter(m=>m.replyTurnId===turnId));
       if(contact&&before.filter(other=>other.proactiveId===contact.id).at(-1)===job)finishProactive(r,contact,'sent');
@@ -4202,25 +4217,22 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     const bounds=getLocalDayBounds(monitorDateKey,activeWorldZone()),cutoff=Math.min(at,bounds.endMs);
     const archive=getOrBuildDailyFootprints(r,monitorDateKey,at,activeWorldZone());
     const items=monitorItemsForDisplay(r,data.user,archive.items,at,activeWorldZone()),life=collectRoleLife(r,cutoff);
-    let state=lifeJournalError,retry:ReturnType<typeof lifeRetryState>;
-    const limit=lifeGlobalLimit(data.settings.lifeDailyLimit),running=lifeRunningRoleId===r.id;
-    try{
-      const journal=[...readLifeJournal(localStorage),...lifeClaims];
-      state||=lifeTaskState(data.roles,r,at,lifeApiReady(),lifeEnabled(),journal,running,limit);
-      if(monitorDateKey===today&&!running)retry=lifeRetryState(data.roles,r,at,lifeApiReady(),lifeEnabled(),journal,limit);
-    }catch{state='生活调用额度记录无法核验，自动推进已暂停。';}
-    // Keep the action on today's monitor, not on an archived day.
-    const retryBlocked=retry&&(retry.blocked||lifeBusyReason(r)||(!saveSession.current()?'存档不可写，请刷新或检查存储。':!navigator.locks?'此浏览器无法安全协调多标签页。':''));
+    let state=lifeJournalError,task:LifeTask|undefined;
+    const running=lifeRunningRoleId===r.id;
+    try{task=monitorTaskFor(data,r,at,[...readLifeJournal(localStorage),...lifeClaims]);}catch{state='生活调用记录无法核验，未发送请求。';}
+    const ready=lifeApiReady()&&saveSession.current()&&!!navigator.locks&&!roleFrozen(r)&&!r.scene&&!lifeStageOccupied(r)&&!lifeBusyReason(r);
+    const failed=task&&!['completed','quiet'].includes(task.status),retry=!!failed&&!running;
+    const showStatus=running||retry||!!state||(!task&&!r.scene&&!roleFrozen(r)&&!lifeStageOccupied(r));
+    state||=running?'正在生成日程…':failed?'监控生成失败：'+(task?.error||'上次请求未确认')+'。':!lifeApiReady()?'请先连接 API。':'等待生成今日日程。';
     const list=items.map(item=>`<article class="footprint-card life-timeline-item" data-testid="footprint-item" data-fp-category="${esc(item.category)}" data-fp-id="${esc(item.id)}">
       <time class="fp-time-badge" datetime="${esc(new Date(item.timestamp).toISOString())}" title="${esc(worldHour(item.timestamp,activeWorldZone()))}">${esc(worldHour(item.timestamp,activeWorldZone()).split(' ')[0])}</time><div class="life-timeline-content"><button type="button" class="life-record-open" data-action="monitor-detail" data-id="${esc(item.id)}" data-role-id="${esc(r.id)}" aria-label="查看${esc(item.title)}"><h3>${esc(item.title)}</h3>${item.where||item.category==='life'?`<span class="life-location tiny muted">${uiIcon('map')}${esc(item.where||'地点尚未确认')}</span>`:''}<p class="life-narrative">${esc(item.summary)}</p></button>
       ${item.artifact?`<button type="button" class="fp-artifact-trigger" data-action="monitor-detail" data-id="${esc(item.id)}" data-role-id="${esc(r.id)}" aria-label="查看${item.artifact.kind==='list'?'手写清单':'生活物件'}：${esc(item.artifact.header)}">${renderSafeFootprintArtifact(item.artifact)}<small>展开物件</small></button>`:''}</div></article>`).join('');
     const thoughts=life.threads.filter(t=>t.at<=cutoff).slice(0,3);
-    const tokenCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : '未提供';
     return shell(`${header('生活监控','home')}<div class="viewport monitor-life">
       <div class="row between"><div><div class="label">DAILY FOOTPRINTS</div><h2>日常足迹</h2></div>${avatarTag(r,'avatar large')}</div>
       <p class="sub life-current-status" data-testid="role-life-status">${esc(activity(r,at).label)}${activity(r,at).where?' · '+esc(activity(r,at).where):''}</p>
-      ${monitorDateKey===today&&(running||retry||lifeJournalError)?`<div class="row wrap" data-testid="life-retry-panel"><p class="tiny muted" role="status">${esc(state)}${retryBlocked?' '+esc(retryBlocked):''}</p>
-        ${retry?`<button type="button" class="btn small secondary" data-action="retryautonomouslife" data-role-id="${esc(r.id)}" data-task-id="${esc(retry.id)}" ${retryBlocked?'disabled':''}>重新生成</button><p class="tiny muted">只补未完成的生活安排，不改已保存的记录；会使用一次生活请求额度。</p>`:''}</div>`:''}
+      ${monitorDateKey===today&&showStatus?`<div class="row wrap" data-testid="life-retry-panel"><p class="tiny muted" role="status">${esc(state)}</p>
+        ${!running&&(retry||!task||lifeJournalError)?`<button type="button" class="btn small secondary" data-action="retryautonomouslife" data-role-id="${esc(r.id)}" data-retry="${retry?'yes':'no'}" ${ready?'':'disabled'}>${retry?'重新生成':'生成今日日程'}</button>`:''}</div>`:''}
       <div class="fp-date-bar" data-testid="monitor-date-bar">
         <button class="btn small secondary fp-nav-btn" data-action="monitordate" data-date="${esc(shiftDateKey(monitorDateKey,-1))}" data-testid="monitor-prev-day" aria-label="前一天">‹ 前一天</button>
         <button class="fp-date-display" data-action="togglefootprintcal" data-testid="monitor-date-display"><strong>${esc(bounds.label)}</strong><small>${esc(monitorDateKey)} · ${monitorDateKey===today?'今天':'历史归档'} ▾</small></button>
@@ -4228,7 +4240,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       </div>${renderFootprintCalendarDrawer(r,monitorDateKey)}
       <div class="footprints-list" data-testid="footprints-list">${list||`<div class="fp-empty-card" data-testid="footprint-calm-empty">${uiIcon('leaf')}<h3>这一天还没有留下记录</h3></div>`}</div>
       ${thoughts.length?`<details class="life-private" data-testid="life-private"><summary>随手记下的话</summary><p class="tiny muted">这是${esc(r.name)}自己记下的想法、计划或判断，不等于外部事实，也不表示已经告诉了你。</p>${thoughts.map(t=>`<p>${esc(t.text)}<br><time class="tiny muted">${esc(roleTime(t.at))}</time></p>`).join('')}</details>`:''}
-      <details class="life-settings" data-testid="life-settings"><summary>生活设置与记录</summary><p data-testid="life-state">${esc(state)}</p><p class="tiny muted">网页打开且条件合适时执行生活意图；重新打开时可在未记录的有限时间窗口补演低影响日常，已中断的计划不会自动变成已完成。每角色每天及最近 24 小时最多 1 次自动或首次手动生活请求；失败后可手动重试一次，仍计入全应用每天及最近 24 小时最多 ${limit} 次的额度。失败不自动重试。每次生活输出上限 2400 token。手机和日记可在同次请求补录生活；补录与已保存计划的执行不占独立生活次数。</p>${(r.lifeTasks||[]).filter(t=>t&&typeof t==='object').slice(-3).map(t=>`<p class="tiny muted life-cost-row">${esc(t.dateKey)} · ${t.transport==='not-sent'?'确定未发送':t.transport==='returned'?'正文已返回':t.status==='attempted'||t.transport==='unknown'?'发送或结果未确认':'既有调用记录'} · 输出上限 ${tokenCount(t.outputTokenLimit??1200)} token${t.usage?` · 服务商实报：输入 ${tokenCount(t.usage.input)} / 输出 ${tokenCount(t.usage.output)}`:' · 服务商未提供实际用量'}；计费以服务商为准。</p>`).join('')}<div class="row wrap"><span class="tiny muted">全应用每日请求上限</span>${[1,2,4,8,16].map(n=>`<button class="btn small secondary" data-action="lifedailylimit" data-limit="${n}" ${lifeGlobalLimit(data.settings.lifeDailyLimit)===n?'disabled':''}>${n}</button>`).join('')}</div><button class="btn small secondary" data-action="runautonomouslife" ${monitorDateKey===today?'':'disabled'}>安排接下来的生活（使用一次额度）</button><button class="btn small secondary" data-action="toggleautonomouslife">${data.settings.autonomousLife===false?'恢复自动推进':'暂停自动推进'}</button></details>
+
     </div>`);
   }
 
@@ -5562,6 +5574,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return false;
     });
     if(archived){
+      // The actual meeting was durably archived before any new AI request.
+      requestMonitor(r);
       const scope=draftScope(r,'scene',scene);
       clearDrafts(key=>key===scope);
     }
@@ -5775,6 +5789,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(!settlingScene&&role())resumeLocalSceneReplies(role()!);
     const diaryOwner=role();
     if(v==='diary'&&diaryOwner)void inspectDiaryRecovery(diaryOwner);
+    if(v==='monitor'&&diaryOwner&&monitorDateKey===roleDate(now()))pumpRoleLife();
   }
 
   async function requestSceneCompletion(messages:{role:string;content:string}[],kind:'scene'|'play'|'intermission',sampling:Record<string,number>={},signal?:AbortSignal,owner?:{roleId:string;onDispatch:()=>void}):Promise<Response> {
@@ -5829,7 +5844,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(batch&&scene){
         const timing=structuredClone(r.chatTiming),events=r.events,previous=r.scene;
         if(!completeChatBatch(r,batch))throw Error('本轮已经变化，未创建见面');
-        r.scene=scene;r.events=draft.events;
+        r.scene=scene;r.events=structuredClone(draft.events);
+        advanceTimeline(r,scene.startedAt,false,timelineFocusSpans(r,scene.startedAt));
         traceStorage('scene-save-started');
         if(!save()){r.scene=previous;r.events=events;r.chatTiming=timing;throw Error(saveError());}
         attached=true;
@@ -5843,7 +5859,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       task.stage.novelAttempt=claim;
       if(scene?.opening){openingClaim={...scene.opening,status:'unknown'};scene.opening=openingClaim;}
       if(!save()){task.stage.novelAttempt=priorAttempt;if(scene&&priorOpening)scene.opening=priorOpening;claim=undefined;throw Error(saveError());}
-      const wire=prepared?.messages||messages;
+      const wire=kind==='scene'?withTimeline(prepared?.messages||messages,sceneMonitorInstruction(r.id,task.stage.id,task.id)):prepared?.messages||messages;
       const body=await readModelBeforeDeadline(async signal=>{
         if(!valid()||connection!==apiConnectionVersion||credential!==token)throw Error('连接或场景已变化，未派发');
         const response=await requestSceneCompletion(wire,kind,{},signal,{roleId:r.id,onDispatch:()=>{dispatched=true;progress.state='unknown';update('requesting');}});
@@ -5869,7 +5885,10 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
       const lastInput=(kind==='scene'?encounterHistory(r,task.stage.messages):getActiveMessages(task.stage.messages)).filter(m=>m.speaker==='me').at(-1);
       const item:ChatMessage={id:uid(),speaker:'char',text:result.text,at:regeneration?regeneration.targetAt:now(),status:'active',replyTo:regeneration?regeneration.sourceId:lastInput?.id,kind};
-      if(prepared&&result.sceneEvent)item.sceneReply={...prepared.ticket,payload:result.sceneEvent};
+      if(kind==='scene'&&result.sceneEvent)item.sceneMonitor=sceneMonitorSnapshot(r.id,task.stage.id,task.id,item,result.sceneEvent);
+      if(prepared&&result.sceneEvent){
+        try{if(JSON.parse(result.sceneEvent)?.event)item.sceneReply={...prepared.ticket,payload:result.sceneEvent};}catch{/* invalid optional metadata never blocks prose */}
+      }
       update('saving');
       commitNovelReply(r,task,item,()=>{
         if(scene?.opening)scene.opening.status='archived';
@@ -6209,7 +6228,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
           await replaceDiaryReceipt(key,sent,claim);
           return false;
         }
-        const timeline=prepareTimeline(world,r,now(),personal.id,'diary',dateKey,through);
+        const timeline=prepareTimeline(world,r,now(),personal.id,'diary',dateKey,through,false);
         let text:string,payload:string|undefined,completionReason:unknown;
         task.status='generating';
         diagnose('dispatched');
@@ -6288,7 +6307,8 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       let life={accepted:new Map<string,EventRecord>(),rejected:0};
       let lifeMalformed=false;
       try{
-        if(result.timeline&&result.timeline.zone===zone&&lifeEnabled())life=applyTimeline(staged,result.timeline,aux,now(),timelineFocusSpans(r,now()));
+        // An existing, already-paid legacy diary may still be recovered; new diary requests have no timeline ticket.
+        if(result.timeline?.life&&result.timeline.zone===zone&&data.settings.autonomousLife!==false&&!monitorTaskFor(data,r,now(),[]))life=applyTimeline(staged,result.timeline,aux,now(),timelineFocusSpans(r,now()));
       }catch{
         lifeMalformed=true;
         staged.events=r.events.slice();
@@ -7005,10 +7025,11 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       return;
     }
     const scene=createEncounter(r,null,now(),uid());if(!scene)return;
-    const eventsBefore=r.events.length;
-    r.scene=scene;
+    const eventsBefore=r.events;
+    r.events=structuredClone(r.events);r.scene=scene;
+    advanceTimeline(r,scene.startedAt,false,timelineFocusSpans(r,scene.startedAt));
     entry(r,'scene','你们开始见面',`地点：${scene.where}`,now(),{source:scene.id,knownBy:['user',r.id]});
-    if(!save()){r.scene=null;r.events.length=eventsBefore;return;}
+    if(!save()){r.scene=null;r.events=eventsBefore;return;}
     go('novel','scene',false);
   }
 
@@ -7860,6 +7881,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       }
       showFootprintCalendar = false;
       render(false);
+      if(monitorDateKey===roleDate(now()))pumpRoleLife();
       return;
     }
     if (act === 'togglefootprintcal') {
@@ -7889,17 +7911,12 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       if(mode==='off')for(const r of data.roles)if(r.proactive?.attempts.some(t=>t.status==='attempted'))activeChatRequests.get(r.id)?.abort();
       render(false);return;
     }
-    if(act==='lifedailylimit'){const limit=Number(b.dataset.limit);if(![1,2,4,8,16].includes(limit))return;const previous=data.settings.lifeDailyLimit;data.settings.lifeDailyLimit=limit;if(!save()){data.settings.lifeDailyLimit=previous;return;}render(false);return;}
-    if(act==='runautonomouslife'){const r=role();if(r&&view==='monitor'&&monitorDateKey===roleDate(now()))pumpRoleLife(r.id);return;}
     if(act==='retryautonomouslife'){
-      if(r&&b.isConnected&&view==='monitor'&&monitorDateKey===roleDate(now())&&b.dataset.roleId===r.id&&b.dataset.taskId)pumpRoleLife(r.id,b.dataset.taskId);
+      if(r&&b.isConnected&&view==='monitor'&&monitorDateKey===roleDate(now())&&b.dataset.roleId===r.id){
+        const retry=b.dataset.retry==='yes';
+        pumpRoleLife(r.id,retry);
+      }
       return;
-    }
-    if(act==='toggleautonomouslife'){
-      const previous=data.settings.autonomousLife;data.settings.autonomousLife=previous===false;
-      if(!save()){data.settings.autonomousLife=previous;return;}
-      if(data.settings.autonomousLife===false)lifeController?.abort();
-      render(false);return;
     }
     if (act === 'openframemodal') {
       const ownerType = b.dataset.owner === 'user' ? 'user' : 'role';

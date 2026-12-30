@@ -18,7 +18,7 @@ export const LIFE_ACTIONS:LifeAction[]=['rest','walk','read','organize','practic
 export function lifeOverruledByMeeting(r:RoleData,generatedAt:number,from:number,to:number,at:number):boolean {
  if(![generatedAt,from,to,at].every(Number.isFinite)||to<=from)return true;
  return callSpans(r,at).some(([start,end])=>from<end&&start<to)||(r.meetings||[]).some(scene=>scene.endedAt!==undefined&&scene.endedAt<=at&&
-  scene.startedAt<to&&(from<scene.endedAt||generatedAt<=scene.endedAt));
+  scene.startedAt<to&&(from<scene.endedAt||generatedAt<scene.endedAt));
 }
 
 export function lifeActivity(action:string,name:string,focus?:string,person?:string,where?:string):[string,string]{

@@ -5,6 +5,8 @@ import {collectRoleLife} from './roleLife';
 import {compactRoleMemory} from './memory';
 import {artifactForLifeEvent} from './footprints';
 import {episodeExcerpt,publicUserText} from './roleExperience';
+import {roleScenes} from './messageProvenance';
+import {sceneMonitorSegments} from './sceneMonitor';
 import {timelineMonitorNarrative} from './worldTimeline';
 export function newestMonitorFirst<T extends {id:string;timestamp?:number;at?:number}>(items:readonly T[]):T[]{
   return [...items].sort((a,b)=>(b.timestamp??b.at??0)-(a.timestamp??a.at??0)||(a.id<b.id?-1:a.id>b.id?1:0));
@@ -29,10 +31,15 @@ export function monitorItemsForDisplay(role:RoleData,user:UserProfileData,items:
    const fact=compactRoleMemory(role,cutoff).facts.find(f=>f.mutual&&item.id==='fp_relation_'+f.id);if(!fact)return [];
    summary=`与${username}明确确认了「${fact.value}」的关系。`;
   }else if(item.category==='scene'){
-   const scene=facts.sceneBlocks.find(s=>item.id==='fp_scene_'+s.id&&s.messages.some(m=>m.at<=cutoff));if(!scene)return [];where=scene.where;
-   const exchange=scene.messages.filter(m=>m.kind!=='play'&&m.novelOutput?.mode!=='theatre'&&(m.speaker==='char'||m.speaker==='me'&&publicUserText(m))).slice(-2);
-   summary=exchange.length?exchange.map(m=>`${m.speaker==='char'?role.name:username}的原话：${episodeExcerpt(m.text,'',90)}`).join('\n'):`${role.name}在「${where}」与${username}见面。`;
-   return [{...item,title:'与你见面',summary,where,confirmed:true,sourceMessageCount:scene.messages.length,sourceEventCount:0,innerThought:undefined,artifact:undefined}];
+   const segment=facts.sceneBlocks.flatMap(block=>{
+    const scene=roleScenes(role).find(s=>s.id===block.id);
+    return scene?sceneMonitorSegments(role,scene,block.messages,cutoff):[];
+   }).find(s=>s.id===item.id);
+   if(!segment)return [];where=segment.where;
+   const exchange=segment.messages.filter(m=>m.kind!=='play'&&m.novelOutput?.mode!=='theatre'&&(m.speaker==='char'||m.speaker==='me'&&publicUserText(m))).slice(-2);
+   summary=segment.snapshot?.scene|| (exchange.length?exchange.map(m=>`${m.speaker==='char'?role.name:username}的原话：${episodeExcerpt(m.text,'',70)}`).join('\n'):'见面相处。');
+   return [{...item,title:segment.snapshot?.activity||'与你见面',summary,where,confirmed:true,sourceMessageCount:segment.messages.length,sourceEventCount:0,sourceMessageIds:segment.messages.map(m=>m.id),innerThought:undefined,artifact:undefined}];
+
   }else if(item.category==='focus'){
    if(!facts.focusEvents.some(e=>item.sourceEventIds.includes(e.id)&&e.at<=cutoff))return [];summary=`${role.name}留出了一段专注的时间。`;
   }else if(item.category==='drama'){

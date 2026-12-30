@@ -15,7 +15,7 @@ import {lifeReceiptIdentity,regularLifeReceiptId} from './lifeReceipt';
 
 export const LIFE_JOURNAL_KEY='elsewhere-life-budget-v1',LIFE_MAX_OUTPUT=2400;
 const day=86400000;
-export interface LifeTask {id:string;roleId:string;dateKey:string;at:number;from:number;to:number;status:'attempted'|'completed'|'quiet'|'failed'|'cancelled';retryOf?:string;error?:string;eventIds?:string[];planId?:string;outputTokenLimit?:number;dispatchedAt?:number;transport?:'not-sent'|'unknown'|'returned';usage?:{input?:number;output?:number}}
+export interface LifeTask {id:string;roleId:string;dateKey:string;at:number;from:number;to:number;status:'attempted'|'completed'|'quiet'|'failed'|'cancelled';retryOf?:string;monitorAnchor?:number;monitorAttempt?:number;error?:string;eventIds?:string[];planId?:string;outputTokenLimit?:number;dispatchedAt?:number;transport?:'not-sent'|'unknown'|'returned';usage?:{input?:number;output?:number}}
 export interface LifeRecord {version:1|2|3;timeline?:TimelineEntry;roleId:string;taskId:string;origin:'simulation';action:string;until:number;sources:PersonalSource[];planId?:string;stepId?:string;artifact?:import('./types').FootprintArtifact}
 type Store=Pick<Storage,'getItem'|'setItem'>;
 export function readLifeJournal(store:Store):LifeTask[] {

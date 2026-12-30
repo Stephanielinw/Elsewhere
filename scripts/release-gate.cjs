@@ -97,12 +97,13 @@ async function run(command, args, env, logfile, timeout = 240000) {
 
 function releaseSuites(pages, offline) {
   return [
-    ['release-blockers',offline,16,10],
+    ['release-blockers',offline,16,9],
     ['storage-recovery',offline,26,12],
     ['request-timeout',pages,16,22],
     ['phone-reopen',pages,1,3],
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
+    ['monitor-alignment',pages,3,5],
     ['phone-calls',pages,3,5],
     ['bilingual-chat',pages,1,1],
     ['chat-photos',pages,1,2],

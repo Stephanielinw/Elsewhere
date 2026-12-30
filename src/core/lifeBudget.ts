@@ -1,3 +1,4 @@
+import {monitorReservationAvailable} from './monitorSchedule';
 import {decodeLifeJournal,lifeQuotaAvailable,mergeLifeReceipts,type LifeTask} from './autonomousLife';
 
 const database='elsewhere-life-budget-v1',store='journal',key='current';
@@ -25,7 +26,7 @@ async function accessBudget(prior:LifeTask[],candidate?:LifeTask,limit=2):Promis
   request.onsuccess=()=>{
    try{
     const saved=decodeLifeJournal(request.result),tasks=mergeLifeReceipts([...prior,...saved]);
-    const claimed=!!candidate&&lifeQuotaAvailable(tasks,candidate.roleId,candidate.at,limit,candidate.retryOf);
+    const claimed=!!candidate&&(candidate.monitorAnchor!==undefined?monitorReservationAvailable(tasks,candidate):lifeQuotaAvailable(tasks,candidate.roleId,candidate.at,limit,candidate.retryOf));
     if(claimed)tasks.push(structuredClone(candidate!));
     journal.put({version:1,tasks},key);result={tasks,claimed};
    }catch{reason='生活额度记录不可验证，自动推进已暂停';tx.abort();}

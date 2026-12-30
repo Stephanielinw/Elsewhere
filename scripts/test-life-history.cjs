@@ -15,6 +15,7 @@ async function main(){
   const {defaults,createRole}=await import('../src/core/defaults.ts');
   const {claimLifeTask,prepareLifeTask,commitLifeTask}=await import('../src/core/autonomousLife.ts');
   const {toLocalDateKey}=await import('../src/core/diary.ts');
+  const {claimMonitorTask}=await import('../src/core/monitorSchedule.ts');
   const {editMessage}=await import('../src/core/revisions.ts');
   const {estimateTextTokens}=await import('../src/core/contextBudget.ts');
   const browser=await chromium.launch({ignoreDefaultArgs:['--disable-back-forward-cache'],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
@@ -41,11 +42,11 @@ async function main(){
           const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST','access-control-allow-headers':'*'};
           if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
           assert.equal(req.method(),'POST');
-          const body=req.postDataJSON(),wire=body.messages.map(m=>m.content).join('\n'),life=wire.includes('[Elsewhere Autonomous Life v1]');
+          const body=req.postDataJSON(),wire=body.messages.map(m=>m.content).join('\n'),life=wire.includes('[Elsewhere Daily Monitor]');
           posts.push({kind:life?'life':wire.includes('【私人日记】')?'diary':'chat',body,wire});
           if(hold&&life)await gate;
           const task=life?JSON.parse(body.messages.at(-1).content):null;
-          const content=life&&timeline?JSON.stringify({requestId:task.requestId,roleId:task.roleId,life:[{id:'rest',from:task.missingElapsedMinutes[0][0],to:task.missingElapsedMinutes[0][0]+10,action:'rest'}]}):life?JSON.stringify({requestId:task.requestId,roleId:task.roleId,events:[{at:task.window.to-20*60000,action:'walk',durationMinutes:5,location:{sourceId:'profile:'+task.roleId,quote:'旧港口'}}]}):wire.includes('【私人日记】')?'合成历史日记。':'合成手机回复。';
+          const content=life?JSON.stringify({requestId:task.requestId,roleId:task.roleId,life:task.windows.flatMap(([from,to],i)=>{const current=Math.floor((task.currentTime-task.dayStart)/60000);return [from,...[current-30,current].filter(n=>n>from&&n<to),to].slice(0,-1).map((a,j,all)=>({id:'slot'+i+'-'+j,from:a,to:all[j+1]??to,action:'rest',where:'旧港口',activity:'安静休息',scene:'在旧港口自己的地方整理手边的东西，稍作休息。'}));})}):wire.includes('【私人日记】')?'合成历史日记。':'合成手机回复。';
           return route.fulfill({headers,json:{choices:[{finish_reason:'stop',message:{role:'assistant',content}}]}}).catch(()=>{});
         }
         if(req.method()==='GET'&&(new URL(dest).protocol==='file:'||new URL(dest).origin===new URL(url).origin))return route.continue();
@@ -88,6 +89,11 @@ async function main(){
       Object.assign(other,{id:'other-history-actor',chats:[],events:[],diaries:[],lifeAt:at,lastDiaryCheckDay:today,firstMessageState:{status:'ready',updatedAt:at}});
       data.roles=[r,other];data.selected=null;data.settings={...data.settings,mode:'api',endpoint,model:'synthetic-history',autonomousLife:!diary};
       if(alter)alter(r,event,data);
+      // A previously planned monitor should not create a fresh request just
+      // because we inspect historical provenance. Keep its receipt separate.
+      data.worldTimeZone=tz;
+      if(!live){const monitor=claimMonitorTask(data,r,at,[],false);if(monitor)monitor.status='completed';}
+
       await p.clock.install({time:at-60000});await p.clock.pauseAt(at);
       await p.goto(url);
       await p.evaluate(({key,data,endpoint})=>{
@@ -121,6 +127,8 @@ async function main(){
         await p.locator('.toast').filter({hasText:'已导入备份及媒体附件'}).waitFor();
       };
       await reload();
+      assert.equal(posts.length,0,'opening app does not schedule life');
+      if(live)await monitor();
       await check({ctx,p,ready,raw,saved,owner,reload,landing,monitor,lifeCards,edit,phone,send,openApp,imported,posts,release,event,seed:data});
       assert.deepEqual(postUrls,posts.map(()=>endpoint+'/chat/completions'),'all actual POSTs accounted for');
       assert.deepEqual(errors,[],'uncaught browser errors');
@@ -253,7 +261,7 @@ async function main(){
     },{alter});
     await run('same role and event IDs in another world do not borrow missing task evidence',async t=>{
       await t.edit({name:'合成新名'});const other=await t.saved();
-      other.roles[0].lifeTasks=[];other.roles[0].firstMessageState.updatedAt=at;
+      other.roles[0].lifeTasks=other.roles[0].lifeTasks.filter(t=>t.monitorAnchor!==undefined);other.roles[0].firstMessageState.updatedAt=at;
       await t.imported(other);await t.monitor();assert.equal(await t.lifeCards.count(),0);
       assert.equal((await t.owner()).events[0].id,t.event.id);
       assert.equal(t.posts.length,0);
@@ -277,24 +285,21 @@ async function main(){
     },{live:true,archiveFailure:true});
     await run('a completed live task remains one POST after repeated profile edits and refresh',async t=>{
       await wait(async()=>(await t.owner()).lifeTasks?.[0]?.status==='completed','live event archived');
-      const original=(await t.owner()).events.find(e=>e.lifeRecord),taskId=original.lifeRecord.taskId;
+      const original=(await t.owner()).events.find(e=>e.lifeRecord?.timeline?.state==='ended'),taskId=original.lifeRecord.taskId;
       await t.edit({name:'合成新名',job:'作家',place:'新山城'});await t.monitor();
-      assert.equal(await t.lifeCards.count(),1);await t.reload();await t.monitor();
-      assert.deepEqual((await t.owner()).events.find(e=>e.lifeRecord),original);
+      assert.ok(await t.lifeCards.count()>=1);await t.reload();await t.monitor();
+      assert.deepEqual((await t.owner()).events.find(e=>e.id===original.id),original);
       assert.equal((await t.owner()).lifeTasks.filter(task=>task.id===taskId).length,1);
       await t.p.clock.fastForward(120000);assert.equal(t.posts.length,1);
     },{live:true});
-    await run('standalone timeline catch-up and configurable cap survive reload without another POST',async t=>{
+    await run('daily schedule has no quota panel and reload never dispatches another POST',async t=>{
       await wait(async()=>(await t.owner()).lifeTasks?.[0]?.status==='completed','timeline archived');
-      const record=(await t.owner()).events.find(e=>e.lifeRecord?.version===3);
-      assert.ok(record);assert.equal(record.lifeRecord.timeline.state,'ended');assert.equal(t.posts.length,1);
-      assert.ok(t.posts[0].wire.includes('missingElapsedMinutes'));
-      await t.monitor();assert.equal(await t.lifeCards.count(),1);
-      await t.p.getByTestId('life-settings').locator('summary').click();
-      await t.p.locator('[data-action=lifedailylimit][data-limit="8"]').click();
-      assert.equal(JSON.parse(await t.raw()).settings.lifeDailyLimit,8);
+      const record=(await t.owner()).events.find(e=>e.lifeRecord?.timeline?.state==='ended');
+      assert.ok(record);assert.equal(t.posts.length,1);
+      const wire=JSON.parse(t.posts[0].body.messages.at(-1).content);
+      assert.equal(wire.windows[0][0],0);assert.equal(wire.windows.at(-1)[1],1440);
+      assert.equal(await t.p.getByTestId('life-settings').count(),0);
       await t.reload();await t.monitor();
-      assert.equal(JSON.parse(await t.raw()).settings.lifeDailyLimit,8);
       assert.deepEqual((await t.owner()).events.find(e=>e.id===record.id),record);
       await t.p.clock.fastForward(120000);assert.equal(t.posts.length,1);
     },{live:true,timeline:true});

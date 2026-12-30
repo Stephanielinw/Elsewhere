@@ -1,6 +1,7 @@
 import {callLabel} from './phoneCall';
 import {worldDate,worldHour} from './worldClock';
-import {messageSourceIndex} from './messageProvenance';
+import {messageSourceIndex,roleScenes} from './messageProvenance';
+import {sceneMonitorSegments} from './sceneMonitor';
 import {uiIcon} from '../uiIcons';
 import type {
   ChatMessage,
@@ -376,7 +377,13 @@ export function buildGroundedDailyFootprints(role:RoleData,dateKey:string,nowTs=
   const sources=chat.filter(m=>m.id===f.source.id||m.id===f.contextSource?.id);
   items.push({id:'fp_relation_'+f.id,dateKey,timestamp:f.at,timeLabel:formatNaturalTimeLabel(f.at),icon:'heart',category:'interaction',title:'关系有了明确变化',summary:`与${userLabel}明确确认了「${f.value}」的关系。`,sourceMessageIds:sources.map(m=>m.id),sourceEventIds:[],rawTranscript:transcript(sources),origin:'grounded'});
  }
- for(const scene of facts.sceneBlocks){const messages=scene.messages.filter(m=>m.at<=cutoff);if(messages.length)items.push({id:'fp_scene_'+scene.id,dateKey,timestamp:messages.at(-1)!.at,timeLabel:formatNaturalTimeLabel(messages.at(-1)!.at),icon:'pin',category:'scene',title:'见面相处',summary:`${role.name}在「${scene.where}」与${userLabel}见面。`,where:scene.where,sourceMessageIds:messages.map(m=>m.id),sourceEventIds:[],rawTranscript:transcript(messages),origin:'grounded'});}
+ for(const block of facts.sceneBlocks){
+  const scene=roleScenes(role).find(s=>s.id===block.id);if(!scene)continue;
+  for(const segment of sceneMonitorSegments(role,scene,block.messages.filter(m=>m.at<=cutoff),cutoff)){
+   const messages=segment.messages,last=messages.at(-1)!;
+   items.push({id:segment.id,dateKey,timestamp:last.at,timeLabel:formatNaturalTimeLabel(last.at),icon:'pin',category:'scene',title:'见面相处',summary:'',where:segment.where,sourceMessageIds:messages.map(m=>m.id),sourceEventIds:[],rawTranscript:transcript(messages),origin:'grounded'});
+  }
+ }
  if(facts.focusEvents.length){const events=facts.focusEvents.filter(e=>e.at<=cutoff);if(events.length)items.push({id:'fp_focus_'+dateKey,dateKey,timestamp:events.at(-1)!.at,timeLabel:formatNaturalTimeLabel(events.at(-1)!.at),icon:'focus',category:'focus',title:'专注片刻',summary:`${role.name}留出了一段专注的时间。`,sourceEventIds:events.map(e=>e.id),sourceMessageIds:[],rawTranscript:events.map(e=>({speaker:'note',speakerLabel:'专注记录',text:e.title+'：'+e.detail,at:e.at})),origin:'grounded'});}
  for(const play of facts.playBlocks){const messages=[...play.messages,...play.intermissionMessages].filter(m=>m.at<=cutoff).sort((a,b)=>a.at-b.at);if(messages.length)items.push({id:'fp_play_'+play.id,dateKey,timestamp:messages.at(-1)!.at,timeLabel:formatNaturalTimeLabel(messages.at(-1)!.at),icon:'drama',category:'drama',title:'一段排演',summary:`${role.name}参与了《${play.title}》的排演；戏内经历不属于现实人生。`,sourceMessageIds:messages.map(m=>m.id),sourceEventIds:[],rawTranscript:transcript(messages),origin:'grounded'});}
  return {dateKey,updatedAt:nowTs,sourceSignature:JSON.stringify(items.map(i=>[i.id,i.timestamp,i.summary,i.sourceEventIds,i.sourceMessageIds])),items,calmDayNote:items.some(i=>i.category!=='interaction')?undefined:'没有已归档的独立生活记录；这不代表已经确认整天无事发生。'};

@@ -2,8 +2,13 @@ import {dateDayNumber} from './homeTasks';
 import type {LifeTask} from './autonomousLife';
 
 export const regularLifeReceiptId=(roleId:string,dateKey:string)=>'life:'+encodeURIComponent(roleId)+':'+dateKey;
-export function lifeReceiptIdentity(task:Pick<LifeTask,'id'|'roleId'|'dateKey'|'retryOf'>):boolean {
+export const monitorReceiptId=(roleId:string,dateKey:string,anchor:number,attempt:number)=>'monitor:'+encodeURIComponent(roleId)+':'+dateKey+':'+anchor+':'+attempt;
+export function lifeReceiptIdentity(task:Pick<LifeTask,'id'|'roleId'|'dateKey'|'retryOf'|'monitorAnchor'|'monitorAttempt'>):boolean {
  if(dateDayNumber(task.dateKey)===null)return false;
+ if(task.monitorAnchor!==undefined||task.monitorAttempt!==undefined){
+  const a=task.monitorAnchor,n=task.monitorAttempt;
+  return Number.isSafeInteger(a)&&a!>=0&&Number.isSafeInteger(n)&&n!>=1&&n!<=100&&task.retryOf===undefined&&task.id===monitorReceiptId(task.roleId,task.dateKey,a!,n!);
+ }
  if(task.retryOf===undefined)return task.id===regularLifeReceiptId(task.roleId,task.dateKey);
  if(typeof task.retryOf!=='string'||task.id!==task.retryOf+':retry')return false;
  const originalDate=task.retryOf.slice(-10);

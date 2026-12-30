@@ -33,6 +33,7 @@ export interface ChatMessage {
   callTurn?:PhoneCallTurn;
   privateThought?:ThoughtRecord;
   sceneReply?:SceneReplyTicket;
+  sceneMonitor?:import('./sceneMonitor').SceneMonitorSnapshot;
   id: string;
   speaker: 'me' | 'char' | 'note';
   text: string;

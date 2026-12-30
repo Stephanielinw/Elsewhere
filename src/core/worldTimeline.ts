@@ -1,11 +1,12 @@
 import {callSpans} from './phoneCall';
-import {appointmentOverlaps} from './encounter';
+import {appointmentOverlaps,appointmentReservation} from './encounter';
 import type {ApiSettings,AppData,ChatMessage,EventRecord,RoleData} from './types';
 import {validWorldZone,worldDate,worldDay} from './worldClock';
 import {completionLimit} from './outputBudget';
 import {estimateTextTokens} from './contextBudget';
 import {collectRoleLife,lifeSourcesValid,splitPersonalReply,type PersonalSource} from './roleLife';
 import {lifePlanShape,lifeStageOccupied,stageIntervals,lifeOverruledByMeeting} from './lifeExecution';
+import {lifeReceiptIdentity} from './lifeReceipt';
 import {phoneMessagesAt,scenePlaceAt} from './messageProvenance';
 
 const minute=60_000;
@@ -20,6 +21,7 @@ export interface TimelineEntry {
 }
 export interface TimelineTicket {
  id:string;roleId:string;zone:string;at:number;start:number;end:number;cutoff:number;gaps:Span[];historyStart?:number;
+ monitor?:{windows:Span[]};
  profile:PersonalSource;life:boolean;mode:'chat'|'diary'|'thought'|'life';
 }
 interface Aux {
@@ -71,11 +73,11 @@ function missingSpans(from:number,to:number,occupied:Span[]):Span[] {
  return gaps;
 }
 
-export function prepareTimeline(data:AppData,r:RoleData,at:number,id:string,mode:TimelineTicket['mode'],dateKey?:string,through=Infinity) {
+export function prepareTimeline(data:AppData,r:RoleData,at:number,id:string,mode:TimelineTicket['mode'],dateKey?:string,through=Infinity,includeLife=true) {
  const zone=data.worldTimeZone,limit=completionLimit(data.settings,mode==='diary'?'diary':'chat');
  if(!validWorldZone(zone)||mode!=='life'&&!Object.keys(limit).length)return;
  const {startMs:start,endMs}=worldDay(dateKey||worldDate(at,zone),zone);
- const end=endMs+1,cutoff=Math.min(end,at,through),life=mode!=='thought'&&data.settings.autonomousLife!==false;
+ const end=endMs+1,cutoff=Math.min(end,at,through),life=includeLife&&mode!=='thought'&&data.settings.autonomousLife!==false;
  if(mode==='diary'&&!life)return;
  const occupied=life?recordedSpans(r,cutoff):[];
  const previousStart=life&&(mode==='chat'||mode==='life')?worldDay(worldDate(start-1,zone),zone).startMs:start;
@@ -128,6 +130,16 @@ export function timelinePayload(payload:string|undefined):Aux|undefined {
  try{const value=JSON.parse(payload||'null');return value&&typeof value==='object'&&!Array.isArray(value)?value:undefined;}catch{return;}
 }
 
+export function monitorTimelineTicket(data:AppData,r:RoleData,at:number,id:string,floor:number,blocked:Span[]):TimelineTicket {
+ const zone=validWorldZone(data.worldTimeZone)?data.worldTimeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',{startMs:start,endMs}=worldDay(worldDate(at,zone),zone),end=endMs+1;
+ const protectedSpans=[...recordedSpans(r,at),...blocked,...r.events.filter(e=>e.lifeRecord?.timeline?.state==='pending').map(e=>[e.at,e.lifeRecord!.until] as Span)];
+ const appointment=appointmentReservation(r,at);if(appointment)protectedSpans.push([appointment.from,appointment.to]);
+ const windows=missingSpans(Math.max(start,floor),end,protectedSpans).flatMap(([a,b])=>{
+  const from=Math.ceil((a-start)/minute),to=Math.floor((b-start)/minute);return from<to?[[from,to] as Span]:[];
+ });
+ return {id,roleId:r.id,zone,at,start,end,cutoff:at,gaps:windows,profile:{kind:'profile',id:r.id,at,version:profileValue(r)},life:true,mode:'life',monitor:{windows}};
+}
+
 function bound(payload:Aux|undefined,roleId:string,id:string):payload is Aux {
  return !!payload&&payload.roleId===roleId&&payload.requestId===id;
 }
@@ -171,30 +183,34 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
  for(const item of candidates){
   const key=item?.id,action=item?.action,from=ticket.start+item?.from*minute,to=ticket.start+item?.to*minute;
   const where=safePhrase(item?.where,70),destination=safePhrase(item?.destination,70);
-  const duration=to-from,elapsed=to<=ticket.cutoff,active=from<=ticket.cutoff&&to>at&&ticket.cutoff===ticket.at;
-  const future=from>ticket.cutoff&&from>=at&&ticket.at<ticket.end;
+  const clock=ticket.monitor?at:ticket.cutoff;
+  const duration=to-from,elapsed=to<=clock,active=from<=clock&&to>at&&ticket.cutoff===ticket.at;
+  const future=from>clock&&from>=at&&ticket.at<ticket.end;
   const pastEnd=Math.min(item?.to,Math.floor((ticket.cutoff-ticket.start)/minute));
   const hasPast=from<ticket.cutoff&&pastEnd>item?.from;
-  const inGap=!hasPast||ticket.gaps.some(([a,b])=>item.from>=a&&pastEnd<=b);
-  const previous=latestPlace(r,from);
-  const validDestination=action==='travel'&&where&&destination&&where!==destination&&duration>=15*minute&&knownPlace(r,where)&&knownPlace(r,destination);
-  const hasUnsupportedLocation=item?.where!==undefined&&!where||where&&!knownPlace(r,where);
+  const inGap=ticket.monitor?ticket.monitor.windows.some(([a,b])=>item.from>=a&&item.to<=b):!hasPast||ticket.gaps.some(([a,b])=>item.from>=a&&pastEnd<=b);
+  const prior=ticket.monitor?[...accepted.values()].at(-1):undefined;
+  const previous=prior?.lifeRecord?.timeline?.destination||prior?.where||latestPlace(r,from);
+  const plannedPlace=(place:string)=>ticket.monitor?!/用户所在|玩家所在|对方所在|实时GPS|经纬度|定位坐标/i.test(place):knownPlace(r,place);
+  const validDestination=action==='travel'&&where&&destination&&where!==destination&&duration>=15*minute&&plannedPlace(where)&&plannedPlace(destination);
+  const hasUnsupportedLocation=item?.where!==undefined&&!where||where&&!plannedPlace(where);
   const contradicts=active&&declaredAction&&action!==declaredAction||elapsed&&/我(?:早上|上午|中午|下午|晚上|刚才|之前)[^。！？\n]{0,24}(?:在|去|喝|吃|工作|休息|买|见)/.test(publicText)||active&&where&&claimsPlaces.some(place=>place!==where&&publicText.includes(place))||
    active&&where&&/我(?:现在|正在|就在|在)[^。！？\n]{1,28}(?:馆|店|家|公司|医院|车站|机场|公园)/.test(publicText)&&!publicText.includes(where);
   if(typeof key!=='string'||!/^[a-zA-Z0-9_-]{1,24}$/.test(key)||accepted.has(key)||!isAction(action)||
    !Number.isInteger(item.from)||!Number.isInteger(item.to)||from<historyStart||from>=ticket.end||
-   to>(elapsed?ticket.end:Math.max(ticket.end,ticket.at+12*3600000))||duration<minute||duration>26*3600000||
-   (!elapsed&&!active&&!future)||!inGap||overlaps(from,to,occupied)||future&&planned>=2||
+   to>(ticket.monitor||elapsed?ticket.end:Math.max(ticket.end,ticket.at+12*3600000))||duration<minute||duration>26*3600000||
+   (!elapsed&&!active&&!future)||!inGap||overlaps(from,to,occupied)||future&&!ticket.monitor&&planned>=2||
    hasUnsupportedLocation||appointmentOverlaps(r,at,from,to)||where&&previous&&where!==previous||action==='travel'&&!validDestination||action!=='travel'&&item.destination!==undefined||
    ancient&&(action==='drink'||[where,destination].some(place=>place?.endsWith('咖啡馆')))||contradicts){
    result.rejected++;continue;
   }
   const [title,verb]=actions[action],id=eventId(r.id,ticket.id,key);
   const activity=safePhrase(item.activity,18),scene=safePhrase(item.scene,90);
-  const state=elapsed?'ended':future?'pending':'running';
-  const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:from,where,source:'timeline:'+ticket.id,status:'active',
-   knownBy:[r.id],...(state!=='pending'?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],
-    timeline:{requestId:ticket.id,key,generatedAt:at,state,from,to,destination,...(activity?{activity}:{}),...(scene?{scene}:{})}}};
+  const state=elapsed?(ticket.monitor&&from<at-6*3600000?'expired':'ended'):future?'pending':'running';
+  const observedFrom=ticket.monitor&&state==='running'&&from<at-6*3600000?at:from;
+  const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:observedFrom,where,source:'timeline:'+ticket.id,status:'active',
+   knownBy:[r.id],...(['ended','running'].includes(state)?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],
+    timeline:{requestId:ticket.id,key,generatedAt:at,state,from:observedFrom,to,destination,...(activity?{activity}:{}),...(scene?{scene}:{})}}};
   occupied.push([from,to]);r.events.push(e);accepted.set(key,e);
   if(future)planned++;
  }
@@ -203,9 +219,13 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
 
 export function timelineEvidence(r:RoleData,e:EventRecord,at:number):boolean {
  const record=e.lifeRecord,t=record?.timeline;
+ if(record?.version===3&&typeof record.taskId==='string'&&record.taskId.startsWith('monitor:')){
+  const rows=(Array.isArray(r.lifeTasks)?r.lifeTasks:[]).filter(task=>task?.id===record.taskId),task=rows[0];
+  if(rows.length!==1||!task||task.status!=='completed'||task.roleId!==r.id||!lifeReceiptIdentity(task)||!Array.isArray(task.eventIds)||!task.eventIds.includes(e.id))return false;
+ }
  if(record?.version!==3||!t||typeof t.requestId!=='string'||!t.requestId||t.requestId.length>120||
   typeof t.key!=='string'||!/^[a-zA-Z0-9_-]{1,24}$/.test(t.key)||!isAction(record.action)||record.roleId!==r.id||t.requestId!==record.taskId||e.source!=='timeline:'+t.requestId||
-  e.id!==eventId(r.id,t.requestId,t.key)||e.kind!=='life'||e.lifeEvidence!=='confirmed'||e.status!=='active'||!e.knownBy?.includes(r.id)||lifeOverruledByMeeting(r,t.generatedAt,t.from,t.to,at)||
+  e.id!==eventId(r.id,t.requestId,t.key)||e.kind!=='life'||e.lifeEvidence!=='confirmed'||e.status!=='active'||!e.knownBy?.includes(r.id)||lifeOverruledByMeeting(r,t.generatedAt,t.from,record.until,at)||
   ![e.at,t.from,t.to,t.generatedAt,record.until].every(Number.isFinite)||e.at!==t.from||e.at>at||record.until<=e.at||record.until>t.to||
   t.to-t.from>26*3600000||!['running','ended','interrupted'].includes(t.state)||e.title!==actions[record.action][0]||e.detail!=='我'+actions[record.action][1]+'。'||
   record.sources?.length!==1||record.sources[0]?.kind!=='profile'||record.sources[0].id!==r.id||!Number.isFinite(record.sources[0].at)||record.sources[0].at>t.generatedAt||r.events.filter(item=>item.id===e.id).length!==1)return false;
@@ -224,7 +244,7 @@ export function timelineState(r:RoleData,at:number) {
  const current=r.events.find(e=>e.lifeRecord?.timeline?.state==='running'&&e.lifeRecord.timeline.generatedAt<=at&&e.lifeRecord.until>at&&timelineEvidence(r,e,at)&&
   lifeSourcesValid(r,e.lifeRecord.sources,at));
  if(!current)return;
- return {kind:'life' as const,label:current.title,where:current.lifeRecord!.action==='travel'?'途中':current.where||'',at:current.at,until:current.lifeRecord!.until,sourceId:current.id};
+ return {kind:'life' as const,label:timelineMonitorNarrative(current).title,where:current.lifeRecord!.action==='travel'?'途中':current.where||'',at:current.at,until:current.lifeRecord!.until,sourceId:current.id};
 }
 
 export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Span[]=[]):boolean {
@@ -234,6 +254,7 @@ export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Spa
  for(const e of active){
   const rec=e.lifeRecord!,t=rec.timeline;
   if(!t||!['running','pending'].includes(t.state))continue;
+  if(r.scene&&t.state==='pending'&&t.to>r.scene.startedAt){t.state='expired';changed=true;continue;}
   const legacyRunning=overlaps(t.from,Math.min(t.to,at+1),legacy);
   const conflicts=[...occupancy(r,at+1),...blocked].filter(([from,to])=>from<Math.min(t.to,at+1)&&to>t.from);
   const occupied=!allowed||legacyRunning||lifeOverruledByMeeting(r,t.generatedAt,t.from,t.to,at)||lifeStageOccupied(r)||conflicts.length>0||appointmentOverlaps(r,at,t.from,t.to);
@@ -243,7 +264,12 @@ export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Spa
     const interruptedAt=Math.max(e.at,Math.min(at,rec.until,...conflicts.map(span=>span[0])));
     t.state=interruptedAt<=e.at?'expired':'interrupted';rec.until=interruptedAt;changed=true;
    }else if(at>=rec.until){t.state='ended';changed=true;}
-  }else if(at>=t.to||!valid){t.state='expired';changed=true;}
+  }else if(at>=t.to||!valid){
+   const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:'),previous=latestPlace(r,t.from);
+   if(monitor&&valid&&!occupied&&at>=t.to&&t.from>=at-6*3600000&&(!e.where||!previous||e.where===previous)){
+    t.state='ended';e.lifeEvidence='confirmed';changed=true;
+   }else {t.state='expired';changed=true;}
+  }
   else if(at>=t.from&&!occupied&&!timelineState(r,at)){
    const previous=latestPlace(r,at);
    if(e.where&&previous&&e.where!==previous)continue;

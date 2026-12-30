@@ -1,13 +1,14 @@
 import {callSpans} from './phoneCall';
 import {appointmentOverlaps,appointmentReservation} from './encounter';
 import type {ApiSettings,AppData,ChatMessage,EventRecord,RoleData} from './types';
-import {validWorldZone,worldDate,worldDay} from './worldClock';
+import {validWorldZone,worldDate,worldDay,worldHour} from './worldClock';
 import {completionLimit} from './outputBudget';
 import {estimateTextTokens} from './contextBudget';
 import {collectRoleLife,lifeSourcesValid,splitPersonalReply,type PersonalSource} from './roleLife';
 import {lifePlanShape,lifeStageOccupied,stageIntervals,lifeOverruledByMeeting} from './lifeExecution';
 import {lifeReceiptIdentity} from './lifeReceipt';
 import {phoneMessagesAt,scenePlaceAt} from './messageProvenance';
+import {monitorPaper} from './monitorPaper';
 
 const minute=60_000;
 const actions={sleep:['睡觉','睡觉休息'],rest:['休息','休息了一会'],work:['工作','做自己的日常工作'],eat:['吃饭','吃了一餐'],drink:['喝咖啡','喝咖啡'],walk:['散步','散步'],read:['阅读','阅读'],shop:['购买日用品','买了日用品'],social:['闲聊','和在场的熟人或工作人员闲聊'],travel:['途中','在当地移动']} as const;
@@ -179,7 +180,7 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
  const ancient=/古希腊|古罗马|先秦|上古|伊萨卡|Ithaca|Telemachus/i.test([r.name,r.place,r.profile,r.canonNotes].join(' '))&&
   !/现代|当代|赛博|modern|contemporary|cyber/i.test([r.place,r.profile,r.canonNotes].join(' '));
  const candidates=[...payload.life].sort((a,b)=>Number(a?.from)-Number(b?.from));
- let planned=0;
+ let planned=0,paperCount=0;
  for(const item of candidates){
   const key=item?.id,action=item?.action,from=ticket.start+item?.from*minute,to=ticket.start+item?.to*minute;
   const where=safePhrase(item?.where,70),destination=safePhrase(item?.destination,70);
@@ -213,8 +214,10 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
   const activity=safePhrase(item.activity,18),scene=safePhrase(item.scene,90);
   const state=elapsed?(ticket.monitor&&from<at-6*3600000?'expired':'ended'):future?'pending':'running';
   const observedFrom=ticket.monitor&&state==='running'&&from<at-6*3600000?at:from;
+  const paper=monitor&&paperCount<3?monitorPaper(item.paper,r,{action,activity,scene,where,timeLabel:worldDate(from,ticket.zone)+' · '+worldHour(from,ticket.zone).split(' ')[0]}):undefined;
+  if(paper)paperCount++;
   const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:observedFrom,where,source:'timeline:'+ticket.id,status:'active',
-   knownBy:[r.id],...(['ended','running'].includes(state)?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],
+   knownBy:[r.id],...(['ended','running'].includes(state)?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],...(paper?{artifact:paper}:{}),
     timeline:{requestId:ticket.id,key,generatedAt:at,state,from:observedFrom,to,destination,...(activity?{activity}:{}),...(scene?{scene}:{})}}};
   occupied.push([from,to]);r.events.push(e);accepted.set(key,e);
   if(future)planned++;

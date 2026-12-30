@@ -78,3 +78,5 @@ test('chat tool drawer verifies six-item pages and native touch without model ca
   assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='chat-tool-pages'),
     [['chat-tool-pages','fixture-pages',2,0]]);
 });
+
+test('monitor paper is tested on the frozen Pages build with no extra calls',()=>{assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='monitor-paper'),[['monitor-paper','fixture-pages',3,3]]);});

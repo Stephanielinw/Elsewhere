@@ -318,6 +318,13 @@ export interface FootprintArtifactItem {
 }
 
 export interface FootprintArtifact {
+  format?: 'keepsake-v1';
+  subtotalAmount?: string;
+  taxAmount?: string;
+  showtime?: string;
+  venueDetail?: string;
+  seat?: string;
+  ticketType?: string;
   kind: FootprintArtifactType;
   paperStyle: FootprintPaperStyle;
   header: string;

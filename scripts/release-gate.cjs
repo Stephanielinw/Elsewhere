@@ -104,6 +104,7 @@ function releaseSuites(pages, offline) {
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
     ['monitor-alignment',pages,3,5],
+    ['monitor-paper',pages,3,3],
     ['phone-calls',pages,3,5],
     ['bilingual-chat',pages,1,1],
     ['chat-photos',pages,1,2],

@@ -3,6 +3,7 @@ import {worldDate,worldHour} from './worldClock';
 import {messageSourceIndex,roleScenes} from './messageProvenance';
 import {sceneMonitorSegments} from './sceneMonitor';
 import {uiIcon} from '../uiIcons';
+import {monitorPaper} from './monitorPaper';
 import type {
   ChatMessage,
   DailyFootprintItem,
@@ -237,10 +238,30 @@ export function validateAndSanitizeArtifact(
   };
 }
 
+function renderKeepsake(artifact:FootprintArtifact):string {
+ const esc=escHtml;
+ const money=(n?:string)=>esc(({USD:'$',GBP:'£',EUR:'€',CNY:'¥',JPY:'¥'} as Record<string,string>)[artifact.currency||'']||((artifact.currency?.length===3?artifact.currency+' ':artifact.currency)||''))+esc(n||'');
+ const chinese=/[\u3400-\u9fff]/.test(artifact.header+(artifact.subheader||''));
+ const label=(en:string,zh:string)=>chinese?zh:en;
+ const wrap=(body:string)=>`<div class="fp-artifact-card fp-keepsake fp-artifact-${esc(artifact.kind)} fp-paper-${esc(artifact.paperStyle)}" data-artifact-kind="${esc(artifact.kind)}" data-paper-style="${esc(artifact.paperStyle)}">${body}</div>`;
+ const barcode='<div class="fp-paper-barcode" aria-hidden="true"></div>';
+ if(artifact.kind==='receipt'){
+  const row=(left:string,right:string,cls='')=>`<div class="fp-paper-line ${cls}"><span>${left}</span><span>${right}</span></div>`;
+  return wrap(`<div class="fp-receipt-brand">${esc(artifact.header)}</div><div class="fp-receipt-small">${esc(artifact.subheader||'')}<br>${esc(artifact.timeLabel||'')}</div><div class="fp-paper-rule"></div>${(artifact.items||[]).map(item=>row(esc(item.qty)+' &nbsp; '+esc(item.name),esc(item.price))).join('')}<div class="fp-paper-rule"></div>${row(label('SUBTOTAL','小计'),money(artifact.subtotalAmount))}${row(label('TAX','税费'),money(artifact.taxAmount))}${row(label('TOTAL','合计'),money(artifact.totalAmount),'fp-paper-strong')}<div class="fp-paper-rule"></div><div class="fp-receipt-small">${esc(artifact.footerNote||'')}</div>${barcode}<div class="fp-receipt-small">${esc(artifact.serialNo||'')}</div>`);
+ }
+ if(artifact.kind==='ticket'){
+  const field=(title:string,value?:string)=>value?`<div><span>${title}</span><strong>${esc(value)}</strong></div>`:'';
+  return wrap(`<div class="fp-ticket-band"><span>${esc(artifact.header)}</span><span>${esc(artifact.ticketType||label('ADMIT ONE','入场凭证'))}</span></div><div class="fp-ticket-body"><div class="fp-ticket-film">${esc(artifact.subheader)}</div><div class="fp-ticket-grid">${field(label('DATE','日期'),artifact.timeLabel?.split(' · ')[0])}${field(label('SHOWTIME','场次'),artifact.showtime)}${field(label('VENUE','影厅 / 站台'),artifact.venueDetail)}${field(label('ROW / SEAT','排 / 座'),artifact.seat)}</div></div><div class="fp-ticket-stub"><span>${artifact.totalAmount?money(artifact.totalAmount):''}<br>${esc(artifact.serialNo||artifact.showtime||'')}</span>${barcode}</div>`);
+ }
+ const items=(artifact.items||[]).map(i=>`<div class="fp-paper-note-line ${i.checked===true?'fp-paper-checked':''}">${typeof i.checked==='boolean'?(i.checked?'✓ ':'□ '):''}${esc(i.name)}${i.note?`<small>${esc(i.note)}</small>`:''}</div>`).join('');
+ return wrap(`<div class="fp-note-date">${esc(artifact.timeLabel||'')}</div><strong class="fp-note-title">${esc(artifact.header)}</strong>${artifact.subheader?`<div class="fp-note-date">${esc(artifact.subheader)}</div>`:''}${items}${artifact.bodyText?`<div class="fp-paper-note-body">${esc(artifact.bodyText).replace(/\n/g,'<br>')}</div>`:''}${artifact.footerNote?`<div class="fp-note-sign">${esc(artifact.footerNote)}</div>`:''}`);
+}
+
 /**
  * Safely renders a validated FootprintArtifact into HTML without ever injecting raw HTML snippets.
  */
 export function renderSafeFootprintArtifact(artifact: FootprintArtifact): string {
+  if(artifact.format==='keepsake-v1')return renderKeepsake(artifact);
   const kindClass = `fp-artifact-${escHtml(artifact.kind)}`;
   const paperClass = `fp-paper-${escHtml(artifact.paperStyle)}`;
 
@@ -323,8 +344,9 @@ export function artifactForLifeEvent(role:RoleData,event:EventRecord,at:number):
  let raw:FootprintArtifact|undefined;
  if(event.lifeRecord?.version===3){
   const record=event.lifeRecord;
-  if(record.timeline?.state!=='ended'||!['shop','travel'].includes(record.action))return null;
-  raw={kind:record.action==='shop'?'receipt':'ticket',paperStyle:record.action==='shop'?'thermal':'ticket',header:event.title,bodyText:event.detail,groundedInEventIds:[event.id]};
+  if(record.timeline?.state!=='ended'||record.until>at||record.artifact?.format!=='keepsake-v1')return null;
+  const paper=monitorPaper(record.artifact,role,{action:record.action,activity:record.timeline.activity,scene:record.timeline.scene,where:event.where});
+  return paper?{...paper,groundedInEventIds:[event.id]}:null;
  }else if(event.lifeRecord?.version===2){
   const step=role.lifePlans?.find(p=>p.id===event.lifeRecord!.planId)?.intents.find(s=>s.id===event.lifeRecord!.stepId);
   if(!step?.artifact)return null;

@@ -43,7 +43,7 @@ export function syncRoleExperiences(r:RoleData,at:number):void{
 export function publicUserText(m:ChatMessage):boolean{return !!m.sourceMessageId||/^(?:我(?:说|回答|问|告诉你)[：:]?\s*[「“"]|[「“"]).+[」”"]\s*[。.!！?？]?$/.test(m.text)&&!/(?:心想|心里|默念|梦|假如|如果|假装|台词)/.test(m.text);}
 /** User-authored, already-performed physical actions are public to the meeting.
  * Never turn an intention, private thought or hypothetical into a witnessed fact. */
-function publicSceneAction(m:ChatMessage):boolean {
+export function publicSceneAction(m:ChatMessage):boolean {
  if(m.speaker!=='me'||typeof m.text!=='string')return false;
  const words=m.text.trim();
  if(!words||words.length>280||/(?:心想|心里|内心|默念|梦里|梦见|做梦|如果|假如|假装|台词|剧本|转述|幻想|想象)/.test(words))return false;

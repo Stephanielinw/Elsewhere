@@ -115,6 +115,7 @@ function releaseSuites(pages, offline) {
     ['relevant-recall',pages,1,5],
     ['world-tools',pages,1,5],
     ['nine-avatar',pages,2,0],
+    ['episode-archive',pages,3,5],
   ];
 }
 

@@ -68,3 +68,8 @@ test('the frozen Pages build must verify independent world tools with no implici
   assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='world-tools'),
     [['world-tools','fixture-pages',1,5]]);
 });
+
+test('episode archive verifies source recall, explicit imports and failure retry', () => {
+  assert.deepEqual(releaseSuites('fixture-pages','fixture-standalone').filter(([name])=>name==='episode-archive'),
+    [['episode-archive','fixture-pages',3,5]]);
+});

@@ -1,3 +1,4 @@
+import {archiveRecall} from './episodeArchive';
 import {authoredMemoryPrompt} from './relationshipStart';
 import type {RecallQuery} from './relevantRecall';
 import {callLabel,currentCall} from './phoneCall';
@@ -31,5 +32,5 @@ export function readRoleMemory(r:RoleData,at:number,query='',options:EpisodeOpti
   experienceIds:roleEpisodes(r,at).map(e=>e.id),privateText:personalContext(r,at,{query})};
 }
 export function roleMemoryText(r:RoleData,at:number,query='',options:EpisodeOptions&{includeEpisodes?:boolean;includePrivate?:boolean;includeCurrent?:boolean;includeAuthored?:boolean;authoredOpening?:boolean}={},view=readRoleMemory(r,at,query,options)){
- return `[角色级四层记忆 · ${r.id}]\n当前身份：${r.name}；${r.job}。当前关系：${view.relationship}。\n${options.includeCurrent===false?'':`当前状态：${view.state.kind==='recent'?'当前活动和地点未确认。'+view.state.label+'；'+view.state.where:view.state.label+'；'+view.state.where+(view.state.kind==='life'?'；开始 '+new Date(view.state.at).toISOString():'')}。\n未完事项（计划不是已发生事实）：${view.pending.map(p=>p.text).join('；')||'没有可验证的明确计划'}。\n`}现实经历与表演经历保持各自语境；结束见面不推断谁离开，角色主张不是外部事实证实。\n${options.includeAuthored===false?'':authoredMemoryPrompt(r,query,options.authoredOpening)}\n${options.includeEpisodes===false?'':view.episodes.facts.map(f=>f.text).join('\n')}\n${options.includePrivate===false?'':view.privateText}`;
+ return `[角色级四层记忆 · ${r.id}]\n当前身份：${r.name}；${r.job}。当前关系：${view.relationship}。\n${options.includeCurrent===false?'':`当前状态：${view.state.kind==='recent'?'当前活动和地点未确认。'+view.state.label+'；'+view.state.where:view.state.label+'；'+view.state.where+(view.state.kind==='life'?'；开始 '+new Date(view.state.at).toISOString():'')}。\n未完事项（计划不是已发生事实）：${view.pending.map(p=>p.text).join('；')||'没有可验证的明确计划'}。\n`}现实经历与表演经历保持各自语境；结束见面不推断谁离开，角色主张不是外部事实证实。\n${options.includeAuthored===false?'':authoredMemoryPrompt(r,query,options.authoredOpening)}\n${options.includeEpisodes===false?'':[archiveRecall(r,at,query,options),...view.episodes.facts.map(f=>f.text)].filter(Boolean).join('\n')}\n${options.includePrivate===false?'':view.privateText}`;
 }

@@ -92,7 +92,7 @@ const server=http.createServer((req,res)=>{
    await t.page.getByRole('button',{name:'重试整理',exact:true}).click();
    await t.page.getByText('刚收到你的消息。',{exact:true}).first().waitFor();
    assert.deepEqual(t.requests.map(x=>x.history),[true,true,false]);
-   const r=await t.saved();assert.equal(r.activation,undefined);assert.equal(r.importedHistory[0].keywords[0],'白塔旧书店');
+   const r=await t.saved();assert.equal(r.activation,undefined);assert.equal(r.importedHistory[0].keywords[0],'白塔旧书店');assert.equal(r.creationHistoryOriginals.length,2);assert.ok(r.creationHistoryOriginals.some(x=>x.text==='白塔那天下雨'));
    assert.match(t.requests[2].plain,/白塔旧书店/);
    for(const x of t.requests)assert.doesNotMatch(x.plain,/SECRET|private-image|不属于这个角色|旧角色历史仍在/);
    assert.equal(r.chats.some(x=>x.text.includes('下雨')),false);

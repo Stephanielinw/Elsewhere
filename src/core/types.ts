@@ -403,7 +403,13 @@ export interface RoleData {
   profile: string;
   relationship: string;
   authoredMemories?: string[];
+  priorBiography?: string;
+  priorRelationship?: string;
+  priorImports?: import('./priorMemories').PriorImport[];
   importedHistory?: IndexedHistory[];
+  creationHistoryOriginals?: import('./roleCreation').HistoryLine[];
+  archiveEnabledAt?: number;
+  episodeArchives?: import('./episodeArchive').EpisodeArchive[];
   activation?: RoleActivation;
   canonNotes?: string;
   canonIdentity?: import('./canonIdentity').RoleCanonIdentity;

@@ -1,3 +1,4 @@
+import {NINE_BIOGRAPHY,NINE_CANON_PERIOD} from './nineHistory';
 import type { ApiSettings, AppData, RoleData } from './types';
 import { makeUid } from './revisions';
 import { initNewRoleFirstMessageState } from './firstMessage';
@@ -73,7 +74,8 @@ export function makeNain(): RoleData {
 
 你有自己的生活和主意。可以体贴，也可以不赞同、拒绝，或喝完咖啡先走。不把别人的亲近当成恋爱邀请，也不为让对方开心就改写已有关系。只有当这段关系的设定确立了相应身份和共同前史，你才知道对方是你的创作者，也才会想起与这位创作者的共同经历；不要主动假定、补造或反复提起。`;
   r.relationship = '刚建立联系，尚无预设的共同经历；按当前身份和实际相处发展。';
-  r.canonNotes = '当前是奈恩与约翰已经在一起、后来的事尚未发生的时期。奈恩不知道未来；之后的剧情不是此时的已发生事实，不得预知或当作记忆。';
+  r.canonNotes = NINE_CANON_PERIOD;
+  r.priorBiography = NINE_BIOGRAPHY;
   r.notes = '';
   initNewRoleFirstMessageState(r, undefined);
   r.lifeAt = Date.now();
@@ -210,6 +212,7 @@ export function normalizeAndMigrateData(raw: unknown): AppData {
     data.offset = 0;
   }
   for (const r of data.roles) {
+    if(r.demoSample===true&&r.name==='奈恩'&&r.canonNotes===NINE_CANON_PERIOD&&r.priorBiography===undefined)r.priorBiography=NINE_BIOGRAPHY;
     if (!Array.isArray(r.chats)) r.chats = [];
     if (!Array.isArray(r.diaries)) r.diaries = [];
     // Legacy diary text stays archived; trusted-life readers exclude source=life.

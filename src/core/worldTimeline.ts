@@ -15,6 +15,8 @@ type Span=[number,number];
 export interface TimelineEntry {
  requestId:string;key:string;generatedAt:number;state:'pending'|'running'|'ended'|'interrupted'|'expired';
  from:number;to:number;destination?:string;
+ /** Optional low-impact narrative for the monitor, not a new shared-memory fact. */
+ activity?:string;scene?:string;
 }
 export interface TimelineTicket {
  id:string;roleId:string;zone:string;at:number;start:number;end:number;cutoff:number;gaps:Span[];historyStart?:number;
@@ -92,10 +94,10 @@ export function prepareTimeline(data:AppData,r:RoleData,at:number,id:string,mode
  const rules=mode==='diary'?
   '可用独立一行 [[life:候选id]] 引用本次已结束活动。若同时附上 life 字段，其余段落只能写 [[reflection]] 我觉得/我希望… 的主观感受。禁止在自由正文复述候选，禁止引用未来或进行中活动。':
   '正文仍使用原有气泡分隔。thought 是整轮第一人称虚构内心独白。thoughts 可给气泡提供独立独白，每项用零基 index、原正文内唯一 anchor 和 text。玩家读心不改变角色或玩家角色的知情范围。不要输出分析或隐藏推理。';
- const fields=JSON.stringify({requestId:id,roleId:r.id,...(life?{life:[{id:'a',from:0,to:60,action:'sleep',where:'可选地点'}]}:{}),...(mode!=='diary'?{thought:'我当时的想法',thoughts:[{index:0,anchor:'正文原句',text:'我当时的想法'}]}:{})});
+ const fields=JSON.stringify({requestId:id,roleId:r.id,...(life?{life:[{id:'a',from:0,to:60,action:'sleep',where:'可选地点',activity:'具体活动',scene:'约50字生活描写'}]}:{}),...(mode!=='diary'?{thought:'我当时的想法',thoughts:[{index:0,anchor:'正文原句',text:'我当时的想法'}]}:{})});
  const facts=mode==='thought'?'':JSON.stringify({worldTimeZone:zone,dayStart:start,cutoff,end,missingElapsedMinutes:gaps,knownRegion:r.place,current:present?.label,location:present?.where});
  const instruction=`[Elsewhere Timeline] 保持主要回复完整，把附带字段合并到已有 elsewhere_private_state JSON（标签拼写沿用上文）或在正文后附加 <elsewhere_private_state>${fields}</elsewhere_private_state>。只用 roleId、requestId 和给出的字段。心声不是对白。 ${rules}
-${life?'生活按 dayStart 起算的实际分钟 from/to 划连续区间。只补给出的缺口；负数在上一世界日。一个区间可跨午夜和多个小时；至多两个未来安排。动作 sleep/rest/work/eat/drink/walk/read/shop/social/travel。地点参考已有地区和当前位置，移动用 travel 加 destination。只创造低影响日常，不伪造玩家参与、重要承诺、关系、大额财产或他人的重要决定。正文不要声称候选活动已发生，避免与当前状态冲突。无把握留空。':''}
+${life?'生活按 dayStart 起算的实际分钟 from/to 划连续区间。只补给出的缺口；负数在上一世界日。一个区间可跨午夜和多个小时；至多两个未来安排。动作 sleep/rest/work/eat/drink/walk/read/shop/social/travel。where 优先填已有地点或 knownRegion 的住所/工作地点等；未知留空，移动用 travel 加 destination。activity 简短具体（18字内），scene 约50字描写该角色低影响日常的动作和环境，符合身份时代，不写玩家、重大事件或未经证实的他人行动。只创造低影响日常，不伪造玩家参与、重要承诺、关系、大额财产或他人的重要决定。正文不要声称候选活动已发生，避免与当前状态冲突。无把握留空。':''}
 ${facts}
 [/Elsewhere Timeline]`;
  if(estimateTextTokens(instruction)>900)return;
@@ -188,10 +190,11 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
    result.rejected++;continue;
   }
   const [title,verb]=actions[action],id=eventId(r.id,ticket.id,key);
+  const activity=safePhrase(item.activity,18),scene=safePhrase(item.scene,90);
   const state=elapsed?'ended':future?'pending':'running';
   const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:from,where,source:'timeline:'+ticket.id,status:'active',
    knownBy:[r.id],...(state!=='pending'?{lifeEvidence:'confirmed' as const}:{}),lifeRecord:{version:3,roleId:r.id,taskId:ticket.id,origin:'simulation',action,until:to,sources:[ticket.profile],
-    timeline:{requestId:ticket.id,key,generatedAt:at,state,from,to,destination}}};
+    timeline:{requestId:ticket.id,key,generatedAt:at,state,from,to,destination,...(activity?{activity}:{}),...(scene?{scene}:{})}}};
   occupied.push([from,to]);r.events.push(e);accepted.set(key,e);
   if(future)planned++;
  }
@@ -210,6 +213,11 @@ export function timelineEvidence(r:RoleData,e:EventRecord,at:number):boolean {
   const snapshot=JSON.parse(record.sources[0].version);
   return Array.isArray(snapshot)&&snapshot.length===8&&snapshot.every(field=>field===null||typeof field==='string');
  }catch{return false;}
+}
+
+export function timelineMonitorNarrative(event:EventRecord) {
+ const t=event.lifeRecord?.version===3?event.lifeRecord.timeline:undefined;
+ return {title:safePhrase(t?.activity,18)||event.title,summary:safePhrase(t?.scene,90)||event.detail};
 }
 
 export function timelineState(r:RoleData,at:number) {

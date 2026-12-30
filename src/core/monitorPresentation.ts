@@ -5,6 +5,7 @@ import {collectRoleLife} from './roleLife';
 import {compactRoleMemory} from './memory';
 import {artifactForLifeEvent} from './footprints';
 import {episodeExcerpt,publicUserText} from './roleExperience';
+import {timelineMonitorNarrative} from './worldTimeline';
 export function newestMonitorFirst<T extends {id:string;timestamp?:number;at?:number}>(items:readonly T[]):T[]{
   return [...items].sort((a,b)=>(b.timestamp??b.at??0)-(a.timestamp??a.at??0)||(a.id<b.id?-1:a.id>b.id?1:0));
 }
@@ -17,7 +18,7 @@ export function monitorItemsForDisplay(role:RoleData,user:UserProfileData,items:
   const facts=collectDailyDiaryFacts(role,item.dateKey,true,cutoff,zone);let summary='',where:string|undefined;
   if(item.category==='life'){
    const event=life.find(e=>item.sourceEventIds.length===1&&e.id===item.sourceEventIds[0]);if(!event)return [];
-   return [{...item,title:event.title,summary:event.detail,where:event.where,confirmed:true,sourceMessageCount:item.sourceMessageIds.length,sourceEventCount:1,innerThought:undefined,artifact:artifactForLifeEvent(role,event,cutoff)}];
+   return [{...item,...timelineMonitorNarrative(event),where:event.where,confirmed:true,sourceMessageCount:item.sourceMessageIds.length,sourceEventCount:1,innerThought:undefined,artifact:artifactForLifeEvent(role,event,cutoff)}];
   }
   if(item.category==='interaction'&&item.id.startsWith('fp_call_')){
    const rows=facts.chatMessages.filter(m=>m.callTurn&&item.id==='fp_call_'+m.callTurn.id&&m.speaker!=='note');if(!rows.length)return [];

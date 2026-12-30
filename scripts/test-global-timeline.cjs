@@ -38,7 +38,7 @@ async function cases(run){
    const target=JSON.parse(wire(p).split('\n').at(-2).startsWith('{')?wire(p).split('\n').at(-2):wire(p).match(/\{"worldTimeZone"[^\n]+\}/)[0]);
    const to=target.missingElapsedMinutes[0][1];
    const content=side(p,'合成公开一句。|||合成公开第二句。',{
-    life:[...past(to),{id:'read',from:900,to:930,action:'read',where:place},{id:'coffee',from:960,to:985,action:'drink',where:place}],
+    life:[...past(to),{id:'read',from:900,to:930,action:'read',where:place},{id:'coffee',from:960,to:985,action:'drink',where:place,activity:'喝下午的咖啡',scene:'他坐在靠窗的桌边，捧起杯子慢慢喝了几口，等咖啡稍凉，又翻了翻手边的书。'}],
     thought:'我想继续坐一会。',thoughts:[{index:0,anchor:'合成公开一句。',text:'我还在想那封信。'}]});
    auxiliaryOutputEstimate=estimateTextTokens(content.slice(content.indexOf('<elsewhere_private_state>')));
    return content;
@@ -69,7 +69,17 @@ async function cases(run){
   assert.equal(await t.p.getByRole('button',{name:'打开定位',exact:true}).count(),0);
   await t.p.getByRole('button',{name:'打开监控',exact:true}).click();
   assert.match(await current(t).innerText(),/喝咖啡[\s\S]*旧城的咖啡馆/);
-  assert.match(await t.p.getByTestId('footprint-item').filter({hasText:'喝咖啡'}).innerText(),/16:00/);
+  const coffee=t.p.getByTestId('footprint-item').filter({hasText:'喝下午的咖啡'});
+  assert.equal(await coffee.count(),1);
+  assert.equal(await coffee.locator('h3').innerText(),'喝下午的咖啡');
+  assert.equal(await coffee.locator('.life-location').innerText(),place);
+  assert.ok((await coffee.locator('.life-narrative').innerText()).includes('捧起杯子慢慢喝了几口'));
+  assert.equal(await coffee.locator('.fp-time-badge').innerText(),'16:00');
+  assert.equal(await coffee.locator('.life-hours').count(),0);
+  assert.deepEqual(await coffee.locator('.life-record-open').evaluate(e=>[...e.children].map(x=>x.className||x.tagName)),['H3','life-location tiny muted','life-narrative']);
+  await coffee.locator('.life-record-open').click();
+  assert.ok((await t.p.locator('dialog.monitor-detail').innerText()).includes('捧起杯子慢慢喝了几口'));
+  await t.p.getByRole('button',{name:'关闭记录',exact:true}).click();
   assert.equal((await saved(t)).roles[0].lifeTasks.length,1);assert.equal(t.posts.length,1);
  });
  await run('a late-day diary covers 15 complete hours and binds only validated candidates',{

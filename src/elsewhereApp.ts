@@ -8025,7 +8025,7 @@ export function initElsewhereApp(saveSession:SaveSession): void {
       const thoughts=replyThoughtGroup(r,message,now()),dialog=document.createElement('dialog');
       dialog.className='preset-dialog reply-thought-dialog';dialog.setAttribute('aria-labelledby','reply-thought-title');
       dialog.innerHTML=`<form method="dialog" class="preset-dialog-body"><div class="row between"><h2 id="reply-thought-title">${esc(r.name)}的心声</h2><button class="btn small ghost" aria-label="关闭心声">关闭</button></div>
-        <div class="reply-thought-list">${thoughts.length?thoughts.map(thought=>`<section class="reply-thought-item"><p class="tiny muted reply-thought-label">${thought.scope==='turn'?'整轮心声':`第 ${thought.messageIndex} 条消息`}</p><p class="reply-thought-text">${esc(thought.text)}</p></section>`).join(''):'<p>这一轮回复没有保存心声。</p>'}</div></form>`;
+        <div class="reply-thought-list">${thoughts.length?thoughts.map(thought=>`<p class="reply-thought-item reply-thought-text">${esc(thought.text)}</p>`).join(''):'<p>这一轮回复没有保存心声。</p>'}</div></form>`;
       dialog.addEventListener('click',event=>{if(event.target===dialog)dialog.close();});
       dialog.addEventListener('close',()=>{dialog.remove();if(b.isConnected)b.focus({preventScroll:true});},{once:true});
       document.body.append(dialog);dialog.showModal();

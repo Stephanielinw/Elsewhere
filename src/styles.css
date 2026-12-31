@@ -2635,15 +2635,12 @@ span.landing-portfolio-label{display:block;line-height:42px;}
 
 .thought-avatar{border:0;background:none;padding:0;align-self:flex-end;flex:none;cursor:pointer;line-height:0;border-radius:50%}
 .thought-avatar:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-.reply-thought-dialog{position:fixed;inset:0;margin:auto;max-width:min(28rem,calc(100vw - 36px));max-height:calc(100dvh - 36px);height:fit-content;overflow:hidden}
-.reply-thought-dialog .preset-dialog-body{display:flex;flex-direction:column;max-height:calc(100dvh - 38px);padding:20px 24px 22px;min-height:0}
+.reply-thought-dialog[open]{--thought-available:calc(var(--app-viewport-height,100dvh) - var(--app-safe-top) - var(--app-safe-bottom) - 36px);position:fixed;top:calc(var(--app-viewport-top,0px) + (var(--app-viewport-height,100dvh) + var(--app-safe-top) - var(--app-safe-bottom))/2);right:0;bottom:auto;left:0;margin:0 auto;transform:translateY(-50%);max-width:min(28rem,calc(100vw - 36px));max-height:var(--thought-available);height:fit-content;overflow:hidden}
+.reply-thought-dialog .preset-dialog-body{display:flex;flex-direction:column;max-height:calc(var(--thought-available) - 2px);padding:20px 24px 22px;min-height:0}
 .reply-thought-dialog .preset-dialog-body>.row{flex:none;gap:12px}
 .reply-thought-list{overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:0 1 auto}
-.reply-thought-item{padding:12px 0;border-top:1px solid var(--line)}
-.reply-thought-item:first-child{border-top:0;padding-top:4px}
-.reply-thought-item:last-child{padding-bottom:0}
-.reply-thought-item .reply-thought-label{margin:0 0 5px;line-height:1.4}
-.reply-thought-item .reply-thought-text{margin:0;line-height:1.75}
+.reply-thought-item{margin:0;line-height:1.75}
+.reply-thought-item+.reply-thought-item{margin-top:12px}
 .reply-thought-dialog p{white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* The preset page uses the same list and dialog spacing as the original terminal editor. */

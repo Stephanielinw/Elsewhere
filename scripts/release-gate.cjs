@@ -103,7 +103,7 @@ function releaseSuites(pages, offline) {
     ['phone-reopen',pages,1,3],
     ['chat-revision-reply',pages,4,6],
     ['chat-reply-clock',pages,1,1],
-    ['chat-thought-group',pages,2,0],
+    ['chat-thought-group',pages,3,0],
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
     ['monitor-alignment',pages,3,5],

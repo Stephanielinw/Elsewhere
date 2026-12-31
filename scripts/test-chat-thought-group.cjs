@@ -21,8 +21,8 @@ const server=http.createServer((req,res)=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||undefined});
  const results=[];
  try{
-  for(const [theme,viewport] of [['coffee',{width:1280,height:800}],['night',{width:330,height:550}]]){
-   const ctx=await browser.newContext({viewport,timezoneId:'America/Los_Angeles',ignoreHTTPSErrors:true,serviceWorkers:'block'});
+  for(const [theme,viewport] of [['coffee',{width:390,height:844}],['night',{width:330,height:550}],['coffee',{width:1280,height:800}]]){
+   const ctx=await browser.newContext({viewport,hasTouch:viewport.width<500,isMobile:viewport.width<500,deviceScaleFactor:viewport.width<500?3:1,timezoneId:'America/Los_Angeles',ignoreHTTPSErrors:true,serviceWorkers:'block'});
    const errors=[],outside=[];
    try{
     await ctx.route('**/*',route=>{
@@ -36,16 +36,23 @@ const server=http.createServer((req,res)=>{
     Object.assign(r,{id:'thought-role',chats:[],events:[],diaries:[],diaryMode:'off',firstMessageState:{status:'ready',updatedAt:at}});
     seed.roles=[r];seed.selected=null;seed.theme=theme;seed.settings={...seed.settings,autonomousLife:false,proactiveMode:'off'};
     const make=(id,turn,i)=>({id,speaker:'char',text:'消息 '+id,replyTurnId:turn,at:at-90000+i});
-    const group=Array.from({length:5},(_,i)=>make('g'+i,'round-one',i)),other=make('other','round-two',6);
-    r.chats=[{id:'input',speaker:'me',text:'你好',at:at-120000},...group,{id:'input2',speaker:'me',text:'新一轮',at:at-89995},other];
+    const group=Array.from({length:5},(_,i)=>make('g'+i,'round-one',i)),other=make('other','round-two',6),other2=make('short-b','round-two',7);
+    r.chats=[{id:'input',speaker:'me',text:'你好',at:at-120000},...group,{id:'input2',speaker:'me',text:'新一轮',at:at-89995},other,other2];
     attachThoughts(r,group,{requestId:'req1',roleId:r.id,thought:'共同想法',thoughts:[{index:0,anchor:'消息 g0',text:'第一条心声。'+'这段是独立的想法。'.repeat(20)},{index:2,anchor:'消息 g2',text:'第三条心声。'+'这是另一段长想法。'.repeat(20)},{index:4,anchor:'消息 g4',text:'第五条心声。'+'需要保留最后一条。'.repeat(20)}]},'req1');
-    attachThoughts(r,[other],{requestId:'req2',roleId:r.id,thought:'另一轮绝不能显示'},'req2');
+    attachThoughts(r,[other,other2],{requestId:'req2',roleId:r.id,thoughts:[{index:0,anchor:'消息 other',text:'另一轮绝不能显示'},{index:1,anchor:'消息 short-b',text:'第二段短心声'}]},'req2');
     await page.evaluate(({seed,store})=>localStorage.setItem(store,JSON.stringify(seed)),{seed,store});
     await page.goto(app.href);await page.locator('#app[data-storage-state=ready][data-write-access=writer]').waitFor();
     await page.locator('[data-action=enter][data-id=thought-role]').click();await page.locator('[data-action=openconversation]').click();
     const raw=()=>page.evaluate(store=>JSON.parse(localStorage.getItem(store)).roles[0].chats,store);
     const before=await raw();
+    if(viewport.width<500)assert.ok(await page.evaluate(()=>matchMedia('(any-pointer:coarse)').matches),'touch CSS must apply');
     const open=async id=>{await page.locator('[data-action=reply-thought][data-id="'+id+'"]').click();const dialog=page.locator('dialog.reply-thought-dialog[open]');await dialog.waitFor();return dialog;};
+    const otherModal=await open('other');assert.ok((await otherModal.innerText()).includes('另一轮绝不能显示'));assert.ok(!(await otherModal.innerText()).includes('第一条心声'));
+    const short=await otherModal.evaluate(el=>{const b=el.getBoundingClientRect();return {center:b.y+b.height/2,viewport:visualViewport.offsetTop+visualViewport.height/2,height:b.height};});
+    assert.ok(Math.abs(short.center-short.viewport)<2,'short dialog must center on visible viewport: '+JSON.stringify(short));
+    assert.deepEqual(await otherModal.locator('.reply-thought-text').allTextContents(),['另一轮绝不能显示','第二段短心声']);
+    assert.equal(await otherModal.locator('.reply-thought-label').count(),0,'no message labels');
+    await page.keyboard.press('Escape');await otherModal.waitFor({state:'detached'});
     for(const id of ['g0','g2','g4']){
      const modal=await open(id),text=await modal.innerText();
      for(const phrase of ['第一条心声','第三条心声','第五条心声','共同想法'])assert.ok(text.includes(phrase),id+' missing '+phrase);
@@ -62,7 +69,6 @@ const server=http.createServer((req,res)=>{
      }
      await modal.getByRole('button',{name:'关闭心声'}).click();await modal.waitFor({state:'detached'});
     }
-    const otherModal=await open('other');assert.ok((await otherModal.innerText()).includes('另一轮绝不能显示'));assert.ok(!(await otherModal.innerText()).includes('第一条心声'));await page.keyboard.press('Escape');await otherModal.waitFor({state:'detached'});
     assert.deepEqual(await raw(),before);assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);results.push({theme,posts:0});
     console.log('PASS '+theme+' centered grouped thoughts | POST=0');
    }finally{await ctx.close();}

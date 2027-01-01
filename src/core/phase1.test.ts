@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AppData, RoleData } from './types';
+import {makeNain,createRole} from './defaults';
+import {NINE_CANON_PERIOD,NINE_CREATOR_HISTORY} from './nineHistory';
 import {
   buildQuoteMetadata,
   editMessage,
@@ -532,6 +534,7 @@ test('Daily AI Diary 1 & 2: midnight rollover (00:00) & multi-day offline backfi
 test('Daily AI Diary 3, 6, 7 & 10: fact collection & prompt enforce Nain Canon, exclude private unshared diaries, exclude retracted/edited messages, and block future day leaks', () => {
   const nain = makeMockRole('奈恩');
   nain.demoSample = true;
+  nain.canonNotes = NINE_CANON_PERIOD;
   const appData = makeMockAppData(nain);
 
   const day28 = getLocalDayBounds('2026-10-28');
@@ -1150,3 +1153,32 @@ test('UI/UX 03-B.2: Solo focus report never fabricates character summaries, earl
 
 
 
+
+test('Nine diary uses Nine and never assigns creator status or leaks future canon to an ordinary profile',()=>{
+  const role=makeNain();
+  const user={name:'普通新用户',pronouns:'她',identity:'',background:'',notes:''};
+  const prompt=buildCharacterDiaryPrompt(role,user,'2026-12-30').messages.map(m=>m.content).join('\n');
+  assert.match(prompt,/奈恩（Nine）/);
+  assert.match(prompt,/约翰是你的恋人/);
+  assert.match(prompt,/创作者是另一位人物/);
+  assert.doesNotMatch(prompt,/Nain|你知道用户是写下你过去故事的创作者|约翰的死亡与告别|当前身份是奈恩的创作者/);
+});
+
+test('Nine diary preserves explicitly selected creator prehistory without unconditional creator claims',()=>{
+  const role=makeNain(); role.priorRelationship=NINE_CREATOR_HISTORY;
+  const user={name:'Lin',pronouns:'她',identity:'',background:'',notes:''};
+  const prompt=buildCharacterDiaryPrompt(role,user,'2026-12-30').messages.map(m=>m.content).join('\n');
+  assert.match(prompt,/当前身份是奈恩的创作者/);
+  assert.match(prompt,/与当前身份的正式前史/);
+  assert.doesNotMatch(prompt,/Nain|你知道用户是写下你过去故事的创作者|约翰的死亡与告别/);
+});
+
+test('diary of a custom role named 奈恩 or another demo role does not receive stock Nine canon',()=>{
+  const user={name:'Lin',pronouns:'她',identity:'',background:'',notes:''};
+  const sameName=createRole('奈恩','','画家','','小镇');
+  const other=createRole('阿明','','店员','','小镇'); other.demoSample=true;
+  for(const role of [sameName,other]){
+    const prompt=buildCharacterDiaryPrompt(role,user,'2026-12-30').messages.map(m=>m.content).join('\n');
+    assert.doesNotMatch(prompt,/专属 Canon 铁律|金博尔|约翰|妈咪/);
+  }
+});

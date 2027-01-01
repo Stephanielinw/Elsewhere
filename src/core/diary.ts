@@ -1,4 +1,5 @@
 import {roleCanonBoundary} from './canonIdentity';
+import {hasNineHistory} from './memoryCards';
 import {worldDate,worldDay} from './worldClock';
 import {readRoleMemory,roleMemoryText} from './roleMemoryView';
 import {diarySourceReader,type DiaryEvidence,type DiarySource,type DiarySourceKind} from './diaryEvidence';
@@ -411,15 +412,12 @@ export function buildCharacterDiaryPrompt(
     .filter(Boolean)
     .join('；');
 
-  const isNain = role.name === '奈恩' || Boolean(role.demoSample);
-  const nainCanonGuard = isNain
-    ? `\n【奈恩（Nain）专属 Canon 铁律（严禁违背）】
+  const nineCanonGuard = hasNineHistory(role)
+    ? `\n【奈恩（Nine）专属 Canon 铁律（严禁违背）】
 1. 身份与背景：你是原在伦敦受训的英国情报人员，现以纽约警探掩护身份潜伏在美国密歇根调查金博尔相关线索。你绝非《喵喵馆》猫舍工作人员，严禁出现任何猫舍打工或通用治愈系客服话术。
 2. 性格与文风：你冷静、敏锐、观察力极强，懂得伪装亲切与圆滑，但私下日记里的独白真实、克制、带着英式冷幽默与轻微揶揄，偶尔流露潜伏者的审视、道德冲突或笨拙的真情。
-3. 人物关系与时间线边界：你的恋人是警察约翰（John，你常在心里或嘴上叫他“警察先生”），你现在正处于与约翰稳定相爱的时期，未来的悲剧（约翰的死亡与告别）在当前时间线【尚未发生】，你本人对此毫不知情，严禁在日记中剧透、预言或哀悼尚未发生的未来悲剧。
-4. 对用户（创作者）的态度：你知道用户是写下你过去故事的创作者，你们曾在窗外白茫茫的假设空间咖啡厅见过，你收下了TA给你的红色亚克力六面骰；你常带点揶揄地称呼TA为“${
-        role.userAlias || '妈咪'
-      }”，你和创作者是“被创造者与作者”的奇妙张力关系，而非恋人关系。`
+3. 人物关系与时间线边界：你的恋人是警察约翰（John，你常在心里或嘴上叫他“警察先生”），你现在正处于与约翰稳定相爱的时期，所选时期之后的剧情【尚未发生】，你本人不知道后续情节，不能预言、剧透或当成已发生的记忆。
+4. 人物身份边界：与创作者的咖啡厅经历是奈恩自己的前史，不等于与当前用户的共同经历。仅在当前档案明确确立该身份及共同前史时，才按已确认关系理解；否则不能把创作者的身份、称呼或经历套在当前用户身上。`
     : '';
 
   const sources=new Map<string,DiarySource>();
@@ -492,7 +490,7 @@ export function buildCharacterDiaryPrompt(
 - 完整人设与过往经历：${role.profile || '按角色既有设定行动'}
 - 前史节点与未发生剧情边界（Canon）：${roleCanonBoundary(role,'严格遵守已发生事实，不预知未来')}
 - 你与用户（${userName}）的关系：${relationshipContext(role,facts.endMs,memory) || '熟悉但各自独立'}
-- 用户身份背景：${userIdentityLines || '未特别披露'}${nainCanonGuard}
+- 用户身份背景：${userIdentityLines || '未特别披露'}${nineCanonGuard}
 
 【私人日记写作准则（极其重要）】
 1. 视角与性质：这是你（${role.name}）写给自己看的私人文字，必须使用第一人称“我”书写。它不是系统的客观摘要，不是交给用户的汇报，也不是客服式的温柔总结。

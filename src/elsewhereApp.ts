@@ -2103,16 +2103,20 @@ export function initElsewhereApp(saveSession:SaveSession): void {
     if(current)spans.push(...studySpans(current,r.id,at+1));
     return spans;
   }
+  const monitorHistoryChecked=new WeakSet<RoleData>();
   function pumpLifeExecution():void {
     if(document.hidden||modelPageHidden||!saveSession.current())return;
     for(const r of data.roles){
-      if(r.activation||roleFrozen(r)||!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
+      if(r.activation||roleFrozen(r))continue;
+      const recover=!monitorHistoryChecked.has(r);
+      if(!recover&&!r.lifePlans?.length&&!r.events.some(e=>['pending','running'].includes(e.lifeRecord?.timeline?.state||'')))continue;
       const before={plans:structuredClone(r.lifePlans),events:structuredClone(r.events),tasks:structuredClone(r.lifeTasks)};
       const available=!isRoleInActiveFocus(r)&&!novelTasks.has(r.id)&&!(livePhone?.owner===r&&livePhone.card.callRecord?.status==='connected');
-      const current=now(),timelineChanged=advanceTimeline(r,current,available,timelineFocusSpans(r,current));
+      const current=now(),timelineChanged=advanceTimeline(r,current,available,timelineFocusSpans(r,current),recover?activeWorldZone():undefined);
       const legacyChanged=advanceLifePlans(r,current,available&&data.settings.autonomousLife!==false&&!r.lifeTasks?.some(t=>t.monitorAnchor!==undefined&&t.status==='completed')&&!activeChatRequests.has(r.id)&&!timelineState(r,current),sources=>lifeSourcesValid(r,sources,current));
-      if(!timelineChanged&&!legacyChanged)continue;
+      if(!timelineChanged&&!legacyChanged){monitorHistoryChecked.add(r);continue;}
       if(!save()){r.lifePlans=before.plans;r.events=before.events;r.lifeTasks=before.tasks;return;}
+      monitorHistoryChecked.add(r);
       if(role()===r){
         if(view==='monitor')render(false);
         else if(view==='home')patchDynamicRegionsOnTick();

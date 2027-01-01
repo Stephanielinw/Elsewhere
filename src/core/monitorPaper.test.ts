@@ -51,9 +51,10 @@ test('malformed and unsafe optional object is dropped without rejecting the vali
   const {r,at}=schedule(rows(bad));assert.equal(artifactForLifeEvent(r,r.events[1],at),null);
  }
 });
-test('interrupted and expired paper plans never become keepsakes',()=>{
+test('interrupted and blocked paper plans never become keepsakes; elapsed valid monitor plans can',()=>{
  const {r}=schedule(rows(receipt));advanceTimeline(r,start+600*m,true);advanceTimeline(r,start+610*m,false);assert.equal(artifactForLifeEvent(r,r.events[5],start+631*m),null);
- const other=schedule(rows(receipt)).r;advanceTimeline(other,start+1000*m,true);assert.equal(artifactForLifeEvent(other,other.events[5],start+1000*m),null);
+ const other=schedule(rows(receipt)).r;advanceTimeline(other,start+1000*m,false);assert.equal(artifactForLifeEvent(other,other.events[5],start+1000*m),null);
+ const elapsed=schedule(rows(receipt)).r;advanceTimeline(elapsed,start+1000*m,true);assert.equal(artifactForLifeEvent(elapsed,elapsed.events[5],start+1000*m)?.kind,'ticket');
 });
 test('self drive, home cooking and sleep do not accept unrelated objects',()=>{
  const list=rows(receipt);for(const i of [0,2,3])Object.assign(list[i],{paper:receipt});

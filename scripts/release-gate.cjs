@@ -106,7 +106,7 @@ function releaseSuites(pages, offline) {
     ['chat-thought-group',pages,3,0],
     ['data-protection',pages,17,0],
     ['life-history',pages,23,13],
-    ['monitor-alignment',pages,3,5],
+    ['monitor-alignment',pages,5,6],
     ['monitor-paper',pages,3,3],
     ['phone-calls',pages,3,5],
     ['bilingual-chat',pages,1,1],

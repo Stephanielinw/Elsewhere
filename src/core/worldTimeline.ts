@@ -215,8 +215,8 @@ export function applyTimeline(r:RoleData,ticket:TimelineTicket,payload:Aux|undef
   }
   const [title,verb]=actions[action],id=eventId(r.id,ticket.id,key);
   const activity=safePhrase(item.activity,18),scene=safePhrase(item.scene,90);
-  const state=elapsed?(ticket.monitor&&from<at-6*3600000?'expired':'ended'):future?'pending':'running';
-  const observedFrom=ticket.monitor&&state==='running'&&from<at-6*3600000?at:from;
+  const state=elapsed?'ended':future?'pending':'running';
+  const observedFrom=from;
   const paper=monitor&&paperCount<3?monitorPaper(item.paper,r,{action,activity,scene,where,timeLabel:worldDate(from,ticket.zone)+' · '+worldHour(from,ticket.zone).split(' ')[0]}):undefined;
   if(paper)paperCount++;
   const e:EventRecord={id,kind:'life',title,detail:'我'+verb+'。',at:observedFrom,where,source:'timeline:'+ticket.id,status:'active',
@@ -277,8 +277,41 @@ export function monitorScheduleContextAt(r:RoleData,at:number):string {
  return '【本轮回复时刻的既有个人日程】活动：'+narrative.title+'；地点：'+(travel?'途中':e.where||'尚未确认')+'；日程内容：'+narrative.summary+'。以本轮时间为准，自然参考这段角色自己的日程，不把未来活动或玩家参与说成已经发生，不把日程当作定位证据。';
 }
 
-export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Span[]=[]):boolean {
+/** Legacy first-generation receipts prove that these particular rows were
+ * already elapsed when accepted, and were hidden solely by the old six-hour
+ * rule. Never revive a later cancelled/overridden pending plan. */
+function restoreExpiredMonitorHistory(r:RoleData,at:number,zone:string,blocked:Span[]):boolean {
+ if(!validWorldZone(zone))return false;
  let changed=false;
+ const candidates=r.events.filter(e=>{
+  const rec=e.lifeRecord,t=rec?.timeline;
+  return rec?.version===3&&rec.origin==='simulation'&&typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:')&&t?.state==='expired'&&
+   e.status==='active'&&e.lifeEvidence===undefined&&e.at===t.from&&t.plannedFrom===t.from&&rec.until===t.to&&
+   t.to<=t.generatedAt&&t.generatedAt<=at&&t.from<t.generatedAt-6*3600000;
+ }).sort((a,b)=>a.at-b.at);
+ for(const e of candidates){
+  const rec=e.lifeRecord!,t=rec.timeline!;
+  const receipts=(r.lifeTasks||[]).filter(task=>task?.id===rec.taskId),task=receipts[0];
+  if(receipts.length!==1||task?.status!=='completed'||task.roleId!==r.id||!lifeReceiptIdentity(task)||
+   task.monitorAttempt!==1||task.from!==task.monitorAnchor||task.to!==task.at||task.at>t.generatedAt||
+   t.from<task.from||rec.sources?.[0]?.at!==task.at||!Array.isArray(task.eventIds)||
+   new Set(task.eventIds).size!==task.eventIds.length||!task.eventIds.includes(e.id))continue;
+  if(![t.from,t.to,t.generatedAt,task.at].every(v=>Number.isSafeInteger(v)&&v>=0&&v<=8_640_000_000_000_000)||t.to<=t.from||
+   worldDate(t.from,zone)!==task.dateKey||worldDate(t.to-1,zone)!==task.dateKey||worldDate(task.at,zone)!==task.dateKey||
+   !safePhrase(t.activity,18)||!safePhrase(t.scene,90)||
+   freezeOverlaps(r,t.from,t.to)||appointmentOverlaps(r,t.generatedAt,t.from,t.to)||appointmentOverlaps(r,at,t.from,t.to)||
+   !lifeSourcesValid(r,rec.sources,at))continue;
+  const protectedSpans=[...recordedSpans(r,at),...blocked,...r.events.filter(other=>other!==e&&other.status==='active'&&other.lifeRecord?.timeline?.state==='pending').map(other=>[other.at,other.lifeRecord!.until] as Span)];
+  if(overlaps(t.from,t.to,protectedSpans))continue;
+  const projected={...e,lifeEvidence:'confirmed' as const,lifeRecord:{...rec,timeline:{...t,state:'ended' as const}}};
+  if(!timelineEvidence(r,projected,at))continue;
+  t.state='ended';e.lifeEvidence='confirmed';changed=true;
+ }
+ return changed;
+}
+
+export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Span[]=[],recoveryZone?:string):boolean {
+ let changed=recoveryZone?restoreExpiredMonitorHistory(r,at,recoveryZone,blocked):false;
  const legacy=legacyRunningSpans(r,at);
  const active=r.events.filter(e=>e.lifeRecord?.version===3&&e.status==='active').sort((a,b)=>a.at-b.at);
  for(const e of active){
@@ -296,7 +329,7 @@ export function advanceTimeline(r:RoleData,at:number,allowed:boolean,blocked:Spa
    }else if(at>=rec.until){t.state='ended';changed=true;}
   }else if(at>=t.to||!valid){
    const monitor=typeof rec.taskId==='string'&&rec.taskId.startsWith('monitor:');
-   if(monitor&&valid&&!occupied&&at>=t.to&&t.from>=at-6*3600000){
+   if(monitor&&valid&&!occupied&&at>=t.to&&!freezeOverlaps(r,t.from,t.to)&&!overlaps(t.from,t.to,recordedSpans(r,at))){
     t.state='ended';e.lifeEvidence='confirmed';changed=true;
    }else {t.state='expired';changed=true;}
   }
